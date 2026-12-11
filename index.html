@@ -161,7 +161,7 @@
   <div id="hud-tr" class="panel">
     <div id="area-name">SAND YARD</div>
     <div id="area-bar"><div id="area-fill"></div></div>
-    <div id="area-stats">World <b id="area-pct">0%</b> &middot; Sand removed <b id="area-kg">0 kg</b></div>
+    <div id="area-stats">Cleared <b id="area-pct">0%</b> &middot; Sand removed <b id="area-kg">0 kg</b> &middot; <b id="area-price">$1.00/kg</b></div>
   </div>
   <div id="hud-bc" class="panel">
     <div id="bag-row">
@@ -199,7 +199,7 @@
   <button id="play-btn" class="big-btn">PLAY</button>
   <button id="continue-btn" class="big-btn secondary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
   <div id="loading-note"></div>
-  <div class="small-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.4 &mdash; Phase 0</div>
+  <div class="small-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.5 &mdash; Phase 1</div>
 </div>
 
 <!-- Pause screen -->
@@ -225,25 +225,25 @@
 <!-- Stage complete screen -->
 <div id="stage-screen" class="screen hidden">
   <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE<br><span>COMPLETE!</span></div>
-  <div class="tagline">You cleared 95% of the Sand Yard.</div>
+  <div class="tagline" id="stage-tagline">You cleared 95% of the Sand Yard.</div>
   <div class="howto">
     <div>Time on site: <b id="stage-time">0:00</b></div>
     <div>Sand removed: <b id="stage-sand">0 kg</b></div>
     <div>Reward: <b id="stage-reward">$200 + 200 XP</b></div>
-    <div>The gate to the north is open — follow the <b>golden arrow</b>.</div>
+    <div id="stage-next-hint">The gate to the north is open — follow the <b>golden arrow</b>.</div>
   </div>
   <button id="stage-continue-btn" class="big-btn">CONTINUE</button>
 </div>
 
-<!-- Stage 2 placeholder screen -->
+<!-- Stage intro / all-stages-cleared screen (text set from stage data) -->
 <div id="stage2-screen" class="screen hidden">
-  <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE 2<br><span>COMING SOON</span></div>
-  <div class="tagline">The next area arrives in Phase 1.</div>
+  <div class="game-title" style="font-size:clamp(36px,7vw,64px)"><span id="stage2-title-a">STAGE 2</span><br><span id="stage2-title-b">DARK WADI</span></div>
+  <div class="tagline" id="stage2-tagline">New sand, new price.</div>
   <div class="howto">
-    <div>Your money, tools and skills are <b>saved</b>.</div>
-    <div>Keep digging the yard, or come back when the gate leads somewhere new.</div>
+    <div id="stage2-line1">Treasures are buried in these mounds — dig deep to find them.</div>
+    <div id="stage2-line2">Your money, tools, bags and skills came with you.</div>
   </div>
-  <button id="stage2-continue-btn" class="big-btn">KEEP DIGGING</button>
+  <button id="stage2-continue-btn" class="big-btn">START DIGGING</button>
 </div>
 
 <!-- Generic confirm dialog -->
