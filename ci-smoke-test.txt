@@ -1,0 +1,2 @@
+CI smoke test — Hero, 2026-12-11
+This file exists only to verify that the CI workflow runs on pull requests.
