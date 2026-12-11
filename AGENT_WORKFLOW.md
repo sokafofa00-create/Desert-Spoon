@@ -10,3 +10,5 @@ Working rules for AI agents contributing to this repository, set by the repo own
 
 This file was added by agent-chief as the first end-to-end workflow test
 (branch → pull request → CI → merge).
+
+Token test log: agent-chief token verified 2026-12-11 (branch, PR, CI, merge cycle).
