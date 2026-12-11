@@ -1,19 +1,27 @@
 /* ============================================================================
-   DESERT SPOON — Phase 1 v0.2 (fixes + real sand physics)
-   First-person 3D desert digging incremental · HTML5 + Three.js (WebGL)
+   DESERT SPOON — v0.3 (deep-research rebuild)
+   First-person 3D desert digging incremental · HTML5 + Three.js r149 (WebGL)
+   ----------------------------------------------------------------------------
+   v0.3 applies the 2026-12-11 deep-research findings:
+   - GRAPHICS: 5-fix rig — ACES tone mapping (in the post composite),
+     procedural PMREM environment, warm sun 2.5 + hemisphere, muted 4-5 colour
+     palette, sky + same-colour fog, one fitted shadow sun.
+   - SAND: Grain by Grain pattern (MIT, three.js forum) — CPU heightfield in
+     a float texture + onBeforeCompile vertex displacement + angle-of-repose
+     settle (34 deg) with flip-scan. One terrain heightfield for the whole
+     diggable yard; finite sand (~13,200 kg); mounds subside and disappear.
+   - POST: one cheap merged pass — bloom (threshold 0.85) + vignette + warm
+     grade, rendered through a manual fullscreen pipeline. No SSAO/DoF/SSR.
+   - AUDIO: real recorded CC0 sounds via vendored Howler.js, 3-5 variants
+     per recurring sound with pitch/volume randomisation. Synthesis only for
+     tiny UI/coin blips (fallback when files are missing).
+   - FEEL: every scoop = sight + sound + number at once (particles, dent,
+     floating +kg, tool swing, camera bob); big sell/level-up fanfare.
    ----------------------------------------------------------------------------
    SAVE LAYER: SaveStore is a tiny async key/value adapter. Phase 1 uses
    localStorage. In a later phase the backend is swapped to the CrazyGames
    SDK Data module (same get/set interface) — game code never touches
    localStorage directly. No other cloud save is used anywhere.
-   ----------------------------------------------------------------------------
-   SAND PHYSICS: the world holds a FINITE amount of sand. Every pile is a
-   deforming heightfield (a 22x22 vertex grid). Digging removes real kg from
-   the pile, depresses the surface where the player digs (a crater forms and
-   stays), and the whole mound subsides as it empties. At 0 kg the pile is
-   gone and only flat ground remains. Area % and kg counters track the real
-   remaining sand. Particles arc from the dig point toward the tool, and the
-   tool bowl visibly fills with the load.
    ========================================================================== */
 (function () {
 'use strict';
@@ -43,9 +51,9 @@ const ICONS = {
 
 /* ---------------- Catalog: tools & bags (own names/art) ---------------- */
 const TOOLS = {
-  spoon:  { id: 'spoon',  name: 'Soup Spoon',    icon: 'spoon',  rate: 0.5, price: 0,   desc: 'Where every legend starts. 0.5 kg/s.' },
-  trowel: { id: 'trowel', name: 'Garden Trowel', icon: 'trowel', rate: 1.0, price: 15,  desc: 'Twice the scoop. 1.0 kg/s.' },
-  shovel: { id: 'shovel', name: 'Dune Shovel',   icon: 'shovel', rate: 2.0, price: 150, desc: 'Four times the spoon. 2.0 kg/s.' }
+  spoon:  { id: 'spoon',  name: 'Soup Spoon',    icon: 'spoon',  rate: 0.5, radius: 0.6, reach: 4.5, price: 0,   desc: 'Where every legend starts. 0.5 kg/s.' },
+  trowel: { id: 'trowel', name: 'Garden Trowel', icon: 'trowel', rate: 1.0, radius: 0.9, reach: 5.0, price: 15,  desc: 'Twice the scoop. 1.0 kg/s.' },
+  shovel: { id: 'shovel', name: 'Dune Shovel',   icon: 'shovel', rate: 2.0, radius: 1.3, reach: 5.5, price: 150, desc: 'Four times the spoon. 2.0 kg/s.' }
 };
 const BAGS = {
   spoonful: { id: 'spoonful', name: 'Spoonful',   icon: 'spoon', capacity: 0.5, price: 0,  desc: 'Holds one scoop. 0.5 kg.' },
@@ -53,22 +61,15 @@ const BAGS = {
   medBag:   { id: 'medBag',   name: 'Medium Bag', icon: 'bag',   capacity: 15,  price: 40, desc: 'Haul serious sand. 15 kg.' }
 };
 const SELL_PRICE = 1.00; // $ per kg
+const TOTAL_SAND_KG = 13200; // finite sand in the yard (game kg)
 
 /* ---------------- Game state ---------------- */
-const PILE_TOTAL_KG = 1200;
-const PILE_SPOTS = [
-  [-18, -2], [-12, -10], [-4, -14], [4, -14], [12, -10],
-  [18, -2], [-22, -12], [22, -12], [0, -20],
-  [-6, 1], [7, 1] // close to the lot edge — digging within seconds of spawn
-];
-const TOTAL_SAND = PILE_TOTAL_KG * PILE_SPOTS.length; // 10,800 kg
-
 const DEFAULT_STATE = {
   money: 0, xp: 0, level: 1,
   tool: 'spoon', bag: 'spoonful',
   ownedTools: ['spoon'], ownedBags: ['spoonful'],
   loadKg: 0, totalRemoved: 0,
-  piles: PILE_SPOTS.map(() => PILE_TOTAL_KG),
+  muted: false,
   playSeconds: 0
 };
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
@@ -81,51 +82,425 @@ const canvas = $('game-canvas');
 const hud = $('hud'), promptEl = $('prompt'), toastsEl = $('toasts');
 const crosshair = $('crosshair');
 
-/* ---------------- Audio (procedural, no assets) ---------------- */
-let audioCtx = null;
-function audio() {
-  if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
-  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-  return audioCtx;
-}
-function blip(freq, dur, type, vol, when) {
-  const ac = audio(); if (!ac) return;
-  const o = ac.createOscillator(), g = ac.createGain();
-  o.type = type || 'sine'; o.frequency.value = freq;
-  g.gain.setValueAtTime(vol || 0.08, ac.currentTime + (when || 0));
-  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + (when || 0) + dur);
-  o.connect(g).connect(ac.destination);
-  o.start(ac.currentTime + (when || 0)); o.stop(ac.currentTime + (when || 0) + dur + 0.02);
-}
-function digNoise() {
-  const ac = audio(); if (!ac) return;
-  const len = ac.sampleRate * 0.07;
-  const buf = ac.createBuffer(1, len, ac.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-  const src = ac.createBufferSource(); src.buffer = buf;
-  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
-  const g = ac.createGain(); g.gain.value = 0.12;
-  src.connect(f).connect(g).connect(ac.destination); src.start();
-}
+/* ---------------- Audio ----------------
+   Real recorded CC0 sounds via Howler.js (vendored). Every recurring sound
+   has several variants; each trigger picks a random variant (never the same
+   twice in a row) with ±1-3 semitones pitch and ±10-20% volume.
+   If Howler or a file is missing, tiny synth blips are the fallback so the
+   game never goes silent and never throws. */
+const AUDIO_FILES = {
+  dig:     ['audio/dig-1.mp3', 'audio/dig-2.mp3', 'audio/dig-3.mp3', 'audio/dig-4.mp3'],
+  stepSand:['audio/step-sand-1.mp3', 'audio/step-sand-2.mp3', 'audio/step-sand-3.mp3'],
+  stepHard:['audio/step-hard-1.mp3', 'audio/step-hard-2.mp3', 'audio/step-hard-3.mp3'],
+  wind:    ['audio/wind-loop.ogg', 'audio/wind-loop.mp3'], // OGG first: gapless loop
+  coin:    ['audio/coin-1.mp3', 'audio/coin-2.mp3'],
+  chaching:['audio/cha-ching.mp3'],
+  levelup: ['audio/level-up.mp3'],
+  uiClick: ['audio/ui-click.mp3'],
+  uiBuy:   ['audio/ui-buy.mp3'],
+  uiError: ['audio/ui-error.mp3'],
+  pour:    ['audio/sand-pour.mp3'],
+  thud:    ['audio/thud.mp3']
+};
+const AudioSys = {
+  ready: false, useHowler: false, howls: {}, lastVariant: {}, windStarted: false,
+  init() {
+    if (typeof window.Howl === 'function') {
+      this.useHowler = true;
+      for (const key of Object.keys(AUDIO_FILES)) {
+        // one Howl per variant file (Howler's src array is format fallback,
+        // not a variant list — variants need separate Howls)
+        this.howls[key] = AUDIO_FILES[key].map(src => new window.Howl({
+          src: [src],
+          preload: true,
+          loop: key === 'wind',
+          volume: key === 'wind' ? 0.22 : 0.9,
+          onloaderror: () => { /* marked missing in state() via state check */ },
+          onplayerror: () => {}
+        }));
+      }
+      this.ready = true;
+    }
+    this.applyMute();
+  },
+  applyMute() {
+    if (this.useHowler) {
+      try { window.Howler.volume(state.muted ? 0 : 1); } catch (e) {}
+    }
+  },
+  startWind() {
+    if (!this.useHowler || this.windStarted || state.muted) return;
+    const list = this.howls.wind;
+    if (list && list[0]) { try { list[0].play(); this.windStarted = true; } catch (e) {} }
+  },
+  // pick a random variant index, never the same as last time
+  pick(key) {
+    const files = AUDIO_FILES[key];
+    if (!files || files.length === 0) return -1;
+    if (files.length === 1) return 0;
+    let idx;
+    do { idx = (Math.random() * files.length) | 0; } while (idx === this.lastVariant[key]);
+    this.lastVariant[key] = idx;
+    return idx;
+  },
+  play(key, vol) {
+    if (state.muted) return;
+    if (this.useHowler && this.howls[key]) {
+      const idx = this.pick(key);
+      const h = this.howls[key][idx];
+      if (!h) { this.synth(key); return; }
+      try {
+        const id = h.play();
+        // ±1-3 semitones pitch, ±10-20% volume
+        const semitones = (Math.random() * 2 - 1) * 2; // -2..+2
+        h.rate(Math.pow(2, semitones / 12), id);
+        h.volume((vol || 0.9) * (0.85 + Math.random() * 0.3), id);
+      } catch (e) { this.synth(key); }
+    } else {
+      this.synth(key);
+    }
+  },
+  // ---- tiny synth fallback (ZzFX-style blips, only for UI/coin or when files miss) ----
+  _ac: null,
+  _ctx() {
+    if (!this._ac) { try { this._ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+    if (this._ac && this._ac.state === 'suspended') this._ac.resume();
+    return this._ac;
+  },
+  _blip(freq, dur, type, vol, when) {
+    const ac = this._ctx(); if (!ac) return;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    const t0 = ac.currentTime + (when || 0);
+    g.gain.setValueAtTime(vol || 0.08, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  },
+  _noise(dur, freq, vol) {
+    const ac = this._ctx(); if (!ac) return;
+    const len = Math.max(1, (ac.sampleRate * dur) | 0);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 1600; f.Q.value = 1.1;
+    const g = ac.createGain(); g.gain.value = vol || 0.1;
+    src.connect(f).connect(g).connect(ac.destination); src.start();
+  },
+  synth(key) {
+    // layered-noise scoop (band-pass hiss + low thud), per the research recipe
+    if (key === 'dig') { this._noise(0.09, 800 + Math.random() * 1700, 0.11); this._blip(95 + Math.random() * 25, 0.07, 'triangle', 0.05); }
+    else if (key === 'stepSand') this._noise(0.06, 500 + Math.random() * 400, 0.05);
+    else if (key === 'stepHard') { this._noise(0.04, 2000, 0.05); this._blip(140, 0.04, 'triangle', 0.03); }
+    else if (key === 'coin' || key === 'chaching') { this._blip(1320, 0.07, 'sine', 0.07); this._blip(1760, 0.12, 'sine', 0.06, 0.05); }
+    else if (key === 'levelup') [523, 659, 784, 1046].forEach((f, i) => this._blip(f, 0.12, 'triangle', 0.08, i * 0.09));
+    else if (key === 'uiBuy') { this._blip(523, 0.08, 'triangle', 0.08); this._blip(659, 0.08, 'triangle', 0.08, 0.07); this._blip(784, 0.16, 'triangle', 0.08, 0.14); }
+    else if (key === 'uiClick') this._blip(880, 0.05, 'sine', 0.05);
+    else if (key === 'uiError') this._blip(160, 0.18, 'sawtooth', 0.04);
+    else if (key === 'pour') this._noise(0.35, 1200, 0.09);
+    else if (key === 'thud') this._blip(90, 0.1, 'triangle', 0.09);
+  },
+  state() {
+    const out = { useHowler: this.useHowler, ready: this.ready };
+    for (const k of Object.keys(AUDIO_FILES)) {
+      const list = this.howls[k];
+      if (!this.useHowler) { out[k] = 'synth-fallback'; continue; }
+      if (!list) { out[k] = 'error'; continue; }
+      out[k] = list.map(h => { try { return h.state(); } catch (e) { return 'error'; } }).join(',');
+    }
+    return out;
+  }
+};
 const sfx = {
-  dig: () => digNoise(),
-  sell: () => { blip(660, .09, 'sine', .09); blip(990, .14, 'sine', .09, .08); },
-  buy: () => { blip(523, .08, 'triangle', .09); blip(659, .08, 'triangle', .09, .07); blip(784, .16, 'triangle', .09, .14); },
-  level: () => { [523, 659, 784, 1046].forEach((f, i) => blip(f, .12, 'triangle', .09, i * .09)); },
-  denied: () => blip(160, .18, 'sawtooth', .05)
+  dig: () => AudioSys.play('dig', 0.85),
+  stepSand: () => AudioSys.play('stepSand', 0.4),
+  stepHard: () => AudioSys.play('stepHard', 0.35),
+  coin: () => AudioSys.play('coin', 0.7),
+  sell: () => { AudioSys.play('chaching', 0.9); AudioSys.play('pour', 0.7); },
+  buy: () => AudioSys.play('uiBuy', 0.9),
+  level: () => AudioSys.play('levelup', 0.9),
+  denied: () => AudioSys.play('uiError', 0.8),
+  click: () => AudioSys.play('uiClick', 0.6),
+  thud: () => AudioSys.play('thud', 0.8)
 };
 
-/* ---------------- Three.js scene ---------------- */
-let renderer, scene, camera;
-let piles = [];        // { mesh, geo, base, dents, remaining, depleted, collider }
-let pileMeshes = [];
-let hopperPos = new THREE.Vector3(10, 0, 4);
-let terminalPos = new THREE.Vector3(-10, 0, 4);
-let handTool = null, sandMound = null;
-const WORLD_BOUND = 42;
-const colliders = []; // {x, z, r}
+/* ---------------- Seeded RNG + value noise (deterministic terrain) ---------------- */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function makeNoise2D(seed) {
+  const rand = mulberry32(seed);
+  const perm = new Uint8Array(512);
+  const p = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) p[i] = i;
+  for (let i = 255; i > 0; i--) { const j = (rand() * (i + 1)) | 0; const t = p[i]; p[i] = p[j]; p[j] = t; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  function hash(ix, iy) { return perm[(perm[ix & 255] + iy) & 255] / 255; }
+  function smooth(t) { return t * t * (3 - 2 * t); }
+  function noise(x, y) {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = x - ix, fy = y - iy;
+    const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+    const u = smooth(fx), v = smooth(fy);
+    return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1; // -1..1
+  }
+  // 3-octave fractal, domain-warped for wind-swept dunes
+  return function fbm(x, y) {
+    const wx = x + 0.35 * noise(x * 0.11 + 7.3, y * 0.11 + 2.9);
+    const wy = y + 0.35 * noise(x * 0.11 + 1.7, y * 0.11 + 8.4);
+    let s = 0, amp = 0.55, f = 1;
+    for (let o = 0; o < 3; o++) { s += amp * noise(wx * f, wy * f); amp *= 0.5; f *= 2.1; }
+    return s; // roughly -1..1
+  };
+}
 
+/* ---------------- SandField: CPU heightfield (Grain by Grain pattern, MIT) ----------------
+   top = sand surface, base = solid surface under it, orig = top at build,
+   plot = 1 inside the diggable yard. dig() takes a soft bowl; settle()
+   slumps slopes steeper than the angle of repose (34 deg), flipping scan
+   direction every pass so piles don't lean. */
+const NB8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+class SandField {
+  constructor(nx, nz, cell, x0, z0, repose) {
+    this.nx = nx; this.nz = nz; this.cell = cell; this.x0 = x0; this.z0 = z0;
+    const n = nx * nz;
+    this.top = new Float32Array(n);
+    this.base = new Float32Array(n);
+    this.orig = new Float32Array(n);
+    this.plot = new Uint8Array(n);
+    this.maxStep = Math.tan(((repose || 34) * Math.PI) / 180) * cell;
+    this.maxDiag = this.maxStep * Math.SQRT2;
+    this.dirty = null; this.active = null; this.flipN = 0;
+    this.plotStart = 0;
+  }
+  get width() { return (this.nx - 1) * this.cell; }
+  get depth() { return (this.nz - 1) * this.cell; }
+  idx(i, j) { return j * this.nx + i; }
+  sample(a, x, z) {
+    let fx = (x - this.x0) / this.cell, fz = (z - this.z0) / this.cell;
+    fx = fx < 0 ? 0 : fx > this.nx - 1.001 ? this.nx - 1.001 : fx;
+    fz = fz < 0 ? 0 : fz > this.nz - 1.001 ? this.nz - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j;
+    const k = j * this.nx + i;
+    const a0 = a[k], a1 = a[k + 1], a2 = a[k + this.nx], a3 = a[k + this.nx + 1];
+    return a0 + (a1 - a0) * u + (a2 - a0) * v + (a0 - a1 - a2 + a3) * u * v;
+  }
+  height(x, z) { return this.sample(this.top, x, z); }
+  baseAt(x, z) { return this.sample(this.base, x, z); }
+  depthAt(x, z) { return this.height(x, z) - this.baseAt(x, z); }
+  inPlot(x, z) {
+    const i = Math.round((x - this.x0) / this.cell), j = Math.round((z - this.z0) / this.cell);
+    if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return false;
+    return this.plot[j * this.nx + i] === 1;
+  }
+  raycast(ox, oy, oz, dx, dy, dz, maxDist) {
+    const step = this.cell * 0.5;
+    let prevT = 0;
+    for (let t = step; t <= maxDist + step; t += step) {
+      const tt = Math.min(t, maxDist);
+      const x = ox + dx * tt, y = oy + dy * tt, z = oz + dz * tt;
+      if (y <= this.height(x, z)) {
+        let a = prevT, b = tt;
+        for (let k = 0; k < 8; k++) {
+          const m = (a + b) * 0.5;
+          if (oy + dy * m <= this.height(ox + dx * m, oz + dz * m)) b = m; else a = m;
+        }
+        return { t: b, x: ox + dx * b, y: oy + dy * b, z: oz + dz * b };
+      }
+      prevT = tt;
+      if (tt >= maxDist) break;
+    }
+    return null;
+  }
+  dig(x, z, r, vol, plotOnly) {
+    const c = this.cell, A = c * c;
+    const i0 = Math.max(1, Math.floor((x - r - this.x0) / c)), i1 = Math.min(this.nx - 2, Math.ceil((x + r - this.x0) / c));
+    const j0 = Math.max(1, Math.floor((z - r - this.z0) / c)), j1 = Math.min(this.nz - 2, Math.ceil((z + r - this.z0) / c));
+    if (i0 > i1 || j0 > j1) return 0;
+    let sumW = 0;
+    const r2 = r * r;
+    for (let j = j0; j <= j1; j++) {
+      const dz = this.z0 + j * c - z;
+      for (let i = i0; i <= i1; i++) {
+        const k = j * this.nx + i;
+        if (plotOnly && !this.plot[k]) continue;
+        const dx = this.x0 + i * c - x, d2 = dx * dx + dz * dz;
+        if (d2 >= r2) continue;
+        if (this.top[k] - this.base[k] <= 1e-5) continue;
+        const w = 1 - d2 / r2;
+        sumW += w * w;
+      }
+    }
+    if (sumW <= 0) return 0;
+    let kd = Math.min(vol / (sumW * A), r * 0.55);
+    let taken = 0;
+    for (let pass = 0; pass < 2 && taken < vol * 0.98; pass++) {
+      for (let j = j0; j <= j1; j++) {
+        const dz = this.z0 + j * c - z;
+        for (let i = i0; i <= i1; i++) {
+          const k = j * this.nx + i;
+          if (plotOnly && !this.plot[k]) continue;
+          const dx = this.x0 + i * c - x, d2 = dx * dx + dz * dz;
+          if (d2 >= r2) continue;
+          const s = this.top[k] - this.base[k];
+          if (s <= 1e-5) continue;
+          const w = 1 - d2 / r2;
+          const want = Math.min(kd * w * w, s, (vol - taken) / A);
+          if (want <= 0) continue;
+          this.top[k] = this.top[k] - want;
+          taken += want * A;
+        }
+      }
+      kd *= 0.6;
+    }
+    this.touch(i0 - 1, j0 - 1, i1 + 1, j1 + 1);
+    return taken;
+  }
+  touch(i0, j0, i1, j1) {
+    i0 = Math.max(0, i0); j0 = Math.max(0, j0);
+    i1 = Math.min(this.nx - 1, i1); j1 = Math.min(this.nz - 1, j1);
+    const d = this.dirty;
+    this.dirty = d ? { i0: Math.min(d.i0, i0), j0: Math.min(d.j0, j0), i1: Math.max(d.i1, i1), j1: Math.max(d.j1, j1) } : { i0, j0, i1, j1 };
+    const a = this.active;
+    this.active = a ? { i0: Math.min(a.i0, i0), j0: Math.min(a.j0, j0), i1: Math.max(a.i1, i1), j1: Math.max(a.j1, j1) } : { i0, j0, i1, j1 };
+  }
+  get settling() { return this.active !== null; }
+  settle(passes, budget) {
+    passes = passes || 2; budget = budget || 60000;
+    let moved = 0;
+    const nx = this.nx, top = this.top, base = this.base;
+    for (let p = 0; p < passes; p++) {
+      const a = this.active;
+      if (!a) break;
+      const area = (a.i1 - a.i0 + 1) * (a.j1 - a.j0 + 1);
+      if (area > budget && p > 0) break;
+      let ti0 = 1e9, tj0 = 1e9, ti1 = -1, tj1 = -1;
+      let pass = 0;
+      const ms = this.maxStep, md = this.maxDiag;
+      const flip = (this.flipN++ & 1) === 1;
+      for (let jj = a.j0; jj <= a.j1; jj++) {
+        const j = flip ? a.j1 - (jj - a.j0) : jj;
+        if (j < 1 || j > this.nz - 2) continue;
+        for (let ii = a.i0; ii <= a.i1; ii++) {
+          const i = flip ? a.i1 - (ii - a.i0) : ii;
+          if (i < 1 || i > nx - 2) continue;
+          const k = j * nx + i;
+          let s = top[k] - base[k];
+          if (s <= 1e-6) continue;
+          let h = top[k];
+          let any = false;
+          for (let n = 0; n < 8; n++) {
+            const o = NB8[n];
+            const kk = k + o[0] + o[1] * nx;
+            const lim = n < 4 ? ms : md;
+            const diff = h - top[kk] - lim;
+            if (diff <= 1e-5) continue;
+            const mv = Math.min(diff * 0.22, s);
+            if (mv <= 0) continue;
+            top[k] = h - mv;
+            top[kk] = top[kk] + mv;
+            h -= mv; s -= mv; pass += mv; any = true;
+            const ni = i + o[0], nj = j + o[1];
+            if (ni < ti0) ti0 = ni; if (ni > ti1) ti1 = ni;
+            if (nj < tj0) tj0 = nj; if (nj > tj1) tj1 = nj;
+            if (s <= 1e-6) break;
+          }
+          if (any) {
+            if (i < ti0) ti0 = i; if (i > ti1) ti1 = i;
+            if (j < tj0) tj0 = j; if (j > tj1) tj1 = j;
+          }
+        }
+      }
+      moved += pass;
+      if (ti1 < 0 || pass < 1e-5) { this.active = null; break; }
+      const r = { i0: Math.max(0, ti0 - 1), j0: Math.max(0, tj0 - 1), i1: Math.min(nx - 1, ti1 + 1), j1: Math.min(this.nz - 1, tj1 + 1) };
+      this.active = r;
+      const d = this.dirty;
+      this.dirty = d ? { i0: Math.min(d.i0, r.i0), j0: Math.min(d.j0, r.j0), i1: Math.max(d.i1, r.i1), j1: Math.max(d.j1, r.j1) } : { i0: r.i0, j0: r.j0, i1: r.i1, j1: r.j1 };
+    }
+    return moved * this.cell * this.cell;
+  }
+  settleAll(maxPasses) {
+    this.active = { i0: 0, j0: 0, i1: this.nx - 1, j1: this.nz - 1 };
+    const t0 = performance.now();
+    for (let p = 0; p < (maxPasses || 400) && this.active; p++) {
+      this.settle(1, 1e9);
+      if (performance.now() - t0 > 600) break; // never block boot for long
+    }
+    this.active = null;
+  }
+  plotVolume() {
+    let v = 0;
+    const n = this.top.length;
+    for (let k = 0; k < n; k++) if (this.plot[k]) { const s = this.top[k] - this.base[k] - 0.03; if (s > 0) v += s; }
+    return v * this.cell * this.cell;
+  }
+  markStart() {
+    this.orig.set(this.top);
+    this.plotStart = this.plotVolume();
+    this.dirty = { i0: 0, j0: 0, i1: this.nx - 1, j1: this.nz - 1 };
+  }
+}
+
+/* ---------------- Terrain generation ----------------
+   One heightfield for the yard: domain-warped dune swells outside the lot,
+   a flat asphalt lot, and 11 sand mounds (the diggable piles). */
+const FIELD_GEN = 3; // bump when terrain generation changes (invalidates old saves' field data)
+const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
+const MOUNDS = [
+  [-18, -2], [-12, -10], [-4, -14], [4, -14], [12, -10],
+  [18, -2], [-22, -12], [22, -12], [0, -20],
+  [-6, 1], [7, 1] // close to the lot edge — digging within seconds of spawn
+];
+const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 };
+function lotMask(x, z) {
+  // 1 inside the lot (with a soft ~2 m blend), 0 outside
+  const dx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
+  const dz = Math.max(LOT.z0 - z, 0, z - LOT.z1);
+  const d = Math.hypot(dx, dz);
+  return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
+}
+function buildField() {
+  const f = new SandField(FIELD.nx, FIELD.nz, FIELD.cell, FIELD.x0, FIELD.z0, 34);
+  const fbm = makeNoise2D(1337);
+  const rand = mulberry32(4242);
+  const moundH = MOUNDS.map(() => 2.4 + rand() * 0.9);
+  for (let j = 0; j < f.nz; j++) {
+    for (let i = 0; i < f.nx; i++) {
+      const k = j * f.nx + i;
+      const x = f.x0 + i * f.cell, z = f.z0 + j * f.cell;
+      const m = lotMask(x, z);
+      // dune swells: large low-frequency octave, 10-30 m wavelength.
+      // Kept gentle (max slope below the 34 deg angle of repose) so the
+      // build-time settle finishes fast and dunes don't slump away.
+      let dune = 0.55 * fbm(x * 0.045, z * 0.045) + 0.2 * fbm(x * 0.13 + 5, z * 0.13 + 9);
+      dune = Math.max(0, dune) * 0.9; // 0..~0.9 m swells
+      f.base[k] = 0.02 + dune * (1 - m);
+      // sand depth: mound bumps + thin cover over the dunes, none on the lot
+      let depth = 0;
+      for (let s = 0; s < MOUNDS.length; s++) {
+        const dx = x - MOUNDS[s][0], dz = z - MOUNDS[s][1];
+        const d2 = dx * dx + dz * dz;
+        depth += moundH[s] * Math.exp(-d2 / (2 * 2.2 * 2.2));
+      }
+      depth += 0.12 * (1 - m) * (0.7 + 0.3 * fbm(x * 0.3, z * 0.3));
+      f.top[k] = f.base[k] + depth;
+      f.plot[k] = depth > 0.05 ? 1 : 0;
+    }
+  }
+  f.settleAll(80); // mounds slump to the angle of repose, like real sand
+  f.markStart();
+  return f;
+}
+
+/* ---------------- Procedural canvas textures ---------------- */
 function canvasTexture(size, draw, repeat) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   draw(c.getContext('2d'), size);
@@ -135,67 +510,98 @@ function canvasTexture(size, draw, repeat) {
   t.encoding = THREE.sRGBEncoding;
   return t;
 }
-/* Warm golden sand: mottled blotches + tiny white glint sparkles. */
-function sandTexture() {
+/* Normal map generated from a height function (encoded RGB, linear data). */
+function normalTextureFromHeight(size, heightFn, strength) {
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) h[y * size + x] = heightFn(x / size, y / size);
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const xl = h[y * size + ((x - 1 + size) % size)];
+      const xr = h[y * size + ((x + 1) % size)];
+      const yu = h[((y - 1 + size) % size) * size + x];
+      const yd = h[((y + 1) % size) * size + x];
+      let nx = -(xr - xl) * strength, ny = -(yd - yu) * strength, nz = 1;
+      const l = Math.hypot(nx, ny, nz);
+      nx /= l; ny /= l; nz /= l;
+      const o = (y * size + x) * 4;
+      img.data[o] = (nx * 0.5 + 0.5) * 255;
+      img.data[o + 1] = (ny * 0.5 + 0.5) * 255;
+      img.data[o + 2] = (nz * 0.5 + 0.5) * 255;
+      img.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+/* Wind-ripple sand colour: warm base, wavy ripple bands, mottling, glints. */
+function rippleTexture() {
   return canvasTexture(256, (g, s) => {
-    g.fillStyle = '#f0c35e'; g.fillRect(0, 0, s, s);
-    // large soft mottled blotches
-    for (let i = 0; i < 46; i++) {
-      const r = 12 + Math.random() * 34;
-      const x = Math.random() * s, y = Math.random() * s;
+    g.fillStyle = '#e6c07e'; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y++) {
+      const wob = Math.sin(y * 0.11) * 6 + Math.sin(y * 0.031 + 2) * 10;
+      for (let x = 0; x < s; x += 2) {
+        const v = Math.sin((x + wob) * 0.55) * 0.5 + 0.5;
+        const a = 0.10 + v * 0.14;
+        g.fillStyle = v > 0.5 ? 'rgba(255,232,170,' + a + ')' : 'rgba(190,148,78,' + a + ')';
+        g.fillRect(x, y, 2, 1);
+      }
+    }
+    for (let i = 0; i < 40; i++) {
+      const r = 12 + Math.random() * 30, x = Math.random() * s, y = Math.random() * s;
       const grad = g.createRadialGradient(x, y, 0, x, y, r);
-      const c = Math.random() < .5 ? 'rgba(214,164,72,0.35)' : 'rgba(255,226,150,0.35)';
-      grad.addColorStop(0, c); grad.addColorStop(1, 'rgba(255,226,150,0)');
+      const col = Math.random() < .5 ? 'rgba(214,164,72,0.28)' : 'rgba(255,226,150,0.28)';
+      grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(255,226,150,0)');
       g.fillStyle = grad;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
-    // fine grain
-    for (let i = 0; i < 5200; i++) {
-      const v = Math.random();
-      g.fillStyle = v < .5 ? 'rgba(190,148,78,.5)' : (v < .8 ? 'rgba(255,228,165,.55)' : 'rgba(160,120,55,.5)');
-      g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 1 + Math.random() * 2);
-    }
-    // white glint sparkles
     for (let i = 0; i < 260; i++) {
       g.fillStyle = 'rgba(255,255,255,' + (0.5 + Math.random() * 0.5) + ')';
-      const r = Math.random() * 1.3 + 0.4;
-      g.beginPath(); g.arc(Math.random() * s, Math.random() * s, r, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(Math.random() * s, Math.random() * s, Math.random() * 1.2 + 0.4, 0, Math.PI * 2); g.fill();
     }
-  }, 30);
+  });
 }
-/* Sand pile texture: same warm sand, edges fade to transparent (soft round patch). */
-function pileTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#f2cd72'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 40; i++) {
-    const r = 10 + Math.random() * 30;
-    const x = Math.random() * 256, y = Math.random() * 256;
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    const col = Math.random() < .5 ? 'rgba(216,166,74,0.4)' : 'rgba(255,228,155,0.4)';
-    grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(255,228,155,0)');
-    g.fillStyle = grad;
-    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-  }
-  for (let i = 0; i < 4200; i++) {
-    const v = Math.random();
-    g.fillStyle = v < .5 ? 'rgba(190,148,78,.5)' : (v < .8 ? 'rgba(255,228,165,.55)' : 'rgba(160,120,55,.5)');
-    g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2);
-  }
-  for (let i = 0; i < 320; i++) {
-    g.fillStyle = 'rgba(255,255,255,' + (0.55 + Math.random() * 0.45) + ')';
-    g.beginPath(); g.arc(Math.random() * 256, Math.random() * 256, Math.random() * 1.2 + 0.4, 0, Math.PI * 2); g.fill();
-  }
-  // fade edges to transparent so the square patch reads as a round sand stain
-  g.globalCompositeOperation = 'destination-in';
-  const fade = g.createRadialGradient(128, 128, 70, 128, 128, 128);
-  fade.addColorStop(0, 'rgba(0,0,0,1)');
-  fade.addColorStop(0.82, 'rgba(0,0,0,1)');
-  fade.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = fade; g.fillRect(0, 0, 256, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.encoding = THREE.sRGBEncoding;
-  return t;
+function rippleNormalTexture() {
+  return normalTextureFromHeight(256, (u, v) => {
+    const wob = Math.sin(v * 6.9) * 0.12 + Math.sin(v * 1.9 + 2) * 0.2;
+    return Math.sin((u + wob) * 34.5) * 0.5 + Math.sin(v * 19.4) * 0.22;
+  }, 2.2);
+}
+/* Loose dug sand: lumpier, damper, darker. */
+function looseTexture() {
+  return canvasTexture(256, (g, s) => {
+    g.fillStyle = '#c99a5e'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 260; i++) {
+      const r = 3 + Math.random() * 14, x = Math.random() * s, y = Math.random() * s;
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      const col = Math.random() < .5 ? 'rgba(160,118,58,0.5)' : 'rgba(232,190,120,0.5)';
+      grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(232,190,120,0)');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+    for (let i = 0; i < 3000; i++) {
+      g.fillStyle = Math.random() < .5 ? 'rgba(120,88,40,.5)' : 'rgba(240,205,140,.5)';
+      g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    }
+  });
+}
+function looseNormalTexture() {
+  const rand = mulberry32(77);
+  const blobs = [];
+  for (let i = 0; i < 60; i++) blobs.push([rand(), rand(), 0.02 + rand() * 0.05, 0.5 + rand()]);
+  return normalTextureFromHeight(256, (u, v) => {
+    let h = 0;
+    for (const b of blobs) {
+      const dx = u - b[0], dy = v - b[1];
+      const d2 = dx * dx + dy * dy;
+      h += b[3] * Math.exp(-d2 / (b[2] * b[2]));
+    }
+    return h;
+  }, 3.0);
 }
 function asphaltTexture() {
   return canvasTexture(512, (g, s) => {
@@ -204,7 +610,6 @@ function asphaltTexture() {
       g.fillStyle = Math.random() < .5 ? 'rgba(0,0,0,.28)' : 'rgba(255,255,255,.07)';
       g.fillRect(Math.random() * s, Math.random() * s, 2, 2);
     }
-    // faint oil stains
     for (let i = 0; i < 8; i++) {
       const x = Math.random() * s, y = Math.random() * s, r = 14 + Math.random() * 26;
       const grad = g.createRadialGradient(x, y, 0, x, y, r);
@@ -212,7 +617,6 @@ function asphaltTexture() {
       g.fillStyle = grad;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
-    // parking bay lines
     g.strokeStyle = 'rgba(255,255,255,.88)'; g.lineWidth = 5;
     for (let x = 40; x < s; x += 86) { g.beginPath(); g.moveTo(x, 26); g.lineTo(x, s - 26); g.stroke(); }
     g.beginPath(); g.moveTo(0, 26); g.lineTo(s, 26); g.stroke();
@@ -247,93 +651,447 @@ function signTexture(text, bg, fg) {
   });
 }
 
-/* ---------------- Sand piles: deforming heightfields ---------------- */
-const PILE_SIZE = 9.4, PILE_SEG = 22, PILE_RADIUS = 4.7, PILE_HEIGHT = 3.3;
-let pileMat = null;
-function makePile(x, z, idx) {
-  const geo = new THREE.PlaneGeometry(PILE_SIZE, PILE_SIZE, PILE_SEG, PILE_SEG);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  const base = new Float32Array(pos.count);
-  const dents = new Float32Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i), pz = pos.getZ(i);
-    const r = Math.hypot(px, pz) / PILE_RADIUS;
-    const dome = r >= 1 ? 0 : Math.pow(1 - r * r, 1.4) * PILE_HEIGHT;
-    const n = 1 + (Math.sin(px * 2.3 + idx * 3.1) + Math.cos(pz * 1.9 + idx * 1.7)) * 0.04;
-    base[i] = dome * n;
-    pos.setY(i, base[i]);
-  }
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  const mesh = new THREE.Mesh(geo, pileMat);
-  mesh.position.set(x, 0.02, z);
-  mesh.receiveShadow = true;
-  mesh.userData.pileIndex = idx;
-  scene.add(mesh);
-  const collider = { x, z, r: 4.2 };
-  colliders.push(collider);
-  const pile = { mesh, geo, base, dents, remaining: PILE_TOTAL_KG, depleted: false, collider };
-  piles.push(pile);
-  pileMeshes.push(mesh);
+/* ---------------- SandView: the sand on the GPU (Grain by Grain pattern) ----------------
+   One vertex per field cell, lifted by a float texture (R = sand top,
+   G = solid base, B = top at start, A = inside the dig plot). Normals are
+   built from the four neighbouring texels, so they stay correct after
+   digging. Untouched sand shows wind ripples; dug sand is looser/damper.
+   customDepthMaterial reuses the vertex code so shadows follow the holes. */
+const SAND_VERT_HEAD = `
+uniform sampler2D uH;
+uniform vec4 uGrid;
+attribute vec2 aCell;
+varying float vDepth;
+varying float vDug;
+varying float vPlot;
+varying vec3 vW;
+varying vec3 vNW;
+varying float vCliff;
+float cliffAt(ivec2 cc, float b, ivec2 tsz) {
+  float bL = texelFetch(uH, ivec2(max(cc.x - 1, 0), cc.y), 0).g;
+  float bR = texelFetch(uH, ivec2(min(cc.x + 1, tsz.x - 1), cc.y), 0).g;
+  float bD = texelFetch(uH, ivec2(cc.x, max(cc.y - 1, 0)), 0).g;
+  float bU = texelFetch(uH, ivec2(cc.x, min(cc.y + 1, tsz.y - 1)), 0).g;
+  float m = max(max(abs(b - bL), abs(b - bR)), max(abs(b - bD), abs(b - bU)));
+  return step(0.3, m);
 }
-/* Recompute one pile's surface from remaining sand + accumulated craters. */
-function updatePileGeometry(i) {
-  const p = piles[i];
-  const pos = p.geo.attributes.position;
-  const f = Math.max(0, p.remaining / PILE_TOTAL_KG);
-  const s = Math.pow(f, 0.55); // whole mound subsides as sand leaves
-  for (let v = 0; v < pos.count; v++) {
-    let h = p.base[v] * s * (1 - p.dents[v] * 0.85);
-    if (h < 0.02 && p.base[v] > 0) h = 0.02;
-    pos.setY(v, h);
-  }
-  pos.needsUpdate = true;
-  p.geo.computeVertexNormals();
-  p.geo.computeBoundingSphere();
-  // The mound's footprint shrinks with it: a nearly-empty pile stops
-  // blocking the player, so the last sand stays reachable on foot.
-  p.collider.r = p.depleted ? 0 : 4.2 * Math.max(0.12, s);
+`;
+const SAND_VERT_NORMAL = `
+ivec2 cc = ivec2(aCell);
+ivec2 tsz = textureSize(uH, 0);
+vec4 sH = texelFetch(uH, cc, 0);
+float hL = texelFetch(uH, ivec2(max(cc.x - 1, 0), cc.y), 0).r;
+float hR = texelFetch(uH, ivec2(min(cc.x + 1, tsz.x - 1), cc.y), 0).r;
+float hD = texelFetch(uH, ivec2(cc.x, max(cc.y - 1, 0)), 0).r;
+float hU = texelFetch(uH, ivec2(cc.x, min(cc.y + 1, tsz.y - 1)), 0).r;
+vec3 objectNormal = normalize(vec3(hL - hR, 2.0 * uGrid.z, hD - hU));
+vNW = objectNormal;
+vDepth = sH.r - sH.g;
+vCliff = cliffAt(cc, sH.g, tsz);
+vPlot = sH.a;
+vDug = clamp((sH.b - sH.r) * 6.0, 0.0, 1.0);
+`;
+const SAND_VERT_BEGIN = `
+vec3 transformed = vec3(position.x, sH.r, position.z);
+vW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+`;
+const SAND_VERT_HEAD_DEPTH = `
+uniform sampler2D uH;
+uniform vec4 uGrid;
+attribute vec2 aCell;
+varying float vDepth;
+varying float vCliff;
+varying vec3 vW;
+float cliffAt(ivec2 cc, float b, ivec2 tsz) {
+  float bL = texelFetch(uH, ivec2(max(cc.x - 1, 0), cc.y), 0).g;
+  float bR = texelFetch(uH, ivec2(min(cc.x + 1, tsz.x - 1), cc.y), 0).g;
+  float bD = texelFetch(uH, ivec2(cc.x, max(cc.y - 1, 0)), 0).g;
+  float bU = texelFetch(uH, ivec2(cc.x, min(cc.y + 1, tsz.y - 1)), 0).g;
+  float m = max(max(abs(b - bL), abs(b - bR)), max(abs(b - bD), abs(b - bU)));
+  return step(0.3, m);
 }
-/* Depress the surface around the dig point (crater that stays). */
-function deformPile(i, point, amount) {
-  const p = piles[i];
-  const lx = point.x - p.mesh.position.x;
-  const lz = point.z - p.mesh.position.z;
-  const pos = p.geo.attributes.position;
-  const R = 1.1;
-  const rate = amount * 0.35;
-  for (let v = 0; v < pos.count; v++) {
-    const dx = pos.getX(v) - lx, dz = pos.getZ(v) - lz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < R * R) {
-      const fall = Math.exp(-d2 / (R * R * 0.45));
-      p.dents[v] = Math.min(1, p.dents[v] + rate * fall);
+`;
+const SAND_VERT_BEGIN_DEPTH = `
+vec4 sH = texelFetch(uH, ivec2(aCell), 0);
+vDepth = sH.a > 0.5 ? sH.r - sH.g : 1.0;
+vCliff = cliffAt(ivec2(aCell), sH.g, textureSize(uH, 0));
+vec3 transformed = vec3(position.x, sH.r, position.z);
+vW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+`;
+const SAND_FRAG_HEAD = `
+uniform sampler2D uRipple;
+uniform sampler2D uRippleN;
+uniform sampler2D uLoose;
+uniform sampler2D uLooseN;
+uniform vec3 uTintA;
+uniform vec3 uTintB;
+uniform vec4 uRing;
+uniform vec3 uRingCol;
+uniform float uRingY;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uSparkle;
+varying float vDepth;
+varying float vDug;
+varying float vPlot;
+varying vec3 vW;
+varying vec3 vNW;
+varying float vCliff;
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+`;
+const SAND_FRAG_DISCARD = `
+if (vCliff > 0.001) {
+  vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
+  if (abs(fn.y) < 0.5) discard;
+}
+float thin = smoothstep(0.004, 0.045, vDepth);
+if (vPlot > 0.5 && thin < ign(gl_FragCoord.xy)) discard;
+`;
+const SAND_FRAG_ALBEDO = `
+vec2 suv = vec2(vW.x, -vW.z);
+vec3 rip = texture2D(uRipple, suv * 0.22).rgb;
+vec3 rip2 = texture2D(uRipple, suv * 0.053 + 0.37).rgb;
+vec3 loo = texture2D(uLoose, suv * 0.45).rgb;
+float lum = dot(rip, vec3(0.333));
+vec3 dune = uTintA * (0.42 + 0.42 * lum) * (0.88 + 0.24 * dot(rip2, vec3(0.333)));
+vec3 dug = uTintB * (0.5 + 0.7 * dot(loo, vec3(0.333))) * 0.85;
+float dugK = smoothstep(0.0, 1.0, vDug);
+vec3 sandCol = mix(dune, dug, dugK);
+sandCol *= 1.0 - 0.12 * dugK * smoothstep(0.1, 1.2, vDepth);
+float rd = length(vW.xz - uRing.xy);
+float near = (1.0 - smoothstep(0.12, 0.4, abs(vW.y - uRingY))) * smoothstep(0.35, 0.7, normalize(vNW).y);
+float ring = (1.0 - smoothstep(0.012, 0.03, abs(rd - uRing.z))) * uRing.w * near;
+float inside = (1.0 - smoothstep(uRing.z * 0.5, uRing.z, rd)) * uRing.w * near;
+sandCol = mix(sandCol, sandCol * 1.1 + 0.03, inside * 0.45);
+diffuseColor.rgb = sandCol;
+`;
+const SAND_FRAG_NORMAL = `
+{
+  vec3 Nw = normalize(vNW);
+  vec3 nR = texture2D(uRippleN, suv * 0.22).xyz * 2.0 - 1.0;
+  vec3 nL = texture2D(uLooseN, suv * 0.45).xyz * 2.0 - 1.0;
+  vec3 nt = normalize(mix(nR * vec3(1.15, 1.15, 1.0), nL * vec3(0.9, 0.9, 1.0), dugK));
+  vec3 T = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x);
+  vec3 B = normalize(cross(Nw, T));
+  vec3 nW = normalize(T * nt.x + B * nt.y + Nw * nt.z);
+  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+}
+`;
+const SAND_FRAG_EMISSIVE = `
+#include <emissivemap_fragment>
+{
+  vec2 gp = floor(vW.xz * 70.0);
+  float g = h21(gp);
+  if (g > 0.986) {
+    vec3 gn = normalize(vec3(h21(gp + 1.7) - 0.5, 0.6, h21(gp + 3.1) - 0.5));
+    vec3 V = normalize(cameraPosition - vW);
+    vec3 Hh = normalize(V + uSunDir);
+    float sp = pow(max(dot(gn, Hh), 0.0), 60.0);
+    float dist = length(cameraPosition - vW);
+    totalEmissiveRadiance += vec3(1.0, 0.93, 0.75) * sp * 2.2 * uSparkle * (1.0 - smoothstep(4.0, 16.0, dist)) * (1.0 - dugK * 0.6);
+  }
+  totalEmissiveRadiance += uRingCol * ring * 0.45;
+}
+`;
+
+class SandView {
+  constructor(field) {
+    this.field = field;
+    const { nx, nz } = field;
+    this.data = new Float32Array(nx * nz * 4);
+    this.tex = new THREE.DataTexture(this.data, nx, nz, THREE.RGBAFormat, THREE.FloatType);
+    this.tex.minFilter = THREE.NearestFilter;
+    this.tex.magFilter = THREE.NearestFilter;
+    this.tex.generateMipmaps = false;
+    this.syncAll();
+    this.uniforms = {
+      uH: { value: this.tex },
+      uGrid: { value: new THREE.Vector4(field.x0, field.z0, field.cell, nx) },
+      uRipple: { value: rippleTexture() },
+      uRippleN: { value: rippleNormalTexture() },
+      uLoose: { value: looseTexture() },
+      uLooseN: { value: looseNormalTexture() },
+      uTintA: { value: new THREE.Color('#e8b977') },
+      uTintB: { value: new THREE.Color('#c99a5e') },
+      uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uRingCol: { value: new THREE.Color(1, 0.62, 0.1) },
+      uRingY: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
+      uTime: { value: 0 },
+      uSparkle: { value: 1 }
+    };
+    const u = this.uniforms;
+    const pos = new Float32Array(nx * nz * 3);
+    const cellA = new Float32Array(nx * nz * 2);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i;
+      pos[k * 3] = field.x0 + i * field.cell;
+      pos[k * 3 + 1] = 0;
+      pos[k * 3 + 2] = field.z0 + j * field.cell;
+      cellA[k * 2] = i; cellA[k * 2 + 1] = j;
     }
+    const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
+    let t = 0;
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+      if ((i + j) & 1) { idx[t++] = a; idx[t++] = c; idx[t++] = b; idx[t++] = b; idx[t++] = c; idx[t++] = d; }
+      else { idx[t++] = a; idx[t++] = c; idx[t++] = d; idx[t++] = a; idx[t++] = d; idx[t++] = b; }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aCell', new THREE.BufferAttribute(cellA, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.boundingSphere = new THREE.Sphere(
+      new THREE.Vector3(field.x0 + field.width / 2, 0, field.z0 + field.depth / 2),
+      Math.hypot(field.width, field.depth));
+    this.material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 });
+    this.material.envMapIntensity = 0.5;
+    this.material.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, u);
+      s.vertexShader = SAND_VERT_HEAD + s.vertexShader
+        .replace('#include <beginnormal_vertex>', SAND_VERT_NORMAL)
+        .replace('#include <begin_vertex>', SAND_VERT_BEGIN);
+      s.fragmentShader = SAND_FRAG_HEAD + s.fragmentShader
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + SAND_FRAG_DISCARD)
+        .replace('#include <map_fragment>', SAND_FRAG_ALBEDO)
+        .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
+        .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
+    };
+    this.material.customProgramCacheKey = () => 'sand-v3';
+    const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    depthMat.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
+      s.vertexShader = SAND_VERT_HEAD_DEPTH + s.vertexShader.replace('#include <begin_vertex>', SAND_VERT_BEGIN_DEPTH);
+      s.fragmentShader = 'varying float vDepth;\n' + s.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\nif (vDepth < 0.01) discard;');
+    };
+    depthMat.customProgramCacheKey = () => 'sand-depth-v3';
+    this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.customDepthMaterial = depthMat;
+    this.mesh.receiveShadow = true;
+    this.mesh.castShadow = true;
+    this.mesh.frustumCulled = false;
   }
-  updatePileGeometry(i);
+  sync() {
+    const f = this.field, d = f.dirty;
+    if (!d) return;
+    const nx = f.nx;
+    for (let j = d.j0; j <= d.j1; j++) {
+      for (let i = d.i0; i <= d.i1; i++) {
+        const k = j * nx + i;
+        this.data[k * 4] = f.top[k];
+        this.data[k * 4 + 1] = f.base[k];
+        this.data[k * 4 + 2] = f.orig[k];
+        this.data[k * 4 + 3] = f.plot[k];
+      }
+    }
+    this.tex.needsUpdate = true;
+    f.dirty = null;
+  }
+  syncAll() {
+    const f = this.field;
+    for (let k = 0; k < f.top.length; k++) {
+      this.data[k * 4] = f.top[k];
+      this.data[k * 4 + 1] = f.base[k];
+      this.data[k * 4 + 2] = f.orig[k];
+      this.data[k * 4 + 3] = f.plot[k];
+    }
+    this.tex.needsUpdate = true;
+    f.dirty = null;
+  }
+  setRing(x, z, y, radius, strength) {
+    this.uniforms.uRing.value.set(x, z, radius, strength);
+    this.uniforms.uRingY.value = y;
+  }
 }
-function refreshPilesVisual() {
-  piles.forEach((p, i) => {
-    p.remaining = state.piles[i];
-    p.depleted = p.remaining <= 0;
-    if (p.depleted) p.collider.r = 0;
-    // craters are not saved; on load the mound is rebuilt from remaining sand only
-    p.dents.fill(0);
-    updatePileGeometry(i);
-  });
+
+/* ---------------- Post-processing: one cheap merged pass ----------------
+   Manual fullscreen pipeline (global THREE r149, no addons):
+   scene -> HalfFloat MSAA target -> bright pass (threshold 0.85) -> 2-pass
+   gaussian blur at half res -> composite (bloom add + ACES + warm grade +
+   vignette + sRGB encode). No SSAO / DoF / SSR. */
+const POST_QUAD_VERT = `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+const POST_BRIGHT_FRAG = `
+uniform sampler2D tDiffuse;
+uniform float uThreshold;
+varying vec2 vUv;
+void main() {
+  vec3 c = texture2D(tDiffuse, vUv).rgb;
+  gl_FragColor = vec4(max(c - vec3(uThreshold), 0.0), 1.0);
+}
+`;
+const POST_BLUR_FRAG = `
+uniform sampler2D tDiffuse;
+uniform vec2 uDir;
+uniform vec2 uTexel;
+varying vec2 vUv;
+void main() {
+  vec3 c = texture2D(tDiffuse, vUv).rgb * 0.227027;
+  vec2 o1 = uDir * uTexel * 1.384615;
+  vec2 o2 = uDir * uTexel * 3.230769;
+  c += texture2D(tDiffuse, vUv + o1).rgb * 0.3162162;
+  c += texture2D(tDiffuse, vUv - o1).rgb * 0.3162162;
+  c += texture2D(tDiffuse, vUv + o2).rgb * 0.0702703;
+  c += texture2D(tDiffuse, vUv - o2).rgb * 0.0702703;
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+const POST_COMPOSITE_FRAG = `
+uniform sampler2D tScene;
+uniform sampler2D tBloom;
+uniform float uBloomStrength;
+uniform float uVignette;
+varying vec2 vUv;
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+void main() {
+  vec3 c = texture2D(tScene, vUv).rgb;
+  c += texture2D(tBloom, vUv).rgb * uBloomStrength;
+  c = aces(c);
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(l), c, 1.14);
+  c *= vec3(1.05, 1.0, 0.96);
+  c = pow(c, vec3(1.0 / 2.2));
+  vec2 d = vUv - 0.5;
+  c *= 1.0 - uVignette * dot(d, d) * 2.2;
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+class PostFX {
+  constructor(renderer) {
+    this.renderer = renderer;
+    this.bloomOn = true;
+    this.cam = new THREE.Camera();
+    this.scene = new THREE.Scene();
+    const geo = new THREE.PlaneGeometry(2, 2);
+    this.brightMat = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, uThreshold: { value: 0.85 } },
+      vertexShader: POST_QUAD_VERT, fragmentShader: POST_BRIGHT_FRAG, depthTest: false, depthWrite: false
+    });
+    this.blurMat = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2(1, 0) }, uTexel: { value: new THREE.Vector2(0.002, 0.002) } },
+      vertexShader: POST_QUAD_VERT, fragmentShader: POST_BLUR_FRAG, depthTest: false, depthWrite: false
+    });
+    this.compMat = new THREE.ShaderMaterial({
+      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.5 }, uVignette: { value: 0.32 } },
+      vertexShader: POST_QUAD_VERT, fragmentShader: POST_COMPOSITE_FRAG, depthTest: false, depthWrite: false
+    });
+    this.quad = new THREE.Mesh(geo, this.compMat);
+    this.quad.frustumCulled = false;
+    this.scene.add(this.quad);
+    this.rtScene = null; this.rtBloomA = null; this.rtBloomB = null;
+    this.resize();
+  }
+  makeRT(w, h, samples) {
+    return new THREE.WebGLRenderTarget(w, h, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      samples: samples || 0, depthBuffer: true, stencilBuffer: false
+    });
+  }
+  resize() {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const w = Math.max(2, size.x | 0), h = Math.max(2, size.y | 0);
+    if (this.rtScene) { this.rtScene.dispose(); this.rtBloomA.dispose(); this.rtBloomB.dispose(); }
+    this.rtScene = this.makeRT(w, h, 4);
+    this.rtBloomA = this.makeRT(w >> 1, h >> 1, 0);
+    this.rtBloomB = this.makeRT(w >> 1, h >> 1, 0);
+    this.blurMat.uniforms.uTexel.value.set(1 / (w >> 1), 1 / (h >> 1));
+  }
+  render(scene, camera) {
+    const r = this.renderer;
+    r.setRenderTarget(this.rtScene);
+    r.render(scene, camera);
+    if (this.bloomOn) {
+      this.quad.material = this.brightMat;
+      this.brightMat.uniforms.tDiffuse.value = this.rtScene.texture;
+      r.setRenderTarget(this.rtBloomA);
+      r.render(this.scene, this.cam);
+      this.quad.material = this.blurMat;
+      this.blurMat.uniforms.tDiffuse.value = this.rtBloomA.texture;
+      this.blurMat.uniforms.uDir.value.set(1, 0);
+      r.setRenderTarget(this.rtBloomB);
+      r.render(this.scene, this.cam);
+      this.blurMat.uniforms.tDiffuse.value = this.rtBloomB.texture;
+      this.blurMat.uniforms.uDir.value.set(0, 1);
+      r.setRenderTarget(this.rtBloomA);
+      r.render(this.scene, this.cam);
+      this.compMat.uniforms.tBloom.value = this.rtBloomA.texture;
+    } else {
+      this.compMat.uniforms.tBloom.value = this.rtBloomA.texture; // stale/empty, strength 0
+      this.compMat.uniforms.uBloomStrength.value = 0;
+    }
+    this.quad.material = this.compMat;
+    this.compMat.uniforms.tScene.value = this.rtScene.texture;
+    r.setRenderTarget(null);
+    r.render(this.scene, this.cam);
+  }
+}
+
+/* ---------------- Three.js scene ---------------- */
+let renderer, scene, camera, postFX, sandView, field;
+let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
+let hopperPos = new THREE.Vector3(10, 0, 4);
+let terminalPos = new THREE.Vector3(-10, 0, 4);
+let handTool = null, sandMound = null;
+const WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30;
+const colliders = []; // {x, z, r}
+let sun = null;
+
+/* MeshStandardMaterial with the rig's env intensity. */
+function std(params) {
+  const m = new THREE.MeshStandardMaterial(params);
+  m.envMapIntensity = 0.5;
+  return m;
+}
+
+/* Procedural environment map: gradient sky + warm ground + bright sun disc.
+   No file to download; PMREM gives every standard material soft IBL. */
+function makeEnvironment() {
+  const envScene = new THREE.Scene();
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#7ec8f0');
+  grad.addColorStop(0.55, '#bfe3f0');
+  grad.addColorStop(0.62, '#e8d9a8');
+  grad.addColorStop(1, '#caa26a');
+  g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
+  const skyTex = new THREE.CanvasTexture(c);
+  skyTex.encoding = THREE.sRGBEncoding;
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 12),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide }));
+  envScene.add(sky);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(50, 24),
+    new THREE.MeshBasicMaterial({ color: 0xcaa26a }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
+  envScene.add(ground);
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(6, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfff6d8 }));
+  sunDisc.position.set(18, 26, 10); sunDisc.lookAt(0, 0, 0);
+  envScene.add(sunDisc);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const tex = pmrem.fromScene(envScene, 0.04).texture;
+  pmrem.dispose();
+  return tex;
 }
 
 function makePalm(x, z, scale) {
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(
     new THREE.CylinderGeometry(0.16, 0.26, 3.4, 8),
-    new THREE.MeshLambertMaterial({ color: 0x8a6b45 })
+    std({ color: 0x8a6b45, roughness: 0.95 })
   );
   trunk.position.y = 1.7; trunk.rotation.z = (Math.random() - .5) * 0.14;
   trunk.castShadow = true;
   g.add(trunk);
-  const frondMat = new THREE.MeshLambertMaterial({ color: 0x46a34a });
+  const frondMat = std({ color: 0x3f8f43, roughness: 0.9 });
   for (let i = 0; i < 8; i++) {
     const frond = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.8, 5), frondMat);
     const a = (i / 8) * Math.PI * 2;
@@ -344,7 +1102,7 @@ function makePalm(x, z, scale) {
     g.add(frond);
   }
   const nut = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6),
-    new THREE.MeshLambertMaterial({ color: 0x6b4a2a }));
+    std({ color: 0x6b4a2a, roughness: 0.9 }));
   nut.position.y = 3.45; g.add(nut);
   g.position.set(x, 0, z);
   g.scale.setScalar(scale || 1);
@@ -354,25 +1112,22 @@ function makePalm(x, z, scale) {
 
 function makeHopper() {
   const g = new THREE.Group();
-  const yellow = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-  const grey = new THREE.MeshLambertMaterial({ color: 0x6b7280 });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x374151 });
+  const yellow = std({ color: 0xeab308, roughness: 0.5, metalness: 0.35 });
+  const grey = std({ color: 0x6b7280, roughness: 0.6, metalness: 0.5 });
+  const dark = std({ color: 0x374151, roughness: 0.7, metalness: 0.3 });
   const body = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.9, 2.3), yellow);
   body.position.y = 1.55; body.castShadow = true; g.add(body);
-  // big grey funnel hopper on top
   const funnel = new THREE.Mesh(new THREE.ConeGeometry(1.8, 1.6, 4), grey);
   funnel.position.y = 3.3; funnel.rotation.y = Math.PI / 4; funnel.castShadow = true; g.add(funnel);
   const rim = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.28, 2.6), dark);
   rim.position.y = 2.6; g.add(rim);
-  // chute at the front
   const chute = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.7), grey);
   chute.position.set(0, 1.0, 1.35); chute.rotation.x = 0.3; g.add(chute);
   [[-1.25, -0.9], [1.25, -0.9], [-1.25, 0.9], [1.25, 0.9]].forEach(([lx, lz]) => {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.8, 0.24), dark);
     leg.position.set(lx, 0.4, lz); g.add(leg);
   });
-  // sand sacks beside it
-  const sackMat = new THREE.MeshLambertMaterial({ color: 0xd9a066 });
+  const sackMat = std({ color: 0xd9a066, roughness: 0.95 });
   for (let i = 0; i < 3; i++) {
     const sack = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), sackMat);
     sack.scale.set(1, 0.75, 1);
@@ -383,44 +1138,37 @@ function makeHopper() {
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2),
     new THREE.MeshBasicMaterial({ map: signTexture('SAND DEPOSIT', '#111827', '#facc15') }));
   sign.position.set(0, 2.0, 1.16); g.add(sign);
-  g.position.copy(hopperPos);
+  g.position.set(hopperPos.x, 0.03, hopperPos.z);
   scene.add(g);
   colliders.push({ x: hopperPos.x, z: hopperPos.z, r: 2.4 });
 }
 
 function makeTerminal() {
   const g = new THREE.Group();
-  const blue = new THREE.MeshLambertMaterial({ color: 0x1e6fd9 });
-  const white = new THREE.MeshLambertMaterial({ color: 0xf1f5f9 });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const blue = std({ color: 0x1e6fd9, roughness: 0.55, metalness: 0.15 });
+  const white = std({ color: 0xf1f5f9, roughness: 0.6 });
+  const dark = std({ color: 0x1e293b, roughness: 0.7 });
   const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.7, 2.4), blue);
   body.position.y = 1.35; body.castShadow = true; g.add(body);
-  // white roof slab with overhang
   const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.22, 2.9), white);
   roof.position.y = 2.85; roof.castShadow = true; g.add(roof);
-  // striped awning over the front
   const awning = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.0),
-    new THREE.MeshLambertMaterial({ map: stripeTexture('#ffffff', '#1e6fd9') }));
+    std({ map: stripeTexture('#ffffff', '#1e6fd9'), roughness: 0.8 }));
   awning.position.set(0, 2.35, 1.45); awning.rotation.x = -0.5; g.add(awning);
-  // counter
   const counter = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.9, 0.7), white);
   counter.position.set(0, 0.45, 1.45); counter.castShadow = true; g.add(counter);
-  // sign board: DESERT SUPPLY
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.4),
     new THREE.MeshBasicMaterial({ map: signTexture('DESERT SUPPLY', '#ffffff', '#1e6fd9') }));
   sign.position.set(0, 1.75, 1.22); g.add(sign);
-  // small side window
   const win = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.9),
-    new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    std({ color: 0x0f172a, roughness: 0.25, metalness: 0.6 }));
   win.position.set(1.72, 1.7, 0); win.rotation.y = Math.PI / 2; g.add(win);
-  g.position.copy(terminalPos);
+  g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
   colliders.push({ x: terminalPos.x, z: terminalPos.z, r: 2.2 });
 }
 
 function makeFences() {
-  // Corrugated fences around the lot (front + sides; the back edge stays
-  // open so the sand piles at the lot edge stay reachable).
   const panels = [
     { c: '#f97316', d: '#ea580c' }, { c: '#2563eb', d: '#1d4ed8' }, { c: '#9ca3af', d: '#6b7280' }
   ];
@@ -428,7 +1176,7 @@ function makeFences() {
     const p = panels[ci % panels.length];
     const m = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 2.0, 0.1),
-      new THREE.MeshLambertMaterial({ map: fenceTexture(p.c, p.d) })
+      std({ map: fenceTexture(p.c, p.d), roughness: 0.8 })
     );
     m.position.set(x, 1.0, z);
     m.rotation.y = rotY;
@@ -436,25 +1184,25 @@ function makeFences() {
     scene.add(m);
     colliders.push({ x, z, r: 1.6 });
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.1, 0.14),
-      new THREE.MeshLambertMaterial({ color: 0x374151 }));
+      std({ color: 0x374151, roughness: 0.7 }));
     post.position.set(x + (rotY === 0 ? 1.55 : 0), 1.05, z + (rotY === 0 ? 0 : 1.55));
     scene.add(post);
   }
   let ci = 0;
-  for (let x = -15; x <= 15; x += 3.05) panel(x, 18.6, 0, ci++);          // front
-  for (let z = 2.5; z <= 18; z += 3.05) panel(-15.6, z, Math.PI / 2, ci++); // left
-  for (let z = 2.5; z <= 18; z += 3.05) panel(15.6, z, Math.PI / 2, ci++);  // right
+  for (let x = -15; x <= 15; x += 3.05) panel(x, 18.6, 0, ci++);
+  for (let z = 2.5; z <= 18; z += 3.05) panel(-15.6, z, Math.PI / 2, ci++);
+  for (let z = 2.5; z <= 18; z += 3.05) panel(15.6, z, Math.PI / 2, ci++);
 }
 
 function makeLamp(x, z) {
   const g = new THREE.Group();
-  const poleMat = new THREE.MeshLambertMaterial({ color: 0x374151 });
+  const poleMat = std({ color: 0x374151, roughness: 0.6, metalness: 0.5 });
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 5.2, 8), poleMat);
   pole.position.y = 2.6; pole.castShadow = true; g.add(pole);
   const arm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.09, 0.09), poleMat);
   arm.position.set(0.5, 5.1, 0); g.add(arm);
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3),
-    new THREE.MeshLambertMaterial({ color: 0x1f2937, emissive: 0xffe9a8, emissiveIntensity: 0.9 }));
+    std({ color: 0x1f2937, roughness: 0.5, emissive: 0xffe9a8, emissiveIntensity: 0.9 }));
   head.position.set(1.0, 5.05, 0); g.add(head);
   g.position.set(x, 0, z);
   scene.add(g);
@@ -462,7 +1210,7 @@ function makeLamp(x, z) {
 }
 
 function makeDunes() {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xe3bd68 });
+  const mat = std({ color: 0xd9b380, roughness: 0.95 });
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2 + 0.3;
     const r = 58 + Math.random() * 26;
@@ -471,7 +1219,6 @@ function makeDunes() {
     dune.position.set(Math.cos(a) * r, -1, Math.sin(a) * r);
     scene.add(dune);
   }
-  // closer dune ridge behind the sand field
   for (let i = 0; i < 6; i++) {
     const a = Math.PI * (0.15 + i * 0.14);
     const r = 44 + Math.random() * 8;
@@ -482,7 +1229,6 @@ function makeDunes() {
   }
 }
 
-/* Huge brown sandstorm wall on the horizon. */
 function makeSandstorm() {
   const cols = [0xb98a4e, 0xa87a3f, 0xc49a5e, 0x9c713a];
   for (let i = 0; i < 18; i++) {
@@ -490,7 +1236,7 @@ function makeSandstorm() {
     const r = 104 + Math.random() * 18;
     const cloud = new THREE.Mesh(
       new THREE.SphereGeometry(11 + Math.random() * 8, 12, 8),
-      new THREE.MeshLambertMaterial({ color: cols[i % cols.length] })
+      std({ color: cols[i % cols.length], roughness: 1 })
     );
     cloud.scale.y = 0.5 + Math.random() * 0.25;
     cloud.position.set(Math.cos(a) * r, 3 + Math.random() * 4, Math.sin(a) * r);
@@ -499,7 +1245,7 @@ function makeSandstorm() {
 }
 
 function makeClouds() {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
+  const mat = std({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.9 });
   for (let i = 0; i < 7; i++) {
     const cl = new THREE.Group();
     for (let j = 0; j < 3; j++) {
@@ -512,172 +1258,211 @@ function makeClouds() {
   }
 }
 
-/* ---- sand particles (pooled) ---- */
-let particles, pData;
-function initParticles() {
-  const N = 160;
-  const geo = new THREE.BufferGeometry();
-  const arr = new Float32Array(N * 3);
-  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-  particles = new THREE.Points(geo, new THREE.PointsMaterial({
-    color: 0xf2cf7e, size: 0.14, transparent: true, opacity: 0.95, sizeAttenuation: true
-  }));
-  particles.frustumCulled = false;
-  scene.add(particles);
-  pData = Array.from({ length: N }, () => ({ life: 0, vx: 0, vy: 0, vz: 0 }));
-  for (let i = 0; i < N; i++) arr[i * 3 + 1] = -10;
-}
-function spawnParticles(point, n) {
-  const arr = particles.geometry.attributes.position.array;
-  // sand arcs from the dig point toward the player (into the tool)
-  const dx = player.pos.x - point.x, dz = player.pos.z - point.z;
-  const dl = Math.hypot(dx, dz) || 1;
-  let spawned = 0;
-  for (let i = 0; i < pData.length && spawned < n; i++) {
-    if (pData[i].life <= 0) {
-      pData[i].life = 0.5 + Math.random() * 0.3;
-      pData[i].vx = (dx / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
-      pData[i].vy = 1.6 + Math.random() * 2.0;
-      pData[i].vz = (dz / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
-      arr[i * 3] = point.x; arr[i * 3 + 1] = point.y; arr[i * 3 + 2] = point.z;
-      spawned++;
-    }
-  }
-}
-function updateParticles(dt) {
-  const arr = particles.geometry.attributes.position.array;
-  for (let i = 0; i < pData.length; i++) {
-    if (pData[i].life > 0) {
-      pData[i].life -= dt;
-      pData[i].vy -= 9.8 * dt;
-      arr[i * 3] += pData[i].vx * dt;
-      arr[i * 3 + 1] += pData[i].vy * dt;
-      arr[i * 3 + 2] += pData[i].vz * dt;
-      if (arr[i * 3 + 1] < 0.03 || pData[i].life <= 0) { pData[i].life = 0; arr[i * 3 + 1] = -10; }
-    }
-  }
-  particles.geometry.attributes.position.needsUpdate = true;
-}
-
-/* ---- floating tool (NO hand — the reference shows only the tool) ---- */
-function buildHandTool() {
-  if (handTool) { camera.remove(handTool); }
-  handTool = new THREE.Group();
-  const silver = new THREE.MeshLambertMaterial({ color: 0xdfe3e8 });
-  const white = new THREE.MeshLambertMaterial({ color: 0xf5f5f5 });
-  const steel = new THREE.MeshLambertMaterial({ color: 0xc0c8d0 });
-  const green = new THREE.MeshLambertMaterial({ color: 0x22c55e });
-  const darkGreen = new THREE.MeshLambertMaterial({ color: 0x16a34a });
-  if (state.tool === 'spoon') {
-    // white/silver spoon, like the reference: long handle, oval bowl
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.55, 8), white);
-    handle.position.y = -0.06; handTool.add(handle);
-    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), silver);
-    bowl.scale.set(1, 0.42, 1.35); bowl.position.y = 0.27; handTool.add(bowl);
-  } else if (state.tool === 'trowel') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.5, 8), green);
-    handle.position.y = -0.08; handTool.add(handle);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.13, 8), darkGreen);
-    grip.position.y = -0.3; handTool.add(grip);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.26), steel);
-    blade.position.set(0, 0.24, 0.02); blade.rotation.x = -0.3; handTool.add(blade);
-  } else { // shovel
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.55, 8), green);
-    handle.position.y = -0.05; handTool.add(handle);
-    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.06, 0.3, 4), darkGreen);
-    blade.scale.set(1, 1, 0.4); blade.position.y = 0.3; blade.rotation.x = -0.28; handTool.add(blade);
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.05), steel);
-    edge.position.set(0, 0.16, 0.1); edge.rotation.x = -0.28; handTool.add(edge);
-  }
-  // sand mound in the bowl — grows with the load
-  sandMound = new THREE.Mesh(
-    new THREE.SphereGeometry(0.06, 10, 8),
-    new THREE.MeshLambertMaterial({ color: 0xe8c37a })
-  );
-  sandMound.scale.set(1, 0.45, 1.25);
-  sandMound.position.set(0, 0.29, 0.01);
-  sandMound.visible = false;
-  handTool.add(sandMound);
-  handTool.position.set(0.38, -0.36, -0.62);
-  handTool.rotation.set(0.45, 0, -0.35);
-  handTool.scale.setScalar(0.78);
-  camera.add(handTool);
-}
-
 function initScene() {
+  // Colour pipeline (r149): proper sRGB working space + physical lights,
+  // tone mapping + sRGB encode happen in the post composite shader.
+  THREE.ColorManagement.legacyMode = false;
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.outputEncoding = THREE.sRGBEncoding;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.physicallyCorrectLights = true;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.outputEncoding = THREE.LinearEncoding;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xa9d6f2); // pale blue sky
-  scene.fog = new THREE.Fog(0xd8e9f2, 60, 165);
+  scene.background = new THREE.Color(0xbfe3f0); // pale blue sky
+  scene.fog = new THREE.Fog(0xbfe3f0, 65, 190); // same colour as the sky
+  scene.environment = makeEnvironment();
 
   camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 400);
   camera.rotation.order = 'YXZ';
   camera.position.set(0, 1.7, 14);
   scene.add(camera);
 
-  scene.add(new THREE.HemisphereLight(0xcfe4ff, 0xf0c35e, 1.0));
-  const sun = new THREE.DirectionalLight(0xfff2cc, 1.25);
-  sun.position.set(30, 48, 18);
+  // 5-fix lighting rig: hemisphere fill + ONE warm shadow sun, fitted frustum
+  scene.add(new THREE.HemisphereLight(0xbbddff, 0xcc9966, 0.6));
+  sun = new THREE.DirectionalLight(0xfff2dd, 2.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = -45; sun.shadow.camera.right = 45;
-  sun.shadow.camera.top = 45; sun.shadow.camera.bottom = -45;
-  sun.shadow.camera.near = 5; sun.shadow.camera.far = 130;
-  sun.shadow.bias = -0.0006;
+  const isMobile = (window.devicePixelRatio || 1) > 1.5 || (window.innerWidth < 820);
+  sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+  sun.shadow.camera.left = -14; sun.shadow.camera.right = 14;
+  sun.shadow.camera.top = 14; sun.shadow.camera.bottom = -14;
+  sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 120;
+  sun.shadow.bias = -0.0001; sun.shadow.normalBias = 0.02;
   scene.add(sun);
+  scene.add(sun.target);
 
-  // ground — warm golden sand
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260),
-    new THREE.MeshLambertMaterial({ map: sandTexture() }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
+  // the sand terrain (heightfield) — the ground itself
+  sandView = new SandView(field);
+  scene.add(sandView.mesh);
 
-  // parking lot — grey asphalt with white bay lines
+  // parking lot — grey asphalt with white bay lines, over the flat lot base
   const lot = new THREE.Mesh(new THREE.PlaneGeometry(30, 16),
-    new THREE.MeshLambertMaterial({ map: asphaltTexture() }));
+    std({ map: asphaltTexture(), roughness: 0.95 }));
   lot.rotation.x = -Math.PI / 2;
-  lot.position.set(0, 0.02, 10);
+  lot.position.set(0, 0.05, 10);
   lot.receiveShadow = true;
   scene.add(lot);
   const curb = new THREE.Mesh(new THREE.BoxGeometry(30.6, 0.18, 0.5),
-    new THREE.MeshLambertMaterial({ color: 0x9ca3af }));
+    std({ color: 0x9ca3af, roughness: 0.9 }));
   curb.position.set(0, 0.09, 1.8); curb.receiveShadow = true; scene.add(curb);
 
-  pileMat = new THREE.MeshLambertMaterial({ map: pileTexture(), transparent: true });
-  PILE_SPOTS.forEach(([x, z], i) => makePile(x, z, i));
   makeHopper(); makeTerminal(); makeFences(); makeDunes(); makeSandstorm(); makeClouds();
   [[-14, 16], [14, 16], [-20, 8], [20, 8]].forEach(([x, z]) => makePalm(x, z, 1));
   [[-8, -26], [9, -27], [-26, -6], [27, -7], [-30, 10], [30, 12]].forEach(([x, z]) => makePalm(x, z, 0.9));
   [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]].forEach(([x, z]) => makeLamp(x, z));
   initParticles();
   buildHandTool();
-  refreshPilesVisual();
+  postFX = new PostFX(renderer);
+  postFX.bloomOn = !isTouch; // bloom on desktop, composite-only on phones
+}
+
+/* ---- sand + gold particles (pooled, zero per-frame allocation) ---- */
+function makeParticleSystem(color, size) {
+  const N = 240;
+  const geo = new THREE.BufferGeometry();
+  const arr = new Float32Array(N * 3);
+  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const points = new THREE.Points(geo, new THREE.PointsMaterial({
+    color, size, transparent: true, opacity: 0.95, sizeAttenuation: true
+  }));
+  points.frustumCulled = false;
+  scene.add(points);
+  const data = Array.from({ length: N }, () => ({ life: 0, vx: 0, vy: 0, vz: 0 }));
+  for (let i = 0; i < N; i++) arr[i * 3 + 1] = -10;
+  return { points, data };
+}
+let sandParticles = null, goldParticles = null;
+function initParticles() {
+  sandParticles = makeParticleSystem(0xf2cf7e, 0.14);
+  goldParticles = makeParticleSystem(0xffd94d, 0.2);
+}
+function spawnInto(sys, point, n, toward) {
+  const arr = sys.points.geometry.attributes.position.array;
+  let spawned = 0;
+  for (let i = 0; i < sys.data.length && spawned < n; i++) {
+    if (sys.data[i].life <= 0) {
+      sys.data[i].life = 0.5 + Math.random() * 0.3;
+      if (toward) {
+        const dx = toward.x - point.x, dz = toward.z - point.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        sys.data[i].vx = (dx / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
+        sys.data[i].vy = 1.6 + Math.random() * 2.0;
+        sys.data[i].vz = (dz / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
+      } else {
+        sys.data[i].vx = (Math.random() - .5) * 2.4;
+        sys.data[i].vy = 2.0 + Math.random() * 2.6;
+        sys.data[i].vz = (Math.random() - .5) * 2.4;
+      }
+      arr[i * 3] = point.x; arr[i * 3 + 1] = point.y; arr[i * 3 + 2] = point.z;
+      spawned++;
+    }
+  }
+}
+function spawnParticles(point, n) { if (sandParticles) spawnInto(sandParticles, point, n, player.pos); }
+function spawnGold(point, n) { if (goldParticles) spawnInto(goldParticles, point, n, null); }
+function updateParticles(dt) {
+  for (const sys of [sandParticles, goldParticles]) {
+    if (!sys) continue;
+    const arr = sys.points.geometry.attributes.position.array;
+    for (let i = 0; i < sys.data.length; i++) {
+      if (sys.data[i].life > 0) {
+        sys.data[i].life -= dt;
+        sys.data[i].vy -= 9.8 * dt;
+        arr[i * 3] += sys.data[i].vx * dt;
+        arr[i * 3 + 1] += sys.data[i].vy * dt;
+        arr[i * 3 + 2] += sys.data[i].vz * dt;
+        if (arr[i * 3 + 1] < 0.03 || sys.data[i].life <= 0) { sys.data[i].life = 0; arr[i * 3 + 1] = -10; }
+      }
+    }
+    sys.points.geometry.attributes.position.needsUpdate = true;
+  }
+}
+
+/* ---- floating +kg / +$ text (pooled DOM) ---- */
+function spawnFloater(text, cls) {
+  const el = document.createElement('div');
+  el.className = 'floater ' + (cls || '');
+  el.textContent = text;
+  el.style.left = (50 + (Math.random() * 10 - 5)) + '%';
+  el.style.top = (42 + Math.random() * 6) + '%';
+  $('floaters').appendChild(el);
+  setTimeout(() => el.remove(), 700);
+}
+
+/* ---- floating tool (NO hand — the reference shows only the tool) ---- */
+function buildHandTool() {
+  if (handTool) { camera.remove(handTool); }
+  handTool = new THREE.Group();
+  const silver = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8 });
+  const white = std({ color: 0xf5f5f5, roughness: 0.4, metalness: 0.1 });
+  const steel = std({ color: 0xc0c8d0, roughness: 0.3, metalness: 0.8 });
+  const green = std({ color: 0x22c55e, roughness: 0.5, metalness: 0.1 });
+  const darkGreen = std({ color: 0x16a34a, roughness: 0.5, metalness: 0.1 });
+  if (state.tool === 'spoon') {
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.55, 8), white);
+    handle.position.y = -0.06; handTool.add(handle);
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), silver);
+    bowl.scale.set(1, 0.42, 1.35); bowl.position.y = 0.27; handTool.add(bowl);
+    // neck connecting handle to bowl
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.08, 8), silver);
+    neck.position.y = 0.22; handTool.add(neck);
+  } else if (state.tool === 'trowel') {
+    // one connected tool: grip -> handle -> ferrule -> flat blade, all on one axis
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.5, 8), green);
+    handle.position.y = -0.08; handTool.add(handle);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.13, 8), darkGreen);
+    grip.position.y = -0.3; handTool.add(grip);
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.07, 8), steel);
+    ferrule.position.y = 0.19; handTool.add(ferrule);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.018), steel);
+    blade.position.set(0, 0.35, 0); blade.rotation.x = -0.12; handTool.add(blade);
+  } else { // shovel
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.55, 8), green);
+    handle.position.y = -0.05; handTool.add(handle);
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.08, 8), steel);
+    ferrule.position.y = 0.24; handTool.add(ferrule);
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.1, 0.3, 4), darkGreen);
+    blade.scale.set(1, 1, 0.45); blade.position.y = 0.42; blade.rotation.x = -0.1; handTool.add(blade);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.02, 0.05), steel);
+    edge.position.set(0, 0.28, 0.03); edge.rotation.x = -0.1; handTool.add(edge);
+  }
+  sandMound = new THREE.Mesh(
+    new THREE.SphereGeometry(0.06, 10, 8),
+    std({ color: 0xe8c37a, roughness: 0.95 })
+  );
+  sandMound.scale.set(1, 0.45, 1.25);
+  sandMound.position.set(0, 0.29, 0.01);
+  sandMound.visible = false;
+  handTool.add(sandMound);
+  handTool.position.set(0.38, -0.36, -0.62);
+  handTool.rotation.set(0.35, 0, -0.25);
+  handTool.scale.setScalar(0.78);
+  camera.add(handTool);
 }
 
 /* ---------------- Player controller ---------------- */
 const player = {
   pos: new THREE.Vector3(0, 0, 14), yaw: 0, pitch: 0,
-  vel: new THREE.Vector3(), walkTime: 0, moving: false
+  walkTime: 0, moving: false
 };
 const keys = {};
 let pointerLocked = false, hadLock = false;
 let lockFailed = false, lockHintShown = false;
 let dragging = false, dragLastX = 0, dragLastY = 0;
-let digHeld = false; // mouse or touch DIG
-/* Touch UI only on real touch devices: a coarse primary pointer, or
-   touch events + touch points. Touchscreen laptops keep the desktop UI. */
+let digHeld = false;
 let isTouch = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
   (('ontouchstart' in window) && navigator.maxTouchPoints > 0);
+let swing = 1; // tool swing progress 0..1 (1 = at rest)
+let shakeT = 0;
+let stepAcc = 0;
+let displayedMoney = 0;
+let scoopAcc = 0;
 
+function groundY(x, z) { return field ? field.height(x, z) : 0; }
+function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7; }
 function applyLook(dx, dy) {
   player.yaw -= dx * 0.0023;
   player.pitch -= dy * 0.0023;
@@ -710,7 +1495,6 @@ document.addEventListener('mousemove', e => {
   if (pointerLocked) {
     applyLook(e.movementX || 0, e.movementY || 0);
   } else if (dragging) {
-    // click-and-drag look fallback (pointer lock can fail in some browsers)
     applyLook(e.clientX - dragLastX, e.clientY - dragLastY);
     dragLastX = e.clientX; dragLastY = e.clientY;
   }
@@ -737,6 +1521,7 @@ document.addEventListener('keydown', e => {
     else if (nearTerminal()) openShop();
     else if (nearHopper()) sellLoad();
   }
+  if (e.key === 'm' || e.key === 'M') toggleMute();
   if (e.key === 'Escape' && shopOpen) closeShop();
   if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
 });
@@ -799,50 +1584,46 @@ function moveStick(t, zone, knob) {
 }
 
 /* ---------------- Interaction helpers ---------------- */
-const raycaster = new THREE.Raycaster();
-const DIG_RANGE = 4.5; // reach along the aim ray (a flattened pile's sand sits low)
 function dist2d(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
 function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < 3.4; }
 function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z) < 3.2; }
-function aimPile() {
-  // Raycast from the player's eye, computed from player state (not the
-  // camera object) so digging never depends on render-loop timing.
-  const eye = new THREE.Vector3(player.pos.x, 1.7, player.pos.z);
+function onLot(x, z) { return lotMask(x, z) > 0.5; }
+function aimField() {
+  const eye = new THREE.Vector3(player.pos.x, eyeY(), player.pos.z);
   const dir = new THREE.Vector3(0, 0, -1)
     .applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ'));
-  raycaster.set(eye, dir);
-  raycaster.far = DIG_RANGE;
-  const targets = pileMeshes.filter(m => {
-    const p = piles[m.userData.pileIndex];
-    return m.visible && p && !p.depleted;
-  });
-  const hits = raycaster.intersectObjects(targets, false);
-  return hits.length ? hits[0] : null;
+  const reach = TOOLS[state.tool].reach;
+  const hit = field.raycast(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, reach);
+  if (!hit) return null;
+  if (!field.inPlot(hit.x, hit.z)) return null;
+  if (field.depthAt(hit.x, hit.z) < 0.03) return null;
+  return hit;
 }
 function bagCapacity() { return BAGS[state.bag].capacity; }
 function toolRate() { return TOOLS[state.tool].rate; }
 
+function scoopEvent(hit) {
+  sfx.dig();
+  spawnParticles(hit, 12);
+  spawnFloater('+0.5 kg', '');
+  swing = 0; // tool swing arc starts
+}
 function dig(dt, hitOpt) {
   if (state.loadKg >= bagCapacity()) return;
-  const hit = hitOpt || aimPile();
+  const hit = hitOpt || aimField();
   if (!hit) return;
-  const idx = hit.object.userData.pileIndex;
-  const pile = piles[idx];
-  if (!pile || pile.remaining <= 0) return;
-  let amount = toolRate() * dt;
-  amount = Math.min(amount, pile.remaining, bagCapacity() - state.loadKg);
-  if (amount <= 0) return;
-  pile.remaining -= amount;
-  state.piles[idx] = pile.remaining;
-  state.loadKg += amount;
-  state.totalRemoved += amount;
-  deformPile(idx, hit.point, amount);
-  spawnParticles(hit.point, 4);
-  if (Math.random() < 0.35) sfx.dig();
-  if (pile.remaining <= 0) {
-    pile.depleted = true;
-    pile.collider.r = 0; // flat ground now — walkable
-  }
+  const tool = TOOLS[state.tool];
+  const roomKg = bagCapacity() - state.loadKg;
+  const vol = Math.min(tool.rate * dt, roomKg) / kgPerM3;
+  const takenVol = field.dig(hit.x, hit.z, tool.radius, vol, true);
+  if (takenVol <= 0) return;
+  const gained = takenVol * kgPerM3;
+  state.loadKg += gained;
+  state.totalRemoved += gained;
+  scoopAcc += gained;
+  while (scoopAcc >= 0.5) { scoopAcc -= 0.5; scoopEvent(hit); }
+  field.settle(2, 60000); // slump right away, budget-capped
+  sandView.sync();
 }
 
 function sellLoad() {
@@ -853,6 +1634,9 @@ function sellLoad() {
   state.loadKg = 0;
   addXp(kg);
   sfx.sell();
+  spawnGold(new THREE.Vector3(hopperPos.x, 1.6, hopperPos.z + 1.6), 22);
+  spawnFloater('+$' + cash.toFixed(2), 'big');
+  shakeT = Math.max(shakeT, 0.4);
   toast('Sold ' + kg.toFixed(1) + ' kg for $' + cash.toFixed(2));
   saveSoon();
 }
@@ -866,6 +1650,8 @@ function addXp(amount) {
     const bonus = 10 * state.level;
     state.money += bonus;
     sfx.level();
+    spawnGold(new THREE.Vector3(player.pos.x, eyeY() - 0.5, player.pos.z), 30);
+    shakeT = Math.max(shakeT, 0.8);
     toast('LEVEL ' + state.level + '! Bonus $' + bonus);
   }
 }
@@ -902,7 +1688,7 @@ function renderShop() {
 }
 function buyItem(id, isTool) {
   const item = isTool ? TOOLS[id] : BAGS[id];
-  if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return; }
+  if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return false; }
   state.money -= item.price;
   if (isTool) { state.ownedTools.push(id); state.tool = id; }
   else { state.ownedBags.push(id); state.bag = id; state.loadKg = Math.min(state.loadKg, item.capacity); }
@@ -911,9 +1697,11 @@ function buyItem(id, isTool) {
   buildHandTool();
   renderShop(); updateHUD();
   saveSoon();
+  return true;
 }
 function equip(id, isTool) {
   if (isTool) state.tool = id; else { state.bag = id; state.loadKg = Math.min(state.loadKg, BAGS[id].capacity); }
+  sfx.click();
   buildHandTool();
   renderShop(); updateHUD();
   saveSoon();
@@ -931,16 +1719,39 @@ function closeShop() {
 }
 $('shop-close').addEventListener('click', closeShop);
 
+/* ---------------- Mute ---------------- */
+function toggleMute() {
+  state.muted = !state.muted;
+  AudioSys.applyMute();
+  if (!state.muted) AudioSys.startWind();
+  updateMuteBtn();
+  saveSoon();
+}
+function updateMuteBtn() {
+  const b = $('mute-btn');
+  if (b) b.textContent = state.muted ? 'SOUND: OFF' : 'SOUND: ON';
+}
+$('mute-btn').addEventListener('click', () => { toggleMute(); });
+
 /* ---------------- HUD ---------------- */
+function nextGoalText() {
+  const items = [
+    ...Object.values(TOOLS).filter(t => t.id !== 'spoon' && !state.ownedTools.includes(t.id)),
+    ...Object.values(BAGS).filter(b => b.id !== 'spoonful' && !state.ownedBags.includes(b.id))
+  ].sort((a, b) => a.price - b.price);
+  if (!items.length) return 'All gear owned — clear the yard!';
+  const it = items[0];
+  return 'Next: ' + it.name + ' — $' + it.price + (state.money >= it.price ? ' (you can buy it!)' : '');
+}
 function updateHUD() {
-  $('money-val').textContent = state.money.toFixed(2);
+  $('money-val').textContent = displayedMoney.toFixed(2);
   $('level-badge').textContent = state.level;
   const need = xpForLevel(state.level);
   $('xp-fill').style.width = Math.min(100, state.xp / need * 100) + '%';
   $('xp-text').textContent = Math.floor(state.xp) + ' / ' + need + ' XP';
   const tool = TOOLS[state.tool];
   $('tool-line').textContent = tool.name + ' · ' + tool.rate + ' kg/s';
-  const pct = Math.min(100, state.totalRemoved / TOTAL_SAND * 100);
+  const pct = Math.min(100, state.totalRemoved / TOTAL_SAND_KG * 100);
   $('area-fill').style.width = pct + '%';
   $('area-pct').textContent = pct.toFixed(1) + '%';
   $('area-kg').textContent = Math.floor(state.totalRemoved).toLocaleString() + ' kg';
@@ -950,6 +1761,8 @@ function updateHUD() {
   $('bag-value').textContent = '$' + (state.loadKg * SELL_PRICE).toFixed(2);
   const frac = state.loadKg / bag.capacity;
   $('bag-fill').style.width = (frac * 100) + '%';
+  const ng = $('next-goal');
+  if (ng) ng.textContent = nextGoalText();
 }
 function setPrompt(html) {
   if (html) { promptEl.innerHTML = html; promptEl.style.display = 'block'; }
@@ -962,38 +1775,94 @@ function toast(msg, ms) {
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 550); }, ms || 2600);
 }
 
-/* ---------------- Save / load ---------------- */
+/* ---------------- Save / load (v2: field heights + state) ---------------- */
+function b64encode(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 8192) {
+    s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192));
+  }
+  return btoa(s);
+}
+function b64decode(b64) {
+  const bin = atob(b64);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
 let saveTimer = null;
 function saveSoon() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveGame, 400);
 }
 async function saveGame() {
-  const snap = Object.assign({}, state, { playSeconds: state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0) });
-  await SaveStore.set('save.v1', JSON.stringify(snap));
+  const top16 = new Uint16Array(field.top.length);
+  for (let i = 0; i < field.top.length; i++) {
+    top16[i] = Math.max(0, Math.min(65535, Math.round(field.top[i] / 8 * 65535)));
+  }
+  const snap = Object.assign({}, state, {
+    playSeconds: state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0),
+    fieldGen: FIELD_GEN,
+    plotStart: field.plotStart,
+    fieldTop: b64encode(new Uint8Array(top16.buffer))
+  });
+  await SaveStore.set('save.v2', JSON.stringify(snap));
 }
 async function loadGame() {
-  const raw = await SaveStore.get('save.v1');
-  if (!raw) return false;
+  const raw2 = await SaveStore.get('save.v2');
+  if (raw2) {
+    try {
+      const data = JSON.parse(raw2);
+      if (!data || typeof data.money !== 'number' || typeof data.fieldTop !== 'string') return false;
+      state = Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)), data);
+      delete state.fieldTop; delete state.fieldGen; delete state.plotStart;
+      if (data.fieldGen === FIELD_GEN && typeof data.plotStart === 'number' && data.plotStart > 0) {
+        // same terrain generation: restore the dug heights
+        const u8 = b64decode(data.fieldTop);
+        const top16 = new Uint16Array(u8.buffer, u8.byteOffset, u8.length / 2);
+        if (top16.length === field.top.length) {
+          for (let i = 0; i < field.top.length; i++) field.top[i] = top16[i] / 65535 * 8;
+          field.dirty = { i0: 0, j0: 0, i1: field.nx - 1, j1: field.nz - 1 };
+          kgPerM3 = TOTAL_SAND_KG / data.plotStart;
+        }
+      }
+      // else: terrain generation changed — keep money/level/tools, fresh field
+      state.totalRemoved = Math.max(0, (field.plotStart - field.plotVolume()) * kgPerM3);
+      return true;
+    } catch (e) { return false; }
+  }
+  // v1 migration: keep money/level/tools, fresh field
+  const raw1 = await SaveStore.get('save.v1');
+  if (!raw1) return false;
   try {
-    const data = JSON.parse(raw);
-    if (!data || typeof data.money !== 'number' || !Array.isArray(data.piles)) return false;
+    const data = JSON.parse(raw1);
+    if (!data || typeof data.money !== 'number') return false;
     state = Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)), data);
-    state.piles = data.piles.slice(0, PILE_SPOTS.length);
-    while (state.piles.length < PILE_SPOTS.length) state.piles.push(PILE_TOTAL_KG);
+    delete state.piles;
     return true;
   } catch (e) { return false; }
 }
 
 /* ---------------- Game loop ---------------- */
 const clock = new THREE.Clock();
-let digPhase = 0, digAnim = 0;
+let fpsAcc = 0, fpsFrames = 0, fpsAvg = 60, lastFpsCheck = 0;
 function animate() {
   requestAnimationFrame(animate);
-  if (!started || paused || shopOpen) { renderer.render(scene, camera); return; }
   const dt = Math.min(clock.getDelta(), 0.05);
+  if (!started || paused || shopOpen) {
+    if (postFX) postFX.render(scene, camera);
+    else renderer.render(scene, camera);
+    return;
+  }
+  // FPS monitor -> auto-degrade bloom if the device struggles
+  fpsAcc += dt; fpsFrames++;
+  if (fpsAcc >= 2) {
+    fpsAvg = fpsFrames / fpsAcc;
+    fpsAcc = 0; fpsFrames = 0;
+    if (fpsAvg < 45 && postFX.bloomOn) { postFX.bloomOn = false; postFX.compMat.uniforms.uBloomStrength.value = 0; }
+    else if (fpsAvg > 55 && !postFX.bloomOn && !isTouch) { postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.5; }
+  }
 
-  // movement
+  // movement (walk on the heightfield)
   let fwd = 0, str = 0;
   if (keys['w'] || keys['arrowup']) fwd += 1;
   if (keys['s'] || keys['arrowdown']) fwd -= 1;
@@ -1011,10 +1880,16 @@ function animate() {
     const mz = (-cos * fwd - sin * str) * speed * dt;
     player.pos.x += mx; player.pos.z += mz;
     player.walkTime += dt * (sprint > 1 ? 11 : 8);
+    // footsteps, surface-matched (sand vs asphalt)
+    stepAcc += dt * (sprint > 1 ? 3.1 : 2.2);
+    if (stepAcc > 1) {
+      stepAcc = 0;
+      if (onLot(player.pos.x, player.pos.z)) sfx.stepHard(); else sfx.stepSand();
+    }
   }
   // bounds + colliders
-  player.pos.x = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, player.pos.x));
-  player.pos.z = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, player.pos.z));
+  player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
+  player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
   for (const c of colliders) {
     if (c.r <= 0) continue;
     const d = dist2d(player.pos.x, player.pos.z, c.x, c.z);
@@ -1025,23 +1900,36 @@ function animate() {
     }
   }
   const bob = player.moving ? Math.sin(player.walkTime) * 0.045 : 0;
-  camera.position.set(player.pos.x, 1.7 + bob, player.pos.z);
-  camera.rotation.set(player.pitch, player.yaw, 0);
+  if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
+  const shX = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
+  const shY = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
+  camera.position.set(player.pos.x, groundY(player.pos.x, player.pos.z) + 1.7 + bob, player.pos.z);
+  camera.rotation.set(player.pitch + shY, player.yaw + shX, 0);
+  // sun follows the player so the shadow frustum stays fitted
+  if (sun) {
+    sun.position.set(player.pos.x + 30, 48, player.pos.z + 18);
+    sun.target.position.set(player.pos.x, 0, player.pos.z);
+    sun.target.updateMatrixWorld();
+  }
 
-  // aiming (once per frame, reused for digging, tool anim, prompt)
-  const hit = aimPile();
+  // aiming (once per frame, reused for digging, tool anim, prompt, ring)
+  const hit = aimField();
   const full = state.loadKg >= bagCapacity();
+  if (hit) sandView.setRing(hit.x, hit.z, hit.y, TOOLS[state.tool].radius, 1);
+  else sandView.setRing(0, 0, 0, 0, 0);
 
-  // floating tool: walk bob + digging dip/push; bowl fills with the load
+  // floating tool: walk bob + digging dip + swing arc; bowl fills with load
   if (handTool) {
+    if (swing < 1) swing = Math.min(1, swing + dt / 0.45);
+    const swingDip = Math.sin(swing * Math.PI);
     const digging = digHeld && hit;
-    digAnim += ((digging ? 1 : 0) - digAnim) * Math.min(1, dt * 10);
-    if (digging) digPhase += dt * 9;
-    const dip = digAnim * (0.5 + 0.5 * Math.sin(digPhase));
+    const dip = digging ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
     const walkBob = player.moving ? Math.sin(player.walkTime) * 0.012 : 0;
     const idle = Math.sin(performance.now() * 0.0016) * 0.004;
-    handTool.position.set(0.38, -0.36 + walkBob + idle - dip * 0.07, -0.62 - dip * 0.05);
-    handTool.rotation.set(0.45 + dip * 0.35, 0, -0.35);
+    handTool.position.set(0.38, -0.36 + walkBob + idle - (dip * 0.05 + swingDip * 0.06), -0.62 - dip * 0.04 - swingDip * 0.05);
+    handTool.rotation.set(0.45 + dip * 0.3 + swingDip * 0.4, 0, -0.35);
+    const squash = 1 - 0.1 * swingDip;
+    handTool.scale.set(0.78, 0.78 * squash, 0.78);
     if (sandMound) {
       const fill = state.loadKg / bagCapacity();
       sandMound.visible = fill > 0.02;
@@ -1053,6 +1941,8 @@ function animate() {
   // digging (mouse held, touch DIG, or E held)
   const wantDig = digHeld || keys['e'];
   if (wantDig) dig(dt, hit);
+  // sand keeps slumping after the dig stops
+  if (field.settling) { field.settle(1, 60000); sandView.sync(); }
 
   // context prompt + crosshair
   crosshair.classList.toggle('dig', !!hit && !full);
@@ -1064,6 +1954,8 @@ function animate() {
     setPrompt('Bag full! Walk to the yellow <b>Hopper</b> to sell.');
   } else if (hit) {
     setPrompt(isTouch ? 'Holding <b>DIG</b>…' : 'Hold <b>mouse / E</b> to dig');
+  } else if (onLot(player.pos.x, player.pos.z)) {
+    setPrompt('Walk to the sand piles at the lot edge to dig');
   } else {
     setPrompt('');
   }
@@ -1082,9 +1974,15 @@ function animate() {
     $('btn-act').style.display = 'none'; $('btn-shop').style.display = 'none';
   }
 
+  // money counter ticks up toward the real value
+  displayedMoney += (state.money - displayedMoney) * Math.min(1, dt * 6);
+  if (Math.abs(state.money - displayedMoney) < 0.01) displayedMoney = state.money;
+
   updateParticles(dt);
   updateHUD();
-  renderer.render(scene, camera);
+  if (sandView) sandView.uniforms.uTime.value = performance.now() * 0.001;
+  if (postFX) postFX.render(scene, camera);
+  else renderer.render(scene, camera);
 }
 
 /* ---------------- Flow: start / pause ---------------- */
@@ -1094,8 +1992,11 @@ function startGame() {
   $('start-screen').classList.add('hidden');
   $('pause-screen').classList.add('hidden');
   hud.classList.add('on');
+  AudioSys.init();
+  AudioSys.startWind();
   lockPointer();
   updateHUD();
+  updateMuteBtn();
   clock.getDelta();
   toast('Dig a sand pile — hold mouse / E');
 }
@@ -1109,15 +2010,14 @@ function resumeGame() {
   paused = false;
   playStartTs = Date.now();
   $('pause-screen').classList.add('hidden');
+  AudioSys.startWind();
   lockPointer();
   clock.getDelta();
 }
-$('play-btn').addEventListener('click', () => { audio(); startGame(); });
-$('continue-btn').addEventListener('click', () => { audio(); startGame(); });
+$('play-btn').addEventListener('click', () => { sfx.click(); startGame(); });
+$('continue-btn').addEventListener('click', () => { sfx.click(); startGame(); });
 $('resume-btn').addEventListener('click', resumeGame);
-$('restart-btn').addEventListener('click', () => {
-  location.reload();
-});
+$('restart-btn').addEventListener('click', () => { location.reload(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && started && !paused) showPause();
 });
@@ -1125,34 +2025,40 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (postFX) postFX.resize();
 });
 setInterval(() => { if (started && !paused) saveGame(); }, 5000);
 
 /* ---------------- Boot ---------------- */
 async function boot() {
   try {
+    field = buildField();
+    kgPerM3 = TOTAL_SAND_KG / field.plotStart;
     initScene();
     initTouch();
     const hasSave = await loadGame();
     if (hasSave) {
-      refreshPilesVisual();
+      sandView.syncAll();
       buildHandTool();
       $('continue-btn').style.display = 'inline-block';
       $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
     }
+    displayedMoney = state.money;
     updateHUD();
+    updateMuteBtn();
     animate();
     $('loading-note').textContent = '';
     window.__DS = {
-      version: '0.2-phase1-sandphysics',
+      version: '0.3-research',
       get state() { return state; },
       get started() { return started; },
       get isTouch() { return isTouch; },
       get pointerLocked() { return pointerLocked; },
       get dragging() { return dragging; },
-      get playerPos() { return { x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch }; },
+      get playerPos() { return { x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch, groundY: groundY(player.pos.x, player.pos.z) }; },
       get digHeld() { return digHeld; },
-      aim: () => { const h = aimPile(); return h ? { dist: h.distance, pile: h.object.userData.pileIndex } : null; },
+      get kgPerM3() { return kgPerM3; },
+      aim: () => { const h = aimField(); return h ? { x: h.x, y: h.y, z: h.z, t: h.t, depth: field.depthAt(h.x, h.z) } : null; },
       start: startGame,
       teleport: (x, z) => { player.pos.x = x; player.pos.z = z; },
       lookAt: (x, z) => { player.yaw = Math.atan2(-(x - player.pos.x), -(z - player.pos.z)); player.pitch = -0.1; },
@@ -1163,17 +2069,31 @@ async function boot() {
       sell: sellLoad,
       buy: id => buyItem(id, !!TOOLS[id]),
       grant: n => { state.money += n; updateHUD(); },
-      pile: i => ({ remaining: piles[i].remaining, depleted: piles[i].depleted, max: PILE_TOTAL_KG }),
-      pileInfo: i => {
-        const p = piles[i], pos = p.geo.attributes.position;
-        let minH = 1e9, maxH = -1e9, sum = 0;
-        for (let v = 0; v < pos.count; v++) { const h = pos.getY(v); if (h < minH) minH = h; if (h > maxH) maxH = h; sum += h; }
-        return { remaining: p.remaining, depleted: p.depleted, minH, maxH, meanH: sum / pos.count };
+      heightAt: (x, z) => field.height(x, z),
+      depthAt: (x, z) => field.depthAt(x, z),
+      fieldVolumeKg: () => field.plotVolume() * kgPerM3,
+      fieldStartKg: () => TOTAL_SAND_KG,
+      settling: () => field.settling,
+      settle: () => { const m = field.settle(2, 60000); sandView.sync(); return m; },
+      moundKg: i => {
+        const mx = MOUNDS[i][0], mz = MOUNDS[i][1];
+        let v = 0;
+        const c = field.cell;
+        for (let j = 0; j < field.nz; j++) for (let k = 0; k < field.nx; k++) {
+          const x = field.x0 + k * c, z = field.z0 + j * c;
+          if ((x - mx) * (x - mx) + (z - mz) * (z - mz) < 36) {
+            const idx = j * field.nx + k;
+            if (field.plot[idx]) v += Math.max(0, field.top[idx] - field.base[idx] - 0.03);
+          }
+        }
+        return v * c * c * kgPerM3;
       },
-      // simulate digging for N seconds of game-time (test/debug helper).
-      // One aim raycast is reused for the whole burst: the crater spot is
-      // the same, and per-step raycasts would only re-hit the same pile.
-      digFor: sec => { const steps = Math.round(sec * 60); const h = aimPile(); for (let i = 0; i < steps; i++) dig(1 / 60, h); updateHUD(); },
+      digFor: sec => { const steps = Math.round(sec * 60); const h = aimField(); for (let i = 0; i < steps; i++) dig(1 / 60, h); updateHUD(); },
+      // dig WITHOUT settling (test/debug): returns kg actually removed
+      rawDig: (x, z, r, volKg) => { const v = field.dig(x, z, r, volKg / kgPerM3, true); sandView.sync(); return v * kgPerM3; },
+      audioState: () => AudioSys.state(),
+      playSound: n => AudioSys.play(n),
+      postInfo: () => ({ bloomOn: postFX ? postFX.bloomOn : false, bloomStrength: postFX ? postFX.compMat.uniforms.uBloomStrength.value : 0, fpsAvg }),
       save: saveGame,
       load: loadGame
     };
