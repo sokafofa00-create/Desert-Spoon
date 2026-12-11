@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Every JS file parses
+        run: |
+          set -e
+          files=$(ls js/*.js vendor/*.js)
+          for f in $files; do
+            echo "checking $f"
+            node --check "$f"
+          done
+          echo "OK: all JS files parse"
+
+      - name: index.html assets exist
+        run: |
+          set -e
+          refs=$(grep -oE '(src|href)="[^"]+"' index.html | sed -E 's/^[a-z]+="//; s/"$//' | grep -vE '^(data:|https?:|#)' || true)
+          for p in $refs; do
+            if [ ! -f "$p" ]; then
+              echo "::error file=index.html::missing asset referenced by index.html: $p"
+              exit 1
+            fi
+          done
+          echo "OK: every asset index.html references exists"
+
+      - name: Audio assets referenced by the game exist
+        run: |
+          set -e
+          missing=0
+          refs=$(grep -oE 'audio/[A-Za-z0-9._-]+' js/game.js | sort -u)
+          for a in $refs; do
+            if [ -f "$a" ]; then
+              echo "ok   $a"
+            else
+              echo "::error file=js/game.js::missing audio asset: $a"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "FAIL: the game references audio files that are not in the repo"
+            exit 1
+          fi
+          echo "OK: every audio asset the game references is present"
