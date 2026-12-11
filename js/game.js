@@ -60,8 +60,9 @@ const BAGS = {
   smallBag: { id: 'smallBag', name: 'Small Bag',  icon: 'bag',   capacity: 5,   price: 8,  desc: 'A real bag at last. 5 kg.' },
   medBag:   { id: 'medBag',   name: 'Medium Bag', icon: 'bag',   capacity: 15,  price: 40, desc: 'Haul serious sand. 15 kg.' }
 };
-const SELL_PRICE = 1.00; // $ per kg
-const TOTAL_SAND_KG = 13200; // finite sand in the yard (game kg)
+/* Sell price ($/kg) and total finite sand (game kg) are per-stage data —
+   see STAGES below. sellPrice() reads the active stage. */
+function sellPrice() { return currentStage ? currentStage.sellPrice : 1.00; }
 
 /* ---------------- Game state ---------------- */
 const DEFAULT_STATE = {
@@ -71,13 +72,17 @@ const DEFAULT_STATE = {
   loadKg: 0, totalRemoved: 0,
   muted: false,
   playSeconds: 0,
-  stageComplete: false
+  stageComplete: false, // current stage's 95% completion (gate open)
+  stageId: 'yard',      // active stage (see STAGES)
+  stagesCleared: [],    // stage ids completed at least once
+  treasuresFound: []    // treasure ids collected (persist across stages)
 };
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
 let started = false, paused = false, shopOpen = false;
 let playStartTs = 0;
 // Phase 0: stage gate + save hygiene
-let gateOpen = false, gateAnim = 0, stage2Shown = false;
+let gateOpen = false, gateAnim = 0, finalShown = false;
+let currentStage = null; // active STAGES entry (set by loadStage at boot)
 let rawSaveExists = false, loadNote = '', saveFailedShown = false;
 let confirmCallback = null;
 let cachedProgress = { pct: 0, removedKg: 0 };
@@ -472,14 +477,96 @@ class SandField {
 /* ---------------- Terrain generation ----------------
    One heightfield for the yard: domain-warped dune swells outside the lot,
    a flat asphalt lot, and 11 sand mounds (the diggable piles). */
-const FIELD_GEN = 3; // bump when terrain generation changes (invalidates old saves' field data)
 const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
-const MOUNDS = [
-  [-18, -2], [-12, -10], [-4, -14], [4, -14], [12, -10],
-  [18, -2], [-22, -12], [22, -12], [0, -20],
-  [-6, 1], [7, 1] // close to the lot edge — digging within seconds of spawn
+const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+
+/* ---------------- Stages as data (Issue #15) ----------------
+   Every stage is one entry here: identity, bounds, sand layout + amount,
+   palette, sell price, gate, decorations, treasures and unlock rule.
+   Adding a stage = adding an entry; no new code paths. loadStage()
+   builds the world purely from this data.
+   fieldGen: bump a stage's value when its terrain generation changes
+   (invalidates that stage's saved field data, keeps player progress). */
+const STAGES = [
+  {
+    id: 'yard',
+    name: 'SAND YARD',
+    fieldGen: 3, // unchanged from v0.4 so Phase 0 saves keep their field
+    sellPrice: 1.00, // $ per kg
+    totalSandKg: 13200, // finite sand (game kg)
+    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    spawn: { x: 0, z: 14 },
+    layout: {
+      seed: 1337, moundSeed: 4242,
+      mounds: [
+        [-18, -2], [-12, -10], [-4, -14], [4, -14], [12, -10],
+        [18, -2], [-22, -12], [22, -12], [0, -20],
+        [-6, 1], [7, 1] // close to the lot edge — digging within seconds of spawn
+      ],
+      moundHMin: 2.4, moundHRange: 0.9, sigma: 2.2, cover: 0.12
+    },
+    palette: { tintA: '#e8b977', tintB: '#c99a5e', sky: '#bfe3f0', dune: '#d9b380' },
+    gate: { x: 0, z: -28, half: 4.5 },
+    completion: { pct: 95, bonusMoney: 200, bonusXp: 200 },
+    unlock: null, // first stage: always available
+    treasures: [
+      { id: 'yard-coin-cache', x: -4, z: -14, revealDepth: 0.3, value: 25, xp: 20, label: 'Coin cache' },
+      { id: 'yard-brass-lamp', x: 12, z: -10, revealDepth: 0.3, value: 40, xp: 30, label: 'Brass lamp' },
+      { id: 'yard-survey-marker', x: 0, z: -20, revealDepth: 0.3, value: 60, xp: 40, label: 'Survey marker' }
+    ],
+    decorations: {
+      palms: [[-14, 16, 1], [14, 16, 1], [-20, 8, 1], [20, 8, 1],
+              [-8, -26, 0.9], [9, -27, 0.9], [-26, -6, 0.9], [27, -7, 0.9], [-30, 10, 0.9], [30, 12, 0.9]],
+      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]]
+    }
+  },
+  {
+    id: 'wadi',
+    name: 'DARK WADI',
+    fieldGen: 4,
+    sellPrice: 1.35, // darker wadi sand sells for more
+    totalSandKg: 19000,
+    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    spawn: { x: 0, z: 14 },
+    layout: {
+      seed: 90210, moundSeed: 777,
+      // two mound walls with a winding channel between them — a wadi
+      mounds: [
+        [-20, -6], [-14, -16], [-6, -8], [0, -18], [6, -8], [14, -16],
+        [20, -6], [-24, -18], [24, -18], [0, -24], [-10, -24], [10, -24]
+      ],
+      moundHMin: 3.0, moundHRange: 1.3, sigma: 2.6, cover: 0.16
+    },
+    palette: { tintA: '#c98d54', tintB: '#9c6a38', sky: '#a8c8dc', dune: '#b98a5e' },
+    gate: { x: 0, z: -28, half: 4.5 },
+    completion: { pct: 95, bonusMoney: 350, bonusXp: 300 },
+    unlock: { requiresStage: 'yard' }, // completing the yard opens the wadi
+    treasures: [
+      { id: 'wadi-coin-hoard', x: -14, z: -16, revealDepth: 0.3, value: 60, xp: 40, label: 'Coin hoard' },
+      { id: 'wadi-copper-pot', x: 14, z: -16, revealDepth: 0.3, value: 70, xp: 45, label: 'Copper pot' },
+      { id: 'wadi-ivory-comb', x: -6, z: -8, revealDepth: 0.3, value: 55, xp: 40, label: 'Ivory comb' },
+      { id: 'wadi-gold-bracelet', x: 6, z: -8, revealDepth: 0.3, value: 90, xp: 60, label: 'Gold bracelet' },
+      { id: 'wadi-amber-chest', x: 0, z: -18, revealDepth: 0.3, value: 120, xp: 80, label: 'Amber chest' },
+      { id: 'wadi-silver-dagger', x: -20, z: -6, revealDepth: 0.3, value: 80, xp: 55, label: 'Silver dagger' },
+      { id: 'wadi-jade-beads', x: 20, z: -6, revealDepth: 0.3, value: 75, xp: 50, label: 'Jade beads' },
+      { id: 'wadi-royal-seal', x: 0, z: -24, revealDepth: 0.3, value: 150, xp: 100, label: 'Royal seal' }
+    ],
+    decorations: {
+      palms: [[-14, 16, 1], [14, 16, 1], [-22, 4, 0.95], [22, 4, 0.95],
+              [-16, -22, 0.9], [16, -22, 0.9], [-28, -14, 0.9], [28, -14, 0.9], [-30, 10, 0.9], [30, 12, 0.9]],
+      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]]
+    }
+  }
 ];
-const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 };
+function stageById(id) { return STAGES.find(s => s.id === id) || STAGES[0]; }
+function nextStageOf(stage) {
+  const i = STAGES.indexOf(stage);
+  return i >= 0 && i + 1 < STAGES.length ? STAGES[i + 1] : null;
+}
+function stageUnlocked(stage) {
+  if (!stage.unlock) return true;
+  return state.stagesCleared.includes(stage.unlock.requiresStage);
+}
 function lotMask(x, z) {
   // 1 inside the lot (with a soft ~2 m blend), 0 outside
   const dx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
@@ -487,11 +574,12 @@ function lotMask(x, z) {
   const d = Math.hypot(dx, dz);
   return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
 }
-function buildField() {
-  const f = new SandField(FIELD.nx, FIELD.nz, FIELD.cell, FIELD.x0, FIELD.z0, 34);
-  const fbm = makeNoise2D(1337);
-  const rand = mulberry32(4242);
-  const moundH = MOUNDS.map(() => 2.4 + rand() * 0.9);
+function buildField(stage) {
+  const L = stage.layout, FD = stage.bounds.field;
+  const f = new SandField(FD.nx, FD.nz, FD.cell, FD.x0, FD.z0, 34);
+  const fbm = makeNoise2D(L.seed);
+  const rand = mulberry32(L.moundSeed);
+  const moundH = L.mounds.map(() => L.moundHMin + rand() * L.moundHRange);
   for (let j = 0; j < f.nz; j++) {
     for (let i = 0; i < f.nx; i++) {
       const k = j * f.nx + i;
@@ -505,12 +593,12 @@ function buildField() {
       f.base[k] = 0.02 + dune * (1 - m);
       // sand depth: mound bumps + thin cover over the dunes, none on the lot
       let depth = 0;
-      for (let s = 0; s < MOUNDS.length; s++) {
-        const dx = x - MOUNDS[s][0], dz = z - MOUNDS[s][1];
+      for (let s = 0; s < L.mounds.length; s++) {
+        const dx = x - L.mounds[s][0], dz = z - L.mounds[s][1];
         const d2 = dx * dx + dz * dz;
-        depth += moundH[s] * Math.exp(-d2 / (2 * 2.2 * 2.2));
+        depth += moundH[s] * Math.exp(-d2 / (2 * L.sigma * L.sigma));
       }
-      depth += 0.12 * (1 - m) * (0.7 + 0.3 * fbm(x * 0.3, z * 0.3));
+      depth += L.cover * (1 - m) * (0.7 + 0.3 * fbm(x * 0.3, z * 0.3));
       f.top[k] = f.base[k] + depth;
       f.plot[k] = depth > 0.05 ? 1 : 0;
     }
@@ -1065,10 +1153,11 @@ let renderer, scene, camera, postFX, sandView, field;
 let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
 let hopperPos = new THREE.Vector3(10, 0, 4);
 let terminalPos = new THREE.Vector3(-10, 0, 4);
-const GATE = { x: 0, z: -28, half: 4.5 }; // stage gate at the north end of the yard
+let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data by loadStage)
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
+let gateGroup = null, gateSign = null, duneMat = null, decorGroup = null;
 let handTool = null, sandMound = null;
-const WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30;
+let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
 const colliders = []; // {x, z, r}
 let sun = null;
 
@@ -1134,8 +1223,8 @@ function makePalm(x, z, scale) {
   nut.position.y = 3.45; g.add(nut);
   g.position.set(x, 0, z);
   g.scale.setScalar(scale || 1);
-  scene.add(g);
-  colliders.push({ x, z, r: 0.5 });
+  (decorGroup || scene).add(g);
+  colliders.push({ x, z, r: 0.5, decor: true });
 }
 
 function makeHopper() {
@@ -1207,9 +1296,9 @@ function makeGate() {
   const beam = new THREE.Mesh(new THREE.BoxGeometry(GATE.half * 2 + 1.2, 0.7, 0.7),
     std({ color: 0x6b4423, roughness: 0.8 }));
   beam.position.y = 3.8; beam.castShadow = true; g.add(beam);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1),
+  gateSign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1),
     new THREE.MeshBasicMaterial({ map: signTexture('STAGE 2', '#111827', '#facc15') }));
-  sign.position.set(0, 3.8, 0.42); g.add(sign);
+  gateSign.position.set(0, 3.8, 0.42); g.add(gateSign);
   // the locked barrier: a visible glowing plane across the gate span
   gateBarrierMat = new THREE.MeshBasicMaterial({
     color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide
@@ -1227,6 +1316,7 @@ function makeGate() {
   gateArrow.visible = false;
   g.add(gateArrow);
   g.position.set(GATE.x, 0, GATE.z);
+  gateGroup = g;
   scene.add(g);
   // fence wings from the gate posts out to x = ±14 (full perimeter is Phase 1)
   const pairs = [['#f97316', '#ea580c'], ['#2563eb', '#1d4ed8'], ['#9ca3af', '#6b7280']];
@@ -1281,12 +1371,24 @@ function makeLamp(x, z) {
     std({ color: 0x1f2937, roughness: 0.5, emissive: 0xffe9a8, emissiveIntensity: 0.9 }));
   head.position.set(1.0, 5.05, 0); g.add(head);
   g.position.set(x, 0, z);
-  scene.add(g);
-  colliders.push({ x, z, r: 0.3 });
+  (decorGroup || scene).add(g);
+  colliders.push({ x, z, r: 0.3, decor: true });
+}
+
+/* Stage decorations from data: palms + lamps in a group that loadStage
+   rebuilds per stage (props with gameplay roles arrive in Issue #18). */
+function buildDecorations(stage) {
+  if (decorGroup) { scene.remove(decorGroup); }
+  decorGroup = new THREE.Group();
+  scene.add(decorGroup);
+  for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
+  (stage.decorations.palms || []).forEach(([x, z, s]) => makePalm(x, z, s));
+  (stage.decorations.lamps || []).forEach(([x, z]) => makeLamp(x, z));
 }
 
 function makeDunes() {
   const mat = std({ color: 0xd9b380, roughness: 0.95 });
+  duneMat = mat;
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2 + 0.3;
     const r = 58 + Math.random() * 26;
@@ -1348,8 +1450,8 @@ function initScene() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xbfe3f0); // pale blue sky
-  scene.fog = new THREE.Fog(0xbfe3f0, 65, 190); // same colour as the sky
+  scene.background = new THREE.Color(currentStage.palette.sky); // stage sky
+  scene.fog = new THREE.Fog(currentStage.palette.sky, 65, 190); // same colour as the sky
   scene.environment = makeEnvironment();
 
   camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 400);
@@ -1372,6 +1474,8 @@ function initScene() {
 
   // the sand terrain (heightfield) — the ground itself
   sandView = new SandView(field);
+  sandView.uniforms.uTintA.value.set(currentStage.palette.tintA);
+  sandView.uniforms.uTintB.value.set(currentStage.palette.tintB);
   scene.add(sandView.mesh);
 
   // parking lot — grey asphalt with white bay lines, over the flat lot base
@@ -1386,9 +1490,7 @@ function initScene() {
   curb.position.set(0, 0.09, 1.8); curb.receiveShadow = true; scene.add(curb);
 
   makeHopper(); makeTerminal(); makeGate(); makeFences(); makeDunes(); makeSandstorm(); makeClouds();
-  [[-14, 16], [14, 16], [-20, 8], [20, 8]].forEach(([x, z]) => makePalm(x, z, 1));
-  [[-8, -26], [9, -27], [-26, -6], [27, -7], [-30, 10], [30, 12]].forEach(([x, z]) => makePalm(x, z, 0.9));
-  [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]].forEach(([x, z]) => makeLamp(x, z));
+  buildDecorations(currentStage);
   initParticles();
   buildHandTool();
   postFX = new PostFX(renderer);
@@ -1735,12 +1837,31 @@ function dig(dt, hitOpt) {
   while (scoopAcc >= 0.5) { scoopAcc -= 0.5; scoopEvent(hit); }
   field.settle(2, 60000); // slump right away, budget-capped
   sandView.sync();
+  checkTreasures(hit);
+}
+
+/* Buried treasures (stage data): digging the sand above a treasure spot
+   down to its reveal depth collects it — money + XP, persisted in the save. */
+function checkTreasures(hit) {
+  if (!currentStage || !hit) return;
+  for (const t of currentStage.treasures) {
+    if (state.treasuresFound.includes(t.id)) continue;
+    if (dist2d(hit.x, hit.z, t.x, t.z) > TOOLS[state.tool].radius + 1.2) continue;
+    if (field.depthAt(t.x, t.z) > t.revealDepth) continue;
+    state.treasuresFound.push(t.id);
+    state.money += t.value;
+    addXp(t.xp);
+    sfx.coin();
+    spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
+    toast('Treasure found: ' + t.label + '! +$' + t.value + ' +' + t.xp + ' XP', 3400);
+    saveSoon();
+  }
 }
 
 function sellLoad() {
   if (state.loadKg <= 0) { toast('Bag is empty — go dig first!'); sfx.denied(); return; }
   const kg = state.loadKg;
-  const cash = kg * SELL_PRICE;
+  const cash = kg * sellPrice();
   state.money += cash;
   state.loadKg = 0;
   addXp(kg);
@@ -1824,7 +1945,7 @@ function equipBag(id) {
   const cap = BAGS[id].capacity;
   if (state.loadKg > cap) {
     const excess = state.loadKg - cap;
-    const cash = excess * SELL_PRICE;
+    const cash = excess * sellPrice();
     state.money += cash;
     addXp(excess);
     sfx.sell();
@@ -1911,17 +2032,93 @@ function closeGate() {
   if (gateBarrierMat) { gateBarrierMat.opacity = 0.55; gateBarrierMat.color.set(0xf59e0b); }
   if (gateArrow) gateArrow.visible = false;
 }
+/* Build the world for a stage purely from its STAGES entry: sand field,
+   palette, gate, decorations, bounds and spawn. Player money, tools, bags,
+   XP/level, load and found treasures live in `state` and carry over.
+   opts.restoreData: a validated save whose field heights should be restored. */
+function loadStage(stage, opts) {
+  opts = opts || {};
+  currentStage = stage;
+  state.stageId = stage.id;
+  GATE = { x: stage.gate.x, z: stage.gate.z, half: stage.gate.half };
+  WORLD_BOUND_X = stage.bounds.worldBoundX;
+  WORLD_BOUND_Z = stage.bounds.worldBoundZ;
+  field = buildField(stage);
+  kgPerM3 = stage.totalSandKg / field.plotStart;
+  if (sandView && sandView.mesh) {
+    scene.remove(sandView.mesh);
+    if (sandView.dispose) sandView.dispose();
+  }
+  sandView = new SandView(field);
+  sandView.uniforms.uTintA.value.set(stage.palette.tintA);
+  sandView.uniforms.uTintB.value.set(stage.palette.tintB);
+  scene.add(sandView.mesh);
+  scene.background.set(stage.palette.sky);
+  if (scene.fog) scene.fog.color.set(stage.palette.sky);
+  if (duneMat) duneMat.color.set(stage.palette.dune);
+  if (gateGroup) gateGroup.position.set(GATE.x, 0, GATE.z);
+  updateGateSign();
+  buildDecorations(stage);
+  if (opts.restoreData) restoreField(opts.restoreData);
+  sandView.syncAll();
+  if (state.stageComplete) openGate(true); else closeGate();
+  finalShown = false;
+  player.pos.set(stage.spawn.x, 0, stage.spawn.z);
+  player.yaw = 0; player.pitch = 0;
+  refreshProgress();
+  updateHUD();
+}
+function updateGateSign() {
+  if (!gateSign || !currentStage) return;
+  const next = nextStageOf(currentStage);
+  const label = next ? next.name : 'COMING SOON';
+  gateSign.material.map = signTexture(label, '#111827', '#facc15');
+  gateSign.material.needsUpdate = true;
+}
+/* Panel shown when walking through the gate into a freshly loaded stage. */
+function showStageIntro(stage) {
+  const n = STAGES.indexOf(stage) + 1;
+  const left = stage.treasures.filter(t => !state.treasuresFound.includes(t.id)).length;
+  $('stage2-title-a').textContent = 'STAGE ' + n;
+  $('stage2-title-b').textContent = stage.name;
+  $('stage2-tagline').textContent = 'New sand, new price: $' + stage.sellPrice.toFixed(2) + ' per kg.';
+  $('stage2-line1').innerHTML = '<b>' + left + ' treasures</b> are buried in these mounds — dig deep to find them.';
+  $('stage2-line2').innerHTML = 'Your money, tools, bags and skills came with you. Clear <b>' +
+    stage.completion.pct + '%</b> to open the next gate.';
+  $('stage2-continue-btn').textContent = 'START DIGGING';
+  paused = true;
+  $('stage2-screen').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+/* Panel shown at the gate when the last defined stage is already cleared. */
+function showFinalPanel() {
+  $('stage2-title-a').textContent = 'ALL STAGES';
+  $('stage2-title-b').textContent = 'CLEARED';
+  $('stage2-tagline').textContent = 'You cleared every stage there is — for now.';
+  $('stage2-line1').innerHTML = 'Your money, tools and skills are <b>saved</b>.';
+  $('stage2-line2').innerHTML = 'Keep digging for treasure, or come back when a new stage opens.';
+  $('stage2-continue-btn').textContent = 'KEEP DIGGING';
+  paused = true;
+  $('stage2-screen').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
 function completeStage() {
   if (state.stageComplete) return;
   state.stageComplete = true;
-  const bonusMoney = 200, bonusXp = 200;
+  if (!state.stagesCleared.includes(currentStage.id)) state.stagesCleared.push(currentStage.id);
+  const bonusMoney = currentStage.completion.bonusMoney, bonusXp = currentStage.completion.bonusXp;
   state.money += bonusMoney;
   addXp(bonusXp);
   openGate(false);
   sfx.level(); sfx.coin();
+  $('stage-tagline').textContent = 'You cleared ' + currentStage.completion.pct + '% of the ' + currentStage.name + '.';
   $('stage-time').textContent = fmtTime(state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0));
   $('stage-sand').textContent = cachedProgress.removedKg.toFixed(0) + ' kg';
   $('stage-reward').textContent = '$' + bonusMoney + ' + ' + bonusXp + ' XP';
+  const next = nextStageOf(currentStage);
+  $('stage-next-hint').innerHTML = next
+    ? 'The gate to the north is open — <b>' + next.name + '</b> awaits. Follow the <b>golden arrow</b>.'
+    : 'The gate to the north is open — follow the <b>golden arrow</b>.';
   paused = true;
   $('stage-screen').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1947,6 +2144,11 @@ function updateHUD() {
   const tool = TOOLS[state.tool];
   $('tool-line').textContent = tool.name + ' · ' + tool.rate + ' kg/s';
   const pct = cachedProgress.pct;
+  if (currentStage) {
+    $('area-name').textContent = 'STAGE ' + (STAGES.indexOf(currentStage) + 1) + ' · ' + currentStage.name;
+    const priceEl = $('area-price');
+    if (priceEl) priceEl.textContent = '$' + sellPrice().toFixed(2) + '/kg';
+  }
   $('area-fill').style.width = pct + '%';
   $('area-pct').textContent = pct.toFixed(1) + '%';
   $('area-kg').textContent = cachedProgress.removedKg.toFixed(1) + ' kg';
@@ -1954,7 +2156,7 @@ function updateHUD() {
   const load = Math.max(0, Math.min(state.loadKg, bag.capacity));
   $('bag-name').textContent = bag.name.toUpperCase();
   $('bag-kg').textContent = load.toFixed(1) + ' / ' + bag.capacity + ' kg';
-  $('bag-value').textContent = '$' + (load * SELL_PRICE).toFixed(2);
+  $('bag-value').textContent = '$' + (load * sellPrice()).toFixed(2);
   const frac = load / bag.capacity;
   $('bag-fill').style.width = (frac * 100) + '%';
   const ng = $('next-goal');
@@ -2014,6 +2216,14 @@ function validateSave(data) {
   s.muted = data.muted === true;
   s.playSeconds = clampNum(data.playSeconds, 0, 1e9, 0);
   s.stageComplete = data.stageComplete === true;
+  // Stage fields (Issue #15): absent in v0.4 saves — default to the yard,
+  // and a v0.4 save that had completed the yard keeps the wadi unlocked.
+  s.stageId = STAGES.some(st => st.id === data.stageId) ? data.stageId : 'yard';
+  s.stagesCleared = Array.isArray(data.stagesCleared)
+    ? [...new Set(data.stagesCleared.filter(id => STAGES.some(st => st.id === id)))] : [];
+  if (s.stageComplete && !s.stagesCleared.includes(s.stageId)) s.stagesCleared.push(s.stageId);
+  s.treasuresFound = Array.isArray(data.treasuresFound)
+    ? [...new Set(data.treasuresFound.filter(id => typeof id === 'string'))] : [];
   return { state: s, field: data };
 }
 let saveTimer = null;
@@ -2029,7 +2239,7 @@ async function saveGame() {
   const snap = Object.assign({}, state, {
     v: SAVE_VERSION,
     playSeconds: state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0),
-    fieldGen: FIELD_GEN,
+    fieldGen: currentStage.fieldGen,
     plotStart: field.plotStart,
     fieldTop: b64encode(new Uint8Array(top16.buffer))
   });
@@ -2046,7 +2256,7 @@ async function saveGame() {
   return ok;
 }
 function restoreField(data) {
-  if (data.fieldGen !== FIELD_GEN || typeof data.plotStart !== 'number' ||
+  if (data.fieldGen !== currentStage.fieldGen || typeof data.plotStart !== 'number' ||
       !Number.isFinite(data.plotStart) || data.plotStart <= 0 ||
       typeof data.fieldTop !== 'string') return; // terrain changed: fresh field, keep progress
   try {
@@ -2055,7 +2265,7 @@ function restoreField(data) {
     if (top16.length !== field.top.length) return;
     for (let i = 0; i < field.top.length; i++) field.top[i] = top16[i] / 65535 * 8;
     field.dirty = { i0: 0, j0: 0, i1: field.nx - 1, j1: field.nz - 1 };
-    kgPerM3 = TOTAL_SAND_KG / data.plotStart;
+    kgPerM3 = currentStage.totalSandKg / data.plotStart;
   } catch (e) { /* bad field data: keep the fresh field */ }
 }
 async function loadGame() {
@@ -2076,7 +2286,9 @@ async function loadGame() {
       return false;
     }
     state = v.state;
-    restoreField(data);
+    const target = stageById(state.stageId);
+    if (target !== currentStage) loadStage(target, { restoreData: data });
+    else restoreField(data);
     return true;
   }
   // v1 migration: same validation, fresh field
@@ -2200,9 +2412,9 @@ function animate() {
   // sand keeps slumping after the dig stops
   if (field.settling) { field.settle(1, 60000); sandView.sync(); }
 
-  // stage progress + completion (field-based, 95% of removable sand)
+  // stage progress + completion (field-based, stage's % of removable sand)
   refreshProgress();
-  if (!state.stageComplete && cachedProgress.pct >= 95) completeStage();
+  if (!state.stageComplete && cachedProgress.pct >= currentStage.completion.pct) completeStage();
   // gate animation + guidance arrow
   if (gateOpen && gateAnim < 1) {
     gateAnim = Math.min(1, gateAnim + dt * 0.8);
@@ -2212,21 +2424,28 @@ function animate() {
   if (gateArrow && gateArrow.visible) {
     gateArrow.position.y = 5.6 + Math.sin(performance.now() * 0.003) * 0.25;
   }
-  // walking through the open gate: Stage 2 arrives in Phase 1
-  if (gateOpen && !stage2Shown && player.pos.z < GATE.z - 0.5 &&
+  // walking through the open gate loads the next stage (Issue #15);
+  // at the last defined stage it shows the all-cleared panel instead
+  if (gateOpen && player.pos.z < GATE.z - 0.5 &&
       Math.abs(player.pos.x - GATE.x) < GATE.half) {
-    stage2Shown = true;
-    paused = true;
-    $('stage2-screen').classList.remove('hidden');
-    if (document.pointerLockElement) document.exitPointerLock();
-    saveGame();
+    const next = nextStageOf(currentStage);
+    if (next && stageUnlocked(next)) {
+      state.stageComplete = false;
+      loadStage(next);
+      showStageIntro(next);
+      saveGame();
+    } else if (!next && !finalShown) {
+      finalShown = true;
+      showFinalPanel();
+      saveGame();
+    }
   }
 
   // context prompt + crosshair
   crosshair.classList.toggle('dig', !!hit && !full);
   if (nearHopper()) {
     setPrompt(state.loadKg > 0
-      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * SELL_PRICE).toFixed(2) + '</b>'
+      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
       : 'Bag is empty — go dig some sand!');
   } else if (nearTerminal()) {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Supply Terminal</b>' : 'Press <b>E</b> to open the <b>Supply Terminal</b>');
@@ -2316,19 +2535,9 @@ async function wipeSaveAndReset() {
   await SaveStore.remove('save.v1');
   rawSaveExists = false;
   state = JSON.parse(JSON.stringify(DEFAULT_STATE));
-  if (sandView && sandView.mesh) {
-    scene.remove(sandView.mesh);
-    if (sandView.dispose) sandView.dispose();
-  }
-  field = buildField();
-  kgPerM3 = TOTAL_SAND_KG / field.plotStart;
-  sandView = new SandView(field);
-  scene.add(sandView.mesh);
+  loadStage(STAGES[0]); // fresh first stage: field, gate, spawn, HUD
   buildHandTool();
-  closeGate();
-  stage2Shown = false;
   loadNote = '';
-  player.pos.set(0, 0, 14); player.yaw = 0; player.pitch = 0;
   displayedMoney = 0;
   scoopAcc = 0; swing = 1; shakeT = 0;
   refreshProgress();
@@ -2392,9 +2601,14 @@ setInterval(() => { if (started && !paused) saveGame(); }, 5000);
 /* ---------------- Boot ---------------- */
 async function boot() {
   try {
-    field = buildField();
-    kgPerM3 = TOTAL_SAND_KG / field.plotStart;
+    currentStage = STAGES[0];
+    GATE = { x: currentStage.gate.x, z: currentStage.gate.z, half: currentStage.gate.half };
+    WORLD_BOUND_X = currentStage.bounds.worldBoundX;
+    WORLD_BOUND_Z = currentStage.bounds.worldBoundZ;
+    field = buildField(currentStage);
+    kgPerM3 = currentStage.totalSandKg / field.plotStart;
     initScene();
+    updateGateSign();
     initTouch();
     rawSaveExists = (await SaveStore.get('save.v2')) !== null || (await SaveStore.get('save.v1')) !== null;
     const hasSave = await loadGame();
@@ -2413,7 +2627,7 @@ async function boot() {
     animate();
     if (new URLSearchParams(window.location.search).get('debug') === '1') {
     window.__DS = {
-      version: '0.4-phase0',
+      version: '0.5-phase1-stages',
       get state() { return state; },
       get started() { return started; },
       get isTouch() { return isTouch; },
@@ -2436,11 +2650,11 @@ async function boot() {
       heightAt: (x, z) => field.height(x, z),
       depthAt: (x, z) => field.depthAt(x, z),
       fieldVolumeKg: () => field.plotVolume() * kgPerM3,
-      fieldStartKg: () => TOTAL_SAND_KG,
+      fieldStartKg: () => currentStage.totalSandKg,
       settling: () => field.settling,
       settle: () => { const m = field.settle(2, 60000); sandView.sync(); return m; },
       moundKg: i => {
-        const mx = MOUNDS[i][0], mz = MOUNDS[i][1];
+        const mx = currentStage.layout.mounds[i][0], mz = currentStage.layout.mounds[i][1];
         let v = 0;
         const c = field.cell;
         for (let j = 0; j < field.nz; j++) for (let k = 0; k < field.nx; k++) {
@@ -2471,6 +2685,8 @@ async function boot() {
         return { plotVolumeKg: field.plotVolume() * kgPerM3, nonPlotSandKg: nonPlot * field.cell * field.cell * kgPerM3 };
       },
       completeStage,
+      get stage() { return { id: currentStage.id, name: currentStage.name, sellPrice: sellPrice(), totalSandKg: currentStage.totalSandKg, treasuresLeft: currentStage.treasures.filter(t => !state.treasuresFound.includes(t.id)).length }; },
+      gotoStage: id => { const s = stageById(id); state.stageComplete = false; loadStage(s); saveGame(); },
       wipeSave: wipeSaveAndReset,
       get saveExists() { return rawSaveExists; },
       get loadNote() { return loadNote; }
