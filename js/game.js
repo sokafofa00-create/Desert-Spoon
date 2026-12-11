@@ -1,5 +1,5 @@
 /* ============================================================================
-   DESERT SPOON — v0.3 (deep-research rebuild)
+   DESERT SPOON — v0.4 (Phase 0 — CrazyGames publishing fixes)
    First-person 3D desert digging incremental · HTML5 + Three.js r149 (WebGL)
    ----------------------------------------------------------------------------
    v0.3 applies the 2026-12-11 deep-research findings:
@@ -34,7 +34,7 @@ const SaveStore = {
     try { return localStorage.getItem(this.prefix + key); } catch (e) { return null; }
   },
   async set(key, value) {
-    try { localStorage.setItem(this.prefix + key, value); } catch (e) { /* storage unavailable */ }
+    try { localStorage.setItem(this.prefix + key, value); return true; } catch (e) { return false; }
   },
   async remove(key) {
     try { localStorage.removeItem(this.prefix + key); } catch (e) {}
@@ -70,11 +70,17 @@ const DEFAULT_STATE = {
   ownedTools: ['spoon'], ownedBags: ['spoonful'],
   loadKg: 0, totalRemoved: 0,
   muted: false,
-  playSeconds: 0
+  playSeconds: 0,
+  stageComplete: false
 };
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
 let started = false, paused = false, shopOpen = false;
 let playStartTs = 0;
+// Phase 0: stage gate + save hygiene
+let gateOpen = false, gateAnim = 0, stage2Shown = false;
+let rawSaveExists = false, loadNote = '', saveFailedShown = false;
+let confirmCallback = null;
+let cachedProgress = { pct: 0, removedKg: 0 };
 
 /* ---------------- DOM ---------------- */
 const $ = id => document.getElementById(id);
@@ -279,6 +285,7 @@ class SandField {
     this.maxDiag = this.maxStep * Math.SQRT2;
     this.dirty = null; this.active = null; this.flipN = 0;
     this.plotStart = 0;
+    this.coreStart = 0; // stage-progress baseline: pile cores only (see coreVolume)
   }
   get width() { return (this.nx - 1) * this.cell; }
   get depth() { return (this.nz - 1) * this.cell; }
@@ -392,6 +399,7 @@ class SandField {
           const i = flip ? a.i1 - (ii - a.i0) : ii;
           if (i < 1 || i > nx - 2) continue;
           const k = j * nx + i;
+          if (!this.plot[k]) continue; // settle stays inside the dig plot
           let s = top[k] - base[k];
           if (s <= 1e-6) continue;
           let h = top[k];
@@ -399,6 +407,7 @@ class SandField {
           for (let n = 0; n < 8; n++) {
             const o = NB8[n];
             const kk = k + o[0] + o[1] * nx;
+            if (!this.plot[kk]) continue; // never slump sand out of the plot
             const lim = n < 4 ? ms : md;
             const diff = h - top[kk] - lim;
             if (diff <= 1e-5) continue;
@@ -442,9 +451,20 @@ class SandField {
     for (let k = 0; k < n; k++) if (this.plot[k]) { const s = this.top[k] - this.base[k] - 0.03; if (s > 0) v += s; }
     return v * this.cell * this.cell;
   }
+  // Pile-core volume: only plot cells thicker than 0.3 m. The ambient thin
+  // cover (0.06–0.12 m) and the far mound skirts are NOT piles — counting
+  // them in the stage denominator would make the last stretch a grind of
+  // scraping the flat yard. The core is the 11 mounds' bodies.
+  coreVolume() {
+    let v = 0;
+    const n = this.top.length;
+    for (let k = 0; k < n; k++) if (this.plot[k]) { const s = this.top[k] - this.base[k] - 0.3; if (s > 0) v += s; }
+    return v * this.cell * this.cell;
+  }
   markStart() {
     this.orig.set(this.top);
     this.plotStart = this.plotVolume();
+    this.coreStart = this.coreVolume();
     this.dirty = { i0: 0, j0: 0, i1: this.nx - 1, j1: this.nz - 1 };
   }
 }
@@ -901,6 +921,12 @@ class SandView {
     this.tex.needsUpdate = true;
     f.dirty = null;
   }
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    if (this.mesh.customDepthMaterial) this.mesh.customDepthMaterial.dispose();
+    this.tex.dispose();
+  }
   setRing(x, z, y, radius, strength) {
     this.uniforms.uRing.value.set(x, z, radius, strength);
     this.uniforms.uRingY.value = y;
@@ -1039,6 +1065,8 @@ let renderer, scene, camera, postFX, sandView, field;
 let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
 let hopperPos = new THREE.Vector3(10, 0, 4);
 let terminalPos = new THREE.Vector3(-10, 0, 4);
+const GATE = { x: 0, z: -28, half: 4.5 }; // stage gate at the north end of the yard
+let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let handTool = null, sandMound = null;
 const WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30;
 const colliders = []; // {x, z, r}
@@ -1166,6 +1194,54 @@ function makeTerminal() {
   g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
   colliders.push({ x: terminalPos.x, z: terminalPos.z, r: 2.2 });
+}
+
+function makeGate() {
+  const g = new THREE.Group();
+  const postMat = std({ color: 0x8b5e3c, roughness: 0.8 });
+  [-GATE.half, GATE.half].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.6, 0.6), postMat);
+    post.position.set(px, 1.8, 0); post.castShadow = true; g.add(post);
+    colliders.push({ x: GATE.x + px, z: GATE.z, r: 0.7 });
+  });
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(GATE.half * 2 + 1.2, 0.7, 0.7),
+    std({ color: 0x6b4423, roughness: 0.8 }));
+  beam.position.y = 3.8; beam.castShadow = true; g.add(beam);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1),
+    new THREE.MeshBasicMaterial({ map: signTexture('STAGE 2', '#111827', '#facc15') }));
+  sign.position.set(0, 3.8, 0.42); g.add(sign);
+  // the locked barrier: a visible glowing plane across the gate span
+  gateBarrierMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide
+  });
+  gateBarrier = new THREE.Mesh(new THREE.PlaneGeometry(GATE.half * 2 - 0.6, 3.1), gateBarrierMat);
+  gateBarrier.position.set(0, 1.7, 0);
+  g.add(gateBarrier);
+  // guidance arrow (hidden until the stage is complete)
+  gateArrow = new THREE.Group();
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.4, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffd94d }));
+  cone.rotation.x = Math.PI; // tip points down
+  gateArrow.add(cone);
+  gateArrow.position.set(0, 5.6, 0);
+  gateArrow.visible = false;
+  g.add(gateArrow);
+  g.position.set(GATE.x, 0, GATE.z);
+  scene.add(g);
+  // fence wings from the gate posts out to x = ±14 (full perimeter is Phase 1)
+  const pairs = [['#f97316', '#ea580c'], ['#2563eb', '#1d4ed8'], ['#9ca3af', '#6b7280']];
+  for (let side = -1; side <= 1; side += 2) {
+    let n = 0;
+    for (let x = GATE.half + 1.55; x <= 13.5; x += 3.05, n++) {
+      const p = pairs[n % pairs.length];
+      const m = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.0, 0.1),
+        std({ map: fenceTexture(p[0], p[1]), roughness: 0.8 }));
+      m.position.set(GATE.x + side * x, 1.0, GATE.z);
+      m.castShadow = true;
+      scene.add(m);
+      colliders.push({ x: GATE.x + side * x, z: GATE.z, r: 1.6 });
+    }
+  }
 }
 
 function makeFences() {
@@ -1309,7 +1385,7 @@ function initScene() {
     std({ color: 0x9ca3af, roughness: 0.9 }));
   curb.position.set(0, 0.09, 1.8); curb.receiveShadow = true; scene.add(curb);
 
-  makeHopper(); makeTerminal(); makeFences(); makeDunes(); makeSandstorm(); makeClouds();
+  makeHopper(); makeTerminal(); makeGate(); makeFences(); makeDunes(); makeSandstorm(); makeClouds();
   [[-14, 16], [14, 16], [-20, 8], [20, 8]].forEach(([x, z]) => makePalm(x, z, 1));
   [[-8, -26], [9, -27], [-26, -6], [27, -7], [-30, 10], [30, 12]].forEach(([x, z]) => makePalm(x, z, 0.9));
   [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]].forEach(([x, z]) => makeLamp(x, z));
@@ -1480,7 +1556,7 @@ document.addEventListener('pointerlockchange', () => {
   if (pointerLocked) { hadLock = true; }
   else if (hadLock) {
     hadLock = false;
-    if (started && !paused && !shopOpen) showPause();
+    if (started && !paused && !overlayOpen()) showPause();
   }
 });
 document.addEventListener('pointerlockerror', () => {
@@ -1516,6 +1592,9 @@ canvas.addEventListener('mouseleave', () => { dragging = false; });
 document.addEventListener('contextmenu', e => { if (e.target === canvas) e.preventDefault(); });
 document.addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
+  if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
+  if (e.repeat) return; // holding E must never repeat an interaction
+  if (!started || paused) return; // no interaction before starting or while paused
   if (e.key === 'e' || e.key === 'E') {
     if (shopOpen) closeShop();
     else if (nearTerminal()) openShop();
@@ -1523,7 +1602,6 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'm' || e.key === 'M') toggleMute();
   if (e.key === 'Escape' && shopOpen) closeShop();
-  if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
 });
 document.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
@@ -1597,7 +1675,40 @@ function aimField() {
   if (!hit) return null;
   if (!field.inPlot(hit.x, hit.z)) return null;
   if (field.depthAt(hit.x, hit.z) < 0.03) return null;
+  // no digging through buildings: the hopper and terminal are solid boxes
+  if (segmentBlocked(eye.x, eye.z, hit.x, hit.z)) return null;
   return hit;
+}
+/* 2D slab test: does the eye->hit segment cross a building's footprint?
+   The eye is always below the buildings' tops, so a crossing means the ray
+   passes through the building. (Full 3D raycast occlusion is Phase 1.) */
+const OCCLUDERS = [
+  { x: hopperPos.x, z: hopperPos.z, hx: 1.6, hz: 1.25 },   // hopper body 3.0 x 2.3
+  { x: terminalPos.x, z: terminalPos.z, hx: 1.8, hz: 1.3 } // terminal body 3.4 x 2.4
+];
+function segmentBlocked(x0, z0, x1, z1) {
+  for (const b of OCCLUDERS) {
+    const dx = x1 - x0, dz = z1 - z0;
+    let tmin = 0, tmax = 1;
+    if (Math.abs(dx) < 1e-9) {
+      if (x0 < b.x - b.hx || x0 > b.x + b.hx) continue;
+    } else {
+      let t1 = (b.x - b.hx - x0) / dx, t2 = (b.x + b.hx - x0) / dx;
+      if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    if (Math.abs(dz) < 1e-9) {
+      if (z0 < b.z - b.hz || z0 > b.z + b.hz) continue;
+    } else {
+      let t1 = (b.z - b.hz - z0) / dz, t2 = (b.z + b.hz - z0) / dz;
+      if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    return true;
+  }
+  return false;
 }
 function bagCapacity() { return BAGS[state.bag].capacity; }
 function toolRate() { return TOOLS[state.tool].rate; }
@@ -1688,10 +1799,18 @@ function renderShop() {
 }
 function buyItem(id, isTool) {
   const item = isTool ? TOOLS[id] : BAGS[id];
+  if (!item) { sfx.denied(); return false; }
+  const ownedList = isTool ? state.ownedTools : state.ownedBags;
+  if (ownedList.includes(id)) { sfx.denied(); toast('Already owned!'); return false; }
   if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return false; }
   state.money -= item.price;
-  if (isTool) { state.ownedTools.push(id); state.tool = id; }
-  else { state.ownedBags.push(id); state.bag = id; state.loadKg = Math.min(state.loadKg, item.capacity); }
+  if (isTool) {
+    state.ownedTools.push(id);
+    state.tool = id;
+  } else {
+    state.ownedBags.push(id);
+    equipBag(id);
+  }
   sfx.buy();
   toast('Bought ' + item.name + '!');
   buildHandTool();
@@ -1699,8 +1818,29 @@ function buyItem(id, isTool) {
   saveSoon();
   return true;
 }
+/* Equipping a smaller bag never deletes sand silently: the excess is
+   auto-sold at the normal price with a clear message. */
+function equipBag(id) {
+  const cap = BAGS[id].capacity;
+  if (state.loadKg > cap) {
+    const excess = state.loadKg - cap;
+    const cash = excess * SELL_PRICE;
+    state.money += cash;
+    addXp(excess);
+    sfx.sell();
+    toast('Auto-sold ' + excess.toFixed(1) + ' kg for $' + cash.toFixed(2) + ' to fit the ' + BAGS[id].name);
+  }
+  state.bag = id;
+  state.loadKg = Math.min(state.loadKg, cap);
+}
 function equip(id, isTool) {
-  if (isTool) state.tool = id; else { state.bag = id; state.loadKg = Math.min(state.loadKg, BAGS[id].capacity); }
+  if (isTool) {
+    if (!state.ownedTools.includes(id)) { sfx.denied(); return; }
+    state.tool = id;
+  } else {
+    if (!state.ownedBags.includes(id)) { sfx.denied(); return; }
+    equipBag(id);
+  }
   sfx.click();
   buildHandTool();
   renderShop(); updateHUD();
@@ -1733,6 +1873,61 @@ function updateMuteBtn() {
 }
 $('mute-btn').addEventListener('click', () => { toggleMute(); });
 
+/* ---------------- Stage progress (field-based, not dug-kg) ----------------
+   Stage progress measures the PILE CORES only: plot cells thicker than
+   0.3 m at build (coreStart). The ambient thin cover (0.06–0.12 m) and the
+   far mound skirts are not piles — counting them would make the last stretch
+   a grind of scraping the flat yard. Progress is (coreStart - coreVolume) /
+   coreStart, so settle inside the plot cannot inflate it and the thin
+   residual layer never counts. (plotVolume/plotStart still measure ALL plot
+   sand for the economy/kgPerM3 and the HUD.) */
+function computeProgress() {
+  const cv = field.coreVolume();
+  const removed = Math.max(0, (field.coreStart - cv) * kgPerM3);
+  const pct = field.coreStart > 0 ? Math.min(100, (field.coreStart - cv) / field.coreStart * 100) : 0;
+  return { pct, removedKg: removed };
+}
+function refreshProgress() { cachedProgress = computeProgress(); }
+function fmtTime(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+/* ---------------- Stage completion (95% of removable sand) ---------------- */
+function openGate(instant) {
+  gateOpen = true;
+  if (instant) {
+    gateAnim = 1;
+    if (gateBarrier) gateBarrier.position.y = -0.3;
+    if (gateBarrierMat) gateBarrierMat.opacity = 0;
+  }
+  if (gateArrow) gateArrow.visible = true;
+  if (gateBarrierMat) gateBarrierMat.color.set(0x4ade80);
+}
+function closeGate() {
+  gateOpen = false; gateAnim = 0;
+  if (gateBarrier) gateBarrier.position.y = 1.7;
+  if (gateBarrierMat) { gateBarrierMat.opacity = 0.55; gateBarrierMat.color.set(0xf59e0b); }
+  if (gateArrow) gateArrow.visible = false;
+}
+function completeStage() {
+  if (state.stageComplete) return;
+  state.stageComplete = true;
+  const bonusMoney = 200, bonusXp = 200;
+  state.money += bonusMoney;
+  addXp(bonusXp);
+  openGate(false);
+  sfx.level(); sfx.coin();
+  $('stage-time').textContent = fmtTime(state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0));
+  $('stage-sand').textContent = cachedProgress.removedKg.toFixed(0) + ' kg';
+  $('stage-reward').textContent = '$' + bonusMoney + ' + ' + bonusXp + ' XP';
+  paused = true;
+  $('stage-screen').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  saveGame();
+}
+
 /* ---------------- HUD ---------------- */
 function nextGoalText() {
   const items = [
@@ -1751,15 +1946,16 @@ function updateHUD() {
   $('xp-text').textContent = Math.floor(state.xp) + ' / ' + need + ' XP';
   const tool = TOOLS[state.tool];
   $('tool-line').textContent = tool.name + ' · ' + tool.rate + ' kg/s';
-  const pct = Math.min(100, state.totalRemoved / TOTAL_SAND_KG * 100);
+  const pct = cachedProgress.pct;
   $('area-fill').style.width = pct + '%';
   $('area-pct').textContent = pct.toFixed(1) + '%';
-  $('area-kg').textContent = Math.floor(state.totalRemoved).toLocaleString() + ' kg';
+  $('area-kg').textContent = cachedProgress.removedKg.toFixed(1) + ' kg';
   const bag = BAGS[state.bag];
+  const load = Math.max(0, Math.min(state.loadKg, bag.capacity));
   $('bag-name').textContent = bag.name.toUpperCase();
-  $('bag-kg').textContent = state.loadKg.toFixed(1) + ' / ' + bag.capacity + ' kg';
-  $('bag-value').textContent = '$' + (state.loadKg * SELL_PRICE).toFixed(2);
-  const frac = state.loadKg / bag.capacity;
+  $('bag-kg').textContent = load.toFixed(1) + ' / ' + bag.capacity + ' kg';
+  $('bag-value').textContent = '$' + (load * SELL_PRICE).toFixed(2);
+  const frac = load / bag.capacity;
   $('bag-fill').style.width = (frac * 100) + '%';
   const ng = $('next-goal');
   if (ng) ng.textContent = nextGoalText();
@@ -1776,6 +1972,7 @@ function toast(msg, ms) {
 }
 
 /* ---------------- Save / load (v2: field heights + state) ---------------- */
+const SAVE_VERSION = 1;
 function b64encode(u8) {
   let s = '';
   for (let i = 0; i < u8.length; i += 8192) {
@@ -1789,6 +1986,36 @@ function b64decode(b64) {
   for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return u8;
 }
+function isValidId(map, id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(map, id); }
+function clampNum(v, min, max, dflt) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return dflt;
+  return Math.min(max, Math.max(min, v));
+}
+/* Validate a parsed save object field by field. Returns null when the save
+   is unusable, { versionMismatch: true } for a wrong schema version, or
+   { state, field: rawData } with every field repaired to a safe value. */
+function validateSave(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (data.v !== undefined && data.v !== SAVE_VERSION) return { versionMismatch: true };
+  const s = JSON.parse(JSON.stringify(DEFAULT_STATE));
+  s.money = clampNum(data.money, 0, 1e9, 0);
+  s.level = Math.floor(clampNum(data.level, 1, 999, 1));
+  s.xp = clampNum(data.xp, 0, xpForLevel(s.level) - 1, 0);
+  s.tool = isValidId(TOOLS, data.tool) ? data.tool : 'spoon';
+  s.bag = isValidId(BAGS, data.bag) ? data.bag : 'spoonful';
+  s.ownedTools = Array.isArray(data.ownedTools) ? [...new Set(data.ownedTools.filter(id => isValidId(TOOLS, id)))] : ['spoon'];
+  if (!s.ownedTools.includes('spoon')) s.ownedTools.push('spoon');
+  if (!s.ownedTools.includes(s.tool)) s.ownedTools.push(s.tool);
+  s.ownedBags = Array.isArray(data.ownedBags) ? [...new Set(data.ownedBags.filter(id => isValidId(BAGS, id)))] : ['spoonful'];
+  if (!s.ownedBags.includes('spoonful')) s.ownedBags.push('spoonful');
+  if (!s.ownedBags.includes(s.bag)) s.ownedBags.push(s.bag);
+  s.loadKg = Math.min(clampNum(data.loadKg, 0, 1e6, 0), BAGS[s.bag].capacity);
+  s.totalRemoved = clampNum(data.totalRemoved, 0, 1e12, 0);
+  s.muted = data.muted === true;
+  s.playSeconds = clampNum(data.playSeconds, 0, 1e9, 0);
+  s.stageComplete = data.stageComplete === true;
+  return { state: s, field: data };
+}
 let saveTimer = null;
 function saveSoon() {
   clearTimeout(saveTimer);
@@ -1800,44 +2027,66 @@ async function saveGame() {
     top16[i] = Math.max(0, Math.min(65535, Math.round(field.top[i] / 8 * 65535)));
   }
   const snap = Object.assign({}, state, {
+    v: SAVE_VERSION,
     playSeconds: state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0),
     fieldGen: FIELD_GEN,
     plotStart: field.plotStart,
     fieldTop: b64encode(new Uint8Array(top16.buffer))
   });
-  await SaveStore.set('save.v2', JSON.stringify(snap));
+  let ok = false;
+  try {
+    const prev = await SaveStore.get('save.v2');
+    if (prev) await SaveStore.set('save.v2.bak', prev); // keep the previous save
+    ok = await SaveStore.set('save.v2', JSON.stringify(snap));
+  } catch (e) { ok = false; }
+  if (!ok && !saveFailedShown) {
+    saveFailedShown = true;
+    toast('Could not save progress — storage is unavailable');
+  }
+  return ok;
+}
+function restoreField(data) {
+  if (data.fieldGen !== FIELD_GEN || typeof data.plotStart !== 'number' ||
+      !Number.isFinite(data.plotStart) || data.plotStart <= 0 ||
+      typeof data.fieldTop !== 'string') return; // terrain changed: fresh field, keep progress
+  try {
+    const u8 = b64decode(data.fieldTop);
+    const top16 = new Uint16Array(u8.buffer, u8.byteOffset, u8.length / 2);
+    if (top16.length !== field.top.length) return;
+    for (let i = 0; i < field.top.length; i++) field.top[i] = top16[i] / 65535 * 8;
+    field.dirty = { i0: 0, j0: 0, i1: field.nx - 1, j1: field.nz - 1 };
+    kgPerM3 = TOTAL_SAND_KG / data.plotStart;
+  } catch (e) { /* bad field data: keep the fresh field */ }
 }
 async function loadGame() {
   const raw2 = await SaveStore.get('save.v2');
   if (raw2) {
-    try {
-      const data = JSON.parse(raw2);
-      if (!data || typeof data.money !== 'number' || typeof data.fieldTop !== 'string') return false;
-      state = Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)), data);
-      delete state.fieldTop; delete state.fieldGen; delete state.plotStart;
-      if (data.fieldGen === FIELD_GEN && typeof data.plotStart === 'number' && data.plotStart > 0) {
-        // same terrain generation: restore the dug heights
-        const u8 = b64decode(data.fieldTop);
-        const top16 = new Uint16Array(u8.buffer, u8.byteOffset, u8.length / 2);
-        if (top16.length === field.top.length) {
-          for (let i = 0; i < field.top.length; i++) field.top[i] = top16[i] / 65535 * 8;
-          field.dirty = { i0: 0, j0: 0, i1: field.nx - 1, j1: field.nz - 1 };
-          kgPerM3 = TOTAL_SAND_KG / data.plotStart;
-        }
-      }
-      // else: terrain generation changed — keep money/level/tools, fresh field
-      state.totalRemoved = Math.max(0, (field.plotStart - field.plotVolume()) * kgPerM3);
-      return true;
-    } catch (e) { return false; }
+    let data;
+    try { data = JSON.parse(raw2); } catch (e) {
+      loadNote = 'Your saved game was damaged, so a fresh game was started.';
+      return false;
+    }
+    const v = validateSave(data);
+    if (!v) {
+      loadNote = 'Your saved game was damaged, so a fresh game was started.';
+      return false;
+    }
+    if (v.versionMismatch) {
+      loadNote = 'Your save is from an incompatible version, so a fresh game was started.';
+      return false;
+    }
+    state = v.state;
+    restoreField(data);
+    return true;
   }
-  // v1 migration: keep money/level/tools, fresh field
+  // v1 migration: same validation, fresh field
   const raw1 = await SaveStore.get('save.v1');
   if (!raw1) return false;
   try {
     const data = JSON.parse(raw1);
-    if (!data || typeof data.money !== 'number') return false;
-    state = Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)), data);
-    delete state.piles;
+    const v = validateSave(data);
+    if (!v || v.versionMismatch) return false;
+    state = v.state;
     return true;
   } catch (e) { return false; }
 }
@@ -1863,6 +2112,7 @@ function animate() {
   }
 
   // movement (walk on the heightfield)
+  const prevZ = player.pos.z;
   let fwd = 0, str = 0;
   if (keys['w'] || keys['arrowup']) fwd += 1;
   if (keys['s'] || keys['arrowdown']) fwd -= 1;
@@ -1899,6 +2149,12 @@ function animate() {
       player.pos.z += (player.pos.z - c.z) / d * push;
     }
   }
+  // the closed stage gate blocks its span (the barrier is visible) — only
+  // when crossing from the south; walking around it is not blocked
+  if (!gateOpen && prevZ >= GATE.z + 1.2 && player.pos.z < GATE.z + 1.2 &&
+      Math.abs(player.pos.x - GATE.x) < GATE.half) {
+    player.pos.z = GATE.z + 1.2;
+  }
   const bob = player.moving ? Math.sin(player.walkTime) * 0.045 : 0;
   if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
   const shX = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
@@ -1931,29 +2187,53 @@ function animate() {
     const squash = 1 - 0.1 * swingDip;
     handTool.scale.set(0.78, 0.78 * squash, 0.78);
     if (sandMound) {
-      const fill = state.loadKg / bagCapacity();
+      const fill = Math.max(0, Math.min(1, state.loadKg / bagCapacity()));
       sandMound.visible = fill > 0.02;
       const ms = 0.4 + fill * 0.75;
       sandMound.scale.set(ms, 0.45 * ms + 0.1, ms * 1.25);
     }
   }
 
-  // digging (mouse held, touch DIG, or E held)
-  const wantDig = digHeld || keys['e'];
+  // digging (mouse held or touch DIG button only — E is interaction)
+  const wantDig = digHeld;
   if (wantDig) dig(dt, hit);
   // sand keeps slumping after the dig stops
   if (field.settling) { field.settle(1, 60000); sandView.sync(); }
 
+  // stage progress + completion (field-based, 95% of removable sand)
+  refreshProgress();
+  if (!state.stageComplete && cachedProgress.pct >= 95) completeStage();
+  // gate animation + guidance arrow
+  if (gateOpen && gateAnim < 1) {
+    gateAnim = Math.min(1, gateAnim + dt * 0.8);
+    if (gateBarrier) gateBarrier.position.y = 1.7 - gateAnim * 2.0;
+    if (gateBarrierMat) gateBarrierMat.opacity = 0.55 * (1 - gateAnim);
+  }
+  if (gateArrow && gateArrow.visible) {
+    gateArrow.position.y = 5.6 + Math.sin(performance.now() * 0.003) * 0.25;
+  }
+  // walking through the open gate: Stage 2 arrives in Phase 1
+  if (gateOpen && !stage2Shown && player.pos.z < GATE.z - 0.5 &&
+      Math.abs(player.pos.x - GATE.x) < GATE.half) {
+    stage2Shown = true;
+    paused = true;
+    $('stage2-screen').classList.remove('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+    saveGame();
+  }
+
   // context prompt + crosshair
   crosshair.classList.toggle('dig', !!hit && !full);
   if (nearHopper()) {
-    setPrompt(state.loadKg > 0 ? 'Press <b>E</b> to sell ' + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * SELL_PRICE).toFixed(2) + '</b>' : 'Bag is empty — go dig some sand!');
+    setPrompt(state.loadKg > 0
+      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * SELL_PRICE).toFixed(2) + '</b>'
+      : 'Bag is empty — go dig some sand!');
   } else if (nearTerminal()) {
-    setPrompt('Press <b>E</b> to open the <b>Supply Terminal</b>');
+    setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Supply Terminal</b>' : 'Press <b>E</b> to open the <b>Supply Terminal</b>');
   } else if (hit && full) {
     setPrompt('Bag full! Walk to the yellow <b>Hopper</b> to sell.');
   } else if (hit) {
-    setPrompt(isTouch ? 'Holding <b>DIG</b>…' : 'Hold <b>mouse / E</b> to dig');
+    setPrompt(isTouch ? 'Hold <b>DIG</b> to dig' : 'Hold <b>mouse</b> to dig');
   } else if (onLot(player.pos.x, player.pos.z)) {
     setPrompt('Walk to the sand piles at the lot edge to dig');
   } else {
@@ -1998,10 +2278,10 @@ function startGame() {
   updateHUD();
   updateMuteBtn();
   clock.getDelta();
-  toast('Dig a sand pile — hold mouse / E');
+  toast('Dig a sand pile — hold mouse to dig');
 }
 function showPause() {
-  if (!started || shopOpen) return;
+  if (!started || overlayOpen()) return;
   paused = true;
   saveGame();
   $('pause-screen').classList.remove('hidden');
@@ -2014,10 +2294,90 @@ function resumeGame() {
   lockPointer();
   clock.getDelta();
 }
-$('play-btn').addEventListener('click', () => { sfx.click(); startGame(); });
+/* ---------------- Flow: start / pause / reset ---------------- */
+function overlayOpen() {
+  return shopOpen ||
+    !$('stage-screen').classList.contains('hidden') ||
+    !$('stage2-screen').classList.contains('hidden') ||
+    !$('confirm-screen').classList.contains('hidden');
+}
+function showConfirm(title, text, onConfirm) {
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  confirmCallback = onConfirm;
+  $('confirm-screen').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+/* Wipe the save and rebuild a fresh desert in place (no reload). */
+async function wipeSaveAndReset() {
+  clearTimeout(saveTimer);
+  await SaveStore.remove('save.v2');
+  await SaveStore.remove('save.v2.bak');
+  await SaveStore.remove('save.v1');
+  rawSaveExists = false;
+  state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+  if (sandView && sandView.mesh) {
+    scene.remove(sandView.mesh);
+    if (sandView.dispose) sandView.dispose();
+  }
+  field = buildField();
+  kgPerM3 = TOTAL_SAND_KG / field.plotStart;
+  sandView = new SandView(field);
+  scene.add(sandView.mesh);
+  buildHandTool();
+  closeGate();
+  stage2Shown = false;
+  loadNote = '';
+  player.pos.set(0, 0, 14); player.yaw = 0; player.pitch = 0;
+  displayedMoney = 0;
+  scoopAcc = 0; swing = 1; shakeT = 0;
+  refreshProgress();
+  updateHUD();
+}
+$('play-btn').addEventListener('click', () => {
+  sfx.click();
+  if (rawSaveExists) {
+    showConfirm('Start a new game?',
+      'Your saved progress will be erased and the desert will be restored.',
+      async () => { await wipeSaveAndReset(); startGame(); });
+  } else {
+    startGame();
+  }
+});
 $('continue-btn').addEventListener('click', () => { sfx.click(); startGame(); });
 $('resume-btn').addEventListener('click', resumeGame);
 $('restart-btn').addEventListener('click', () => { location.reload(); });
+$('reset-save-btn').addEventListener('click', () => {
+  showConfirm('Reset your save?',
+    'This erases all progress, money, tools and dug sand.',
+    async () => {
+      await wipeSaveAndReset();
+      started = false; paused = false;
+      $('pause-screen').classList.add('hidden');
+      $('start-screen').classList.remove('hidden');
+      hud.classList.remove('on');
+      $('continue-btn').style.display = 'none';
+      if (document.pointerLockElement) document.exitPointerLock();
+      updateHUD();
+    });
+});
+$('stage-continue-btn').addEventListener('click', () => {
+  $('stage-screen').classList.add('hidden');
+  resumeGame();
+});
+$('stage2-continue-btn').addEventListener('click', () => {
+  $('stage2-screen').classList.add('hidden');
+  resumeGame();
+});
+$('confirm-yes-btn').addEventListener('click', async () => {
+  $('confirm-screen').classList.add('hidden');
+  const cb = confirmCallback; confirmCallback = null;
+  if (cb) await cb();
+});
+$('confirm-no-btn').addEventListener('click', () => {
+  $('confirm-screen').classList.add('hidden');
+  confirmCallback = null;
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && started && !paused) showPause();
 });
@@ -2036,6 +2396,7 @@ async function boot() {
     kgPerM3 = TOTAL_SAND_KG / field.plotStart;
     initScene();
     initTouch();
+    rawSaveExists = (await SaveStore.get('save.v2')) !== null || (await SaveStore.get('save.v1')) !== null;
     const hasSave = await loadGame();
     if (hasSave) {
       sandView.syncAll();
@@ -2043,13 +2404,16 @@ async function boot() {
       $('continue-btn').style.display = 'inline-block';
       $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
     }
+    if (state.stageComplete) openGate(true);
+    refreshProgress();
     displayedMoney = state.money;
     updateHUD();
     updateMuteBtn();
+    if (loadNote) $('loading-note').textContent = loadNote;
     animate();
-    $('loading-note').textContent = '';
+    if (new URLSearchParams(window.location.search).get('debug') === '1') {
     window.__DS = {
-      version: '0.3-research',
+      version: '0.4-phase0',
       get state() { return state; },
       get started() { return started; },
       get isTouch() { return isTouch; },
@@ -2095,8 +2459,23 @@ async function boot() {
       playSound: n => AudioSys.play(n),
       postInfo: () => ({ bloomOn: postFX ? postFX.bloomOn : false, bloomStrength: postFX ? postFX.compMat.uniforms.uBloomStrength.value : 0, fpsAvg }),
       save: saveGame,
-      load: loadGame
+      load: loadGame,
+      get stageComplete() { return state.stageComplete; },
+      get gateOpen() { return gateOpen; },
+      get progress() { return { pct: cachedProgress.pct, removedKg: cachedProgress.removedKg }; },
+      plotStats: () => {
+        let nonPlot = 0;
+        for (let k = 0; k < field.top.length; k++) {
+          if (!field.plot[k]) nonPlot += Math.max(0, field.top[k] - field.base[k]);
+        }
+        return { plotVolumeKg: field.plotVolume() * kgPerM3, nonPlotSandKg: nonPlot * field.cell * field.cell * kgPerM3 };
+      },
+      completeStage,
+      wipeSave: wipeSaveAndReset,
+      get saveExists() { return rawSaveExists; },
+      get loadNote() { return loadNote; }
     };
+    }
   } catch (err) {
     $('loading-note').textContent = 'Failed to start WebGL: ' + err.message;
     console.error(err);
