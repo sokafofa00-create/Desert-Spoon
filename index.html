@@ -54,9 +54,10 @@
   #bag-bar { height:11px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin-top:7px; }
   #bag-fill { height:100%; width:0%; background:linear-gradient(90deg,#fde047,#f59e0b); border-radius:99px; transition:width .15s; }
 
-  #crosshair { position:absolute; left:50%; top:50%; width:8px; height:8px; margin:-4px 0 0 -4px;
-    border-radius:50%; background:rgba(255,255,255,.9); box-shadow:0 0 0 2px rgba(0,0,0,.35); }
-  #crosshair.dig { background:#ffd94d; box-shadow:0 0 0 3px rgba(245,158,11,.55); transform:scale(1.5); }
+  #crosshair { position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px;
+    border-radius:50%; background:rgba(255,255,255,.95); border:2px solid rgba(0,0,0,.75);
+    box-shadow:0 0 5px rgba(0,0,0,.6); }
+  #crosshair.dig { background:#ffd94d; border-color:#92400e; box-shadow:0 0 0 3px rgba(245,158,11,.55); transform:scale(1.35); }
   #prompt { position:absolute; left:50%; bottom:100px; transform:translateX(-50%);
     background:rgba(30,41,59,.92); color:#fff; font-weight:700; font-size:15px;
     padding:9px 18px; border-radius:99px; border:1px solid rgba(255,255,255,.2); white-space:nowrap; display:none; }
@@ -190,7 +191,7 @@
   <div class="game-title">DESERT<br><span>SPOON</span></div>
   <div class="tagline">Dig. Sell. Upgrade. Clear the desert.</div>
   <div class="howto">
-    <div><span class="k">DIG</span> Hold <b>mouse / E</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>WASD</b> move, <b>Shift</b> sprint</div>
+    <div><span class="k">DIG</span> Hold <b>mouse</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>WASD</b> move, <b>Shift</b> sprint</div>
     <div><span class="k">SELL</span> Walk to the yellow <b>Hopper</b> and press <b>E</b> to sell sand by the kilo</div>
     <div><span class="k">SHOP</span> At the blue <b>Supply Terminal</b> press <b>E</b> to buy better tools &amp; bags</div>
     <div><span class="k">LOOK</span> Click to capture the mouse, or <b>click and drag</b> to look around</div>
@@ -198,7 +199,7 @@
   <button id="play-btn" class="big-btn">PLAY</button>
   <button id="continue-btn" class="big-btn secondary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
   <div id="loading-note"></div>
-  <div class="small-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.3 &mdash; Research rebuild</div>
+  <div class="small-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.4 &mdash; Phase 0</div>
 </div>
 
 <!-- Pause screen -->
@@ -207,6 +208,7 @@
   <div class="tagline">The desert waits for you.</div>
   <button id="resume-btn" class="big-btn">RESUME</button>
   <button id="restart-btn" class="big-btn secondary">RESTART FROM SAVE</button>
+  <button id="reset-save-btn" class="big-btn secondary">RESET SAVE</button>
   <div class="small-note">Tip: progress saves automatically every few seconds.</div>
 </div>
 
@@ -218,6 +220,38 @@
     <div id="shop-items"></div>
     <button id="shop-close">CLOSE [E / Esc]</button>
   </div>
+</div>
+
+<!-- Stage complete screen -->
+<div id="stage-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE<br><span>COMPLETE!</span></div>
+  <div class="tagline">You cleared 95% of the Sand Yard.</div>
+  <div class="howto">
+    <div>Time on site: <b id="stage-time">0:00</b></div>
+    <div>Sand removed: <b id="stage-sand">0 kg</b></div>
+    <div>Reward: <b id="stage-reward">$200 + 200 XP</b></div>
+    <div>The gate to the north is open — follow the <b>golden arrow</b>.</div>
+  </div>
+  <button id="stage-continue-btn" class="big-btn">CONTINUE</button>
+</div>
+
+<!-- Stage 2 placeholder screen -->
+<div id="stage2-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE 2<br><span>COMING SOON</span></div>
+  <div class="tagline">The next area arrives in Phase 1.</div>
+  <div class="howto">
+    <div>Your money, tools and skills are <b>saved</b>.</div>
+    <div>Keep digging the yard, or come back when the gate leads somewhere new.</div>
+  </div>
+  <button id="stage2-continue-btn" class="big-btn">KEEP DIGGING</button>
+</div>
+
+<!-- Generic confirm dialog -->
+<div id="confirm-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(30px,6vw,52px)" id="confirm-title">Are you sure?</div>
+  <div class="tagline" id="confirm-text"></div>
+  <button id="confirm-yes-btn" class="big-btn">YES, DO IT</button>
+  <button id="confirm-no-btn" class="big-btn secondary">CANCEL</button>
 </div>
 
 <script src="vendor/three.min.js"></script>
