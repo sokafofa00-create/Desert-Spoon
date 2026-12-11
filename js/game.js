@@ -331,7 +331,7 @@ class SandField {
     }
     return null;
   }
-  dig(x, z, r, vol, plotOnly) {
+  dig(x, z, r, vol, plotOnly, blocked) { // blocked(cx, cz): cells the bowl must not touch (buildings/fence)
     const c = this.cell, A = c * c;
     const i0 = Math.max(1, Math.floor((x - r - this.x0) / c)), i1 = Math.min(this.nx - 2, Math.ceil((x + r - this.x0) / c));
     const j0 = Math.max(1, Math.floor((z - r - this.z0) / c)), j1 = Math.min(this.nz - 2, Math.ceil((z + r - this.z0) / c));
@@ -345,6 +345,7 @@ class SandField {
         if (plotOnly && !this.plot[k]) continue;
         const dx = this.x0 + i * c - x, d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (blocked && blocked(this.x0 + i * c, this.z0 + j * c)) continue;
         if (this.top[k] - this.base[k] <= 1e-5) continue;
         const w = 1 - d2 / r2;
         sumW += w * w;
@@ -361,6 +362,7 @@ class SandField {
           if (plotOnly && !this.plot[k]) continue;
           const dx = this.x0 + i * c - x, d2 = dx * dx + dz * dz;
           if (d2 >= r2) continue;
+          if (blocked && blocked(this.x0 + i * c, this.z0 + j * c)) continue;
           const s = this.top[k] - this.base[k];
           if (s <= 1e-5) continue;
           const w = 1 - d2 / r2;
@@ -1158,7 +1160,13 @@ let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, duneMat = null, decorGroup = null;
 let handTool = null, sandMound = null;
 let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
-const colliders = []; // {x, z, r}
+const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
+/* Rectangular colliders {x, z, hx, hz} (centre + half extents, axis-aligned):
+   every fence panel and both buildings. Player collision pushes out of
+   these, and digging is blocked through/under them (Issue #16). */
+const boxColliders = [];
+const PLAYER_RADIUS = 0.45;
+function addBoxCollider(x, z, hx, hz) { boxColliders.push({ x, z, hx, hz }); }
 let sun = null;
 
 /* MeshStandardMaterial with the rig's env intensity. */
@@ -1257,7 +1265,7 @@ function makeHopper() {
   sign.position.set(0, 2.0, 1.16); g.add(sign);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
   scene.add(g);
-  colliders.push({ x: hopperPos.x, z: hopperPos.z, r: 2.4 });
+  addBoxCollider(hopperPos.x, hopperPos.z + 0.15, 1.65, 1.35); // body + chute footprint
 }
 
 function makeTerminal() {
@@ -1282,7 +1290,7 @@ function makeTerminal() {
   win.position.set(1.72, 1.7, 0); win.rotation.y = Math.PI / 2; g.add(win);
   g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
-  colliders.push({ x: terminalPos.x, z: terminalPos.z, r: 2.2 });
+  addBoxCollider(terminalPos.x, terminalPos.z + 0.3, 1.75, 1.55); // body + counter footprint
 }
 
 function makeGate() {
@@ -1291,7 +1299,7 @@ function makeGate() {
   [-GATE.half, GATE.half].forEach(px => {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.6, 0.6), postMat);
     post.position.set(px, 1.8, 0); post.castShadow = true; g.add(post);
-    colliders.push({ x: GATE.x + px, z: GATE.z, r: 0.7 });
+    addBoxCollider(GATE.x + px, GATE.z, 0.35, 0.35);
   });
   const beam = new THREE.Mesh(new THREE.BoxGeometry(GATE.half * 2 + 1.2, 0.7, 0.7),
     std({ color: 0x6b4423, roughness: 0.8 }));
@@ -1318,48 +1326,91 @@ function makeGate() {
   g.position.set(GATE.x, 0, GATE.z);
   gateGroup = g;
   scene.add(g);
-  // fence wings from the gate posts out to x = ±14 (full perimeter is Phase 1)
-  const pairs = [['#f97316', '#ea580c'], ['#2563eb', '#1d4ed8'], ['#9ca3af', '#6b7280']];
-  for (let side = -1; side <= 1; side += 2) {
-    let n = 0;
-    for (let x = GATE.half + 1.55; x <= 13.5; x += 3.05, n++) {
-      const p = pairs[n % pairs.length];
-      const m = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.0, 0.1),
-        std({ map: fenceTexture(p[0], p[1]), roughness: 0.8 }));
-      m.position.set(GATE.x + side * x, 1.0, GATE.z);
-      m.castShadow = true;
-      scene.add(m);
-      colliders.push({ x: GATE.x + side * x, z: GATE.z, r: 1.6 });
+  // the fence runs either side of the gate are part of makeFences()
+}
+
+/* Full perimeter fence (Issue #16): panels around the whole arena with a
+   rectangular collider per panel, plus the lot fence. The north run sits on
+   the gate line and leaves the gate span open — the only way out, and only
+   once the stage gate opens. Geometries/materials are shared by all panels. */
+let fencePanelGeo = null, fencePostGeo = null, fenceMats = null, fencePostMat = null, fencePanelCount = 0;
+function fencePanel(x, z, rotY, len, ci) {
+  if (!fencePanelGeo) {
+    fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
+    fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
+    fenceMats = [['#f97316', '#ea580c'], ['#2563eb', '#1d4ed8'], ['#9ca3af', '#6b7280']]
+      .map(p => std({ map: fenceTexture(p[0], p[1]), roughness: 0.8 }));
+    fencePostMat = std({ color: 0x374151, roughness: 0.7 });
+  }
+  const m = new THREE.Mesh(fencePanelGeo, fenceMats[ci % fenceMats.length]);
+  m.position.set(x, 1.2, z);
+  m.rotation.y = rotY;
+  m.scale.x = len / 3.0;
+  m.castShadow = true;
+  scene.add(m);
+  const post = new THREE.Mesh(fencePostGeo, fencePostMat);
+  post.position.set(x + (rotY === 0 ? len / 2 : 0), 1.27, z + (rotY === 0 ? 0 : len / 2));
+  scene.add(post);
+  // rectangular collider matching the panel footprint
+  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.09);
+  else addBoxCollider(x, z, 0.09, len / 2);
+  fencePanelCount++;
+}
+/* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
+   panels of at most 3 m so there are no gaps. Returns the next colour index. */
+function fenceRun(x0, z0, x1, z1, ci) {
+  const dx = x1 - x0, dz = z1 - z0;
+  const len = Math.hypot(dx, dz);
+  const n = Math.max(1, Math.ceil(len / 3.0));
+  const panelLen = len / n;
+  const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n;
+    fencePanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++);
+  }
+  return ci;
+}
+function makeFences() {
+  const bx = WORLD_BOUND_X, bz = WORLD_BOUND_Z;
+  let ci = 0;
+  // arena perimeter: north run on the gate line, gate span left open
+  ci = fenceRun(-bx, GATE.z, GATE.x - GATE.half, GATE.z, ci);
+  ci = fenceRun(GATE.x + GATE.half, GATE.z, bx, GATE.z, ci);
+  ci = fenceRun(-bx, GATE.z, -bx, bz, ci);   // west
+  ci = fenceRun(bx, GATE.z, bx, bz, ci);     // east
+  ci = fenceRun(-bx, bz, bx, bz, ci);        // south
+  // lot fence (hub yard): south + sides, open to the sand at the north end
+  ci = fenceRun(LOT.x0 - 0.6, LOT.z1 + 0.6, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
+  ci = fenceRun(LOT.x0 - 0.6, LOT.z0, LOT.x0 - 0.6, LOT.z1 + 0.6, ci);
+  ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
+}
+
+/* Push the player (a circle of PLAYER_RADIUS) out of every rectangular
+   collider along the shallowest axis, so panels/buildings block movement
+   but the player can still slide along them. Two passes settle corners. */
+function resolveBoxColliders() {
+  for (let pass = 0; pass < 2; pass++) {
+    for (const b of boxColliders) {
+      const dx = player.pos.x - b.x, dz = player.pos.z - b.z;
+      const px = b.hx + PLAYER_RADIUS - Math.abs(dx);
+      if (px <= 0) continue;
+      const pz = b.hz + PLAYER_RADIUS - Math.abs(dz);
+      if (pz <= 0) continue;
+      if (px < pz) player.pos.x = b.x + (dx >= 0 ? 1 : -1) * (b.hx + PLAYER_RADIUS);
+      else player.pos.z = b.z + (dz >= 0 ? 1 : -1) * (b.hz + PLAYER_RADIUS);
+    }
+    // the closed stage gate blocks its span like a fence panel
+    if (!gateOpen) {
+      const dx = player.pos.x - GATE.x, dz = player.pos.z - GATE.z;
+      const px = GATE.half + PLAYER_RADIUS - Math.abs(dx);
+      const pz = 0.15 + PLAYER_RADIUS - Math.abs(dz);
+      if (px > 0 && pz > 0) {
+        if (px < pz) player.pos.x = GATE.x + (dx >= 0 ? 1 : -1) * (GATE.half + PLAYER_RADIUS);
+        else player.pos.z = GATE.z + (dz >= 0 ? 1 : -1) * (0.15 + PLAYER_RADIUS);
+      }
     }
   }
 }
-
-function makeFences() {
-  const panels = [
-    { c: '#f97316', d: '#ea580c' }, { c: '#2563eb', d: '#1d4ed8' }, { c: '#9ca3af', d: '#6b7280' }
-  ];
-  function panel(x, z, rotY, ci) {
-    const p = panels[ci % panels.length];
-    const m = new THREE.Mesh(
-      new THREE.BoxGeometry(3.0, 2.0, 0.1),
-      std({ map: fenceTexture(p.c, p.d), roughness: 0.8 })
-    );
-    m.position.set(x, 1.0, z);
-    m.rotation.y = rotY;
-    m.castShadow = true;
-    scene.add(m);
-    colliders.push({ x, z, r: 1.6 });
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.1, 0.14),
-      std({ color: 0x374151, roughness: 0.7 }));
-    post.position.set(x + (rotY === 0 ? 1.55 : 0), 1.05, z + (rotY === 0 ? 0 : 1.55));
-    scene.add(post);
-  }
-  let ci = 0;
-  for (let x = -15; x <= 15; x += 3.05) panel(x, 18.6, 0, ci++);
-  for (let z = 2.5; z <= 18; z += 3.05) panel(-15.6, z, Math.PI / 2, ci++);
-  for (let z = 2.5; z <= 18; z += 3.05) panel(15.6, z, Math.PI / 2, ci++);
-}
-
 function makeLamp(x, z) {
   const g = new THREE.Group();
   const poleMat = std({ color: 0x374151, roughness: 0.6, metalness: 0.5 });
@@ -1777,38 +1828,41 @@ function aimField() {
   if (!hit) return null;
   if (!field.inPlot(hit.x, hit.z)) return null;
   if (field.depthAt(hit.x, hit.z) < 0.03) return null;
-  // no digging through buildings: the hopper and terminal are solid boxes
+  // no digging through buildings or the fence: both are solid boxes
   if (segmentBlocked(eye.x, eye.z, hit.x, hit.z)) return null;
   return hit;
 }
-/* 2D slab test: does the eye->hit segment cross a building's footprint?
-   The eye is always below the buildings' tops, so a crossing means the ray
-   passes through the building. (Full 3D raycast occlusion is Phase 1.) */
-const OCCLUDERS = [
-  { x: hopperPos.x, z: hopperPos.z, hx: 1.6, hz: 1.25 },   // hopper body 3.0 x 2.3
-  { x: terminalPos.x, z: terminalPos.z, hx: 1.8, hz: 1.3 } // terminal body 3.4 x 2.4
-];
+/* 2D slab test: does the eye->hit segment cross a building or fence
+   panel footprint? The eye is always below their tops, so a crossing means
+   the dig ray passes through the solid — digging there is refused. The
+   closed gate span counts as a panel too. */
+function segmentHitsBox(x0, z0, dx, dz, b) {
+  let tmin = 0, tmax = 1;
+  if (Math.abs(dx) < 1e-9) {
+    if (x0 < b.x - b.hx || x0 > b.x + b.hx) return false;
+  } else {
+    let t1 = (b.x - b.hx - x0) / dx, t2 = (b.x + b.hx - x0) / dx;
+    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+  if (Math.abs(dz) < 1e-9) {
+    if (z0 < b.z - b.hz || z0 > b.z + b.hz) return false;
+  } else {
+    let t1 = (b.z - b.hz - z0) / dz, t2 = (b.z + b.hz - z0) / dz;
+    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+  return true;
+}
+const GATE_BOX = { x: 0, z: -28, hx: 4.5, hz: 0.15 }; // synced from GATE in segmentBlocked
 function segmentBlocked(x0, z0, x1, z1) {
-  for (const b of OCCLUDERS) {
-    const dx = x1 - x0, dz = z1 - z0;
-    let tmin = 0, tmax = 1;
-    if (Math.abs(dx) < 1e-9) {
-      if (x0 < b.x - b.hx || x0 > b.x + b.hx) continue;
-    } else {
-      let t1 = (b.x - b.hx - x0) / dx, t2 = (b.x + b.hx - x0) / dx;
-      if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
-      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-      if (tmin > tmax) continue;
-    }
-    if (Math.abs(dz) < 1e-9) {
-      if (z0 < b.z - b.hz || z0 > b.z + b.hz) continue;
-    } else {
-      let t1 = (b.z - b.hz - z0) / dz, t2 = (b.z + b.hz - z0) / dz;
-      if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
-      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-      if (tmin > tmax) continue;
-    }
-    return true;
+  const dx = x1 - x0, dz = z1 - z0;
+  for (const b of boxColliders) if (segmentHitsBox(x0, z0, dx, dz, b)) return true;
+  if (!gateOpen) {
+    GATE_BOX.x = GATE.x; GATE_BOX.z = GATE.z; GATE_BOX.hx = GATE.half;
+    if (segmentHitsBox(x0, z0, dx, dz, GATE_BOX)) return true;
   }
   return false;
 }
@@ -1821,6 +1875,13 @@ function scoopEvent(hit) {
   spawnFloater('+0.5 kg', '');
   swing = 0; // tool swing arc starts
 }
+const digBlockers = []; // box colliders near the current dig hit (reused)
+function digCellBlocked(cx, cz) {
+  for (const b of digBlockers) {
+    if (Math.abs(cx - b.x) <= b.hx + 0.05 && Math.abs(cz - b.z) <= b.hz + 0.05) return true;
+  }
+  return false;
+}
 function dig(dt, hitOpt) {
   if (state.loadKg >= bagCapacity()) return;
   const hit = hitOpt || aimField();
@@ -1828,7 +1889,14 @@ function dig(dt, hitOpt) {
   const tool = TOOLS[state.tool];
   const roomKg = bagCapacity() - state.loadKg;
   const vol = Math.min(tool.rate * dt, roomKg) / kgPerM3;
-  const takenVol = field.dig(hit.x, hit.z, tool.radius, vol, true);
+  // the dig bowl must not eat sand out from under a building or fence panel,
+  // even when its centre is on the player's side of the line
+  digBlockers.length = 0;
+  for (const b of boxColliders) {
+    if (Math.abs(hit.x - b.x) < b.hx + tool.radius && Math.abs(hit.z - b.z) < b.hz + tool.radius) digBlockers.push(b);
+  }
+  const takenVol = field.dig(hit.x, hit.z, tool.radius, vol, true,
+    digBlockers.length ? digCellBlocked : null);
   if (takenVol <= 0) return;
   const gained = takenVol * kgPerM3;
   state.loadKg += gained;
@@ -2324,7 +2392,6 @@ function animate() {
   }
 
   // movement (walk on the heightfield)
-  const prevZ = player.pos.z;
   let fwd = 0, str = 0;
   if (keys['w'] || keys['arrowup']) fwd += 1;
   if (keys['s'] || keys['arrowdown']) fwd -= 1;
@@ -2361,12 +2428,10 @@ function animate() {
       player.pos.z += (player.pos.z - c.z) / d * push;
     }
   }
-  // the closed stage gate blocks its span (the barrier is visible) — only
-  // when crossing from the south; walking around it is not blocked
-  if (!gateOpen && prevZ >= GATE.z + 1.2 && player.pos.z < GATE.z + 1.2 &&
-      Math.abs(player.pos.x - GATE.x) < GATE.half) {
-    player.pos.z = GATE.z + 1.2;
-  }
+  // rectangular colliders: fence panels, buildings, closed gate span
+  resolveBoxColliders();
+  player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
+  player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
   const bob = player.moving ? Math.sin(player.walkTime) * 0.045 : 0;
   if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
   const shX = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
@@ -2676,6 +2741,7 @@ async function boot() {
       load: loadGame,
       get stageComplete() { return state.stageComplete; },
       get gateOpen() { return gateOpen; },
+      colliders: () => ({ circles: colliders.length, boxes: boxColliders.length, fencePanels: fencePanelCount }),
       get progress() { return { pct: cachedProgress.pct, removedKg: cachedProgress.removedKg }; },
       plotStats: () => {
         let nonPlot = 0;
