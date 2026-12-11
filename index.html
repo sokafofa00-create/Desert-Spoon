@@ -32,6 +32,11 @@
   #xp-fill { height:100%; width:0%; background:linear-gradient(90deg,#fde047,#f59e0b); border-radius:99px; transition:width .25s; }
   #xp-text { font-size:11px; color:#e2e8f0; margin-top:3px; font-weight:700; }
   #tool-line { font-size:13px; color:#ffd94d; margin-top:7px; font-weight:700; }
+  #next-goal { font-size:12px; color:#a5f3fc; margin-top:5px; font-weight:700; }
+  #mute-btn { position:absolute; right:12px; bottom:16px; pointer-events:auto; background:rgba(30,41,59,.88);
+    border:1px solid rgba(255,255,255,.25); color:#fff; font-size:11px; font-weight:900; letter-spacing:1px;
+    border-radius:99px; padding:6px 12px; cursor:pointer; font-family:inherit; }
+  #mute-btn:hover { background:rgba(51,65,85,.95); }
 
   #hud-tr { position:absolute; top:12px; right:12px; text-align:right; min-width:200px; }
   #area-name { font-size:17px; font-weight:900; letter-spacing:2px; color:#fff; }
@@ -63,6 +68,13 @@
     animation:toastIn .25s ease-out; white-space:nowrap; box-shadow:0 4px 16px rgba(0,0,0,.4); }
   @keyframes toastIn { from { opacity:0; transform:translateY(-8px);} to { opacity:1; transform:none;} }
   .toast.out { opacity:0; transition:opacity .5s; }
+  #floaters { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+  .floater { position:absolute; font-size:19px; font-weight:900; color:#ffd94d;
+    text-shadow:0 2px 0 rgba(0,0,0,.55), 0 0 12px rgba(0,0,0,.4); white-space:nowrap;
+    transform:translate(-50%,0); animation:floatUp .65s ease-out forwards; }
+  .floater.big { font-size:26px; color:#4ade80; }
+  @keyframes floatUp { from { opacity:1; transform:translate(-50%,0); }
+    to { opacity:0; transform:translate(-50%,-52px); } }
 
   /* ---------- Screens ---------- */
   .screen { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column;
@@ -143,6 +155,7 @@
       </div>
     </div>
     <div id="tool-line">Soup Spoon &middot; 0.5 kg/s</div>
+    <div id="next-goal">Next: Small Bag — $8</div>
   </div>
   <div id="hud-tr" class="panel">
     <div id="area-name">SAND YARD</div>
@@ -160,6 +173,8 @@
   <div id="crosshair"></div>
   <div id="prompt"></div>
   <div id="toasts"></div>
+  <div id="floaters"></div>
+  <button id="mute-btn">SOUND: ON</button>
 </div>
 
 <!-- Touch controls -->
@@ -183,7 +198,7 @@
   <button id="play-btn" class="big-btn">PLAY</button>
   <button id="continue-btn" class="big-btn secondary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
   <div id="loading-note"></div>
-  <div class="small-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.2 &mdash; Phase 1</div>
+  <div class="small-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.3 &mdash; Research rebuild</div>
 </div>
 
 <!-- Pause screen -->
@@ -206,6 +221,7 @@
 </div>
 
 <script src="vendor/three.min.js"></script>
+<script src="vendor/howler.min.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>
