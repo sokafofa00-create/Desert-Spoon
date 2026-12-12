@@ -339,51 +339,156 @@ const sfx = {
 };
 
 
-/* ---------------- Shop ---------------- */
+/* ---------------- Shop ----------------
+   Supply terminal panel (docs/ART-DIRECTION.md section 4.11): three
+   tabs, item rows with tier badges and stat chips, five price states.
+   Card chrome stays in index.html; everything below renders inside
+   #shop-items / #shop-money so this file is the only one touched. */
+const TIER_COLORS = ['#6b7280', '#22c55e', '#44dcf4', '#3b82f6', '#fc4c34', '#8b5cf6', '#f59e0b', '#475569'];
+let shopTab = 'tools'; // 'tools' | 'bags' | 'owned'
+function ensureShopStyles() {
+  if (document.getElementById('ds-shop-style')) return;
+  const st = document.createElement('style');
+  st.id = 'ds-shop-style';
+  st.textContent =
+    '.ds-subtitle{font-size:11px;color:#93a4bd;margin:-4px 0 10px;}' +
+    '.ds-tabs{display:flex;gap:8px;margin:0 0 12px;}' +
+    '.ds-tab{flex:1;height:34px;border:0;border-radius:10px;cursor:pointer;pointer-events:auto;' +
+    'font:800 13px system-ui,sans-serif;letter-spacing:.08em;background:#46618c;color:#fff;}' +
+    '.ds-tab:hover{background:#4e6b99;}' +
+    '.ds-tab.ds-on{background:#f7d117;color:#1e293b;}' +
+    '.ds-tab.ds-on:hover{background:#f7d117;}' +
+    '.ds-list{display:flex;flex-direction:column;gap:8px;overflow-y:auto;max-height:calc(88vh - 230px);padding-right:2px;}' +
+    '.ds-row{display:flex;align-items:center;gap:12px;background:#243853;' +
+    'border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px;}' +
+    '.ds-row.ds-locked{opacity:.55;}' +
+    '.ds-tile{position:relative;width:46px;height:46px;flex:0 0 auto;display:flex;align-items:center;' +
+    'justify-content:center;border-radius:10px;}' +
+    '.ds-tile svg{width:32px;height:32px;}' +
+    '.ds-badge{position:absolute;left:-5px;bottom:-5px;width:22px;height:22px;border-radius:50%;' +
+    'display:flex;align-items:center;justify-content:center;font:800 10px system-ui,sans-serif;' +
+    'color:#0f172a;border:2px solid #243853;}' +
+    '.ds-info{flex:1;text-align:left;min-width:0;}' +
+    '.ds-info b{font-size:16px;color:#fff;}' +
+    '.ds-sub{font-size:12px;color:#ff8a3d;margin-top:1px;}' +
+    '.ds-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;}' +
+    '.ds-chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;' +
+    'background:rgba(15,23,42,.55);font:700 11px system-ui,sans-serif;}' +
+    '.ds-chip .ds-cl{color:#93a4bd;font-weight:600;letter-spacing:.04em;}' +
+    '.ds-compare{font-size:11px;color:#93a4bd;margin-top:5px;}' +
+    '.ds-btn{pointer-events:auto;border:0;border-radius:10px;cursor:pointer;font-family:inherit;' +
+    'font-weight:900;font-size:14px;padding:10px 14px;min-width:104px;white-space:nowrap;text-align:center;}' +
+    '.ds-btn .ds-need{display:block;font-size:10px;font-weight:700;margin-top:2px;}' +
+    '.ds-inhand{background:#54ccfc;color:#1e293b;cursor:default;}' +
+    '.ds-equip{background:#46618c;color:#fff;}' +
+    '.ds-afford{background:#f7d117;color:#1e293b;font-size:15px;}' +
+    '.ds-pricey{background:#2f4767;color:#f7d117;cursor:default;}' +
+    '.ds-lockbtn{background:#48586d;color:#cbd5e1;cursor:default;}' +
+    '.ds-footer{font-size:11px;color:#93a4bd;margin-top:10px;text-align:center;}' +
+    '.ds-balance{display:flex;align-items:center;gap:8px;color:#ffd94d;}' +
+    '.ds-coin{width:24px;height:24px;border-radius:50%;background:#ffd94d;color:#92400e;' +
+    'display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;}';
+  document.head.appendChild(st);
+}
+function shopChips(item, isTool) {
+  const chip = (label, value, color) =>
+    '<span class="ds-chip"><span class="ds-cl">' + label + '</span>' +
+    '<span style="color:' + color + '">' + value + '</span></span>';
+  if (isTool) {
+    let html = chip('SCOOP', item.rate + ' kg/s', '#fccc24') +
+      chip('RADIUS', item.radius + ' m', '#4ade80') +
+      chip('REACH', item.reach + ' m', '#4ade80');
+    const mult = item.rate / TOOLS.spoon.rate;
+    if (mult > 1) html += chip('', 'x' + (Number.isInteger(mult) ? mult : mult.toFixed(1)) + ' FASTER', '#fccc24');
+    return html;
+  }
+  let html = chip('HOLDS', item.capacity + ' kg', '#4ade80');
+  const mult = item.capacity / BAGS.spoonful.capacity;
+  if (mult > 1) html += chip('', 'x' + mult + ' BIGGER', '#fccc24');
+  return html;
+}
 function renderShop() {
-  $('shop-money').textContent = 'Your money: $' + state.money.toFixed(2);
+  ensureShopStyles();
+  $('shop-money').innerHTML = '<span class="ds-balance"><span class="ds-coin">$</span>' +
+    state.money.toFixed(2) + '</span>';
   const wrap = $('shop-items');
   wrap.innerHTML = '';
-  const sections = [
-    { title: 'TOOLS', isTool: true, items: Object.values(TOOLS).filter(t => t.id !== 'spoon') },
-    { title: 'BAGS', isTool: false, items: Object.values(BAGS).filter(b => b.id !== 'spoonful') }
-  ];
-  sections.forEach(section => {
-    const head = document.createElement('div');
-    head.className = 'shop-section';
-    head.textContent = section.title;
-    head.style.cssText = 'font:800 12px system-ui,sans-serif;letter-spacing:.14em;color:#facc15;margin:10px 2px 6px;';
-    wrap.appendChild(head);
-    section.items.forEach(item => {
-      const isTool = section.isTool;
-      const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
-      const equipped = isTool ? state.tool === item.id : state.bag === item.id;
-      const lock = lockReason(item.id, isTool);
-      // before/after vs the currently equipped item
-      const cur = isTool ? TOOLS[state.tool] : BAGS[state.bag];
-      const compare = equipped ? 'Equipped now'
-        : isTool ? cur.rate + ' -> ' + item.rate + ' kg/s · radius ' + cur.radius + ' -> ' + item.radius + ' m · reach ' + cur.reach + ' -> ' + item.reach + ' m'
-        : cur.capacity + ' -> ' + item.capacity + ' kg capacity';
-      const row = document.createElement('div');
-      row.className = 'shop-item';
-      if (lock) row.style.opacity = '0.55';
-      row.innerHTML = '<div class="shop-icon">' + ICONS[item.icon] + '</div>' +
-        '<div class="shop-info"><b>' + item.name + '</b><p>' + item.desc + '</p>' +
-        '<p style="color:#93c5fd">' + compare + (lock ? ' · Locked: ' + lock : '') + '</p></div>';
-      const btn = document.createElement('button');
-      btn.className = 'shop-buy';
-      if (equipped) { btn.textContent = 'EQUIPPED'; btn.disabled = true; }
-      else if (owned) { btn.textContent = 'EQUIP'; btn.onclick = () => equip(item.id, isTool); }
-      else if (lock) { btn.textContent = 'LOCKED'; btn.disabled = true; btn.title = lock; }
-      else {
-        btn.textContent = 'BUY $' + item.price;
-        btn.disabled = state.money < item.price;
-        btn.onclick = () => buyItem(item.id, isTool);
-      }
-      row.appendChild(btn);
-      wrap.appendChild(row);
-    });
+
+  const sub = document.createElement('div');
+  sub.className = 'ds-subtitle';
+  sub.textContent = 'Tools and bags for the yard, priced in plain dollars.';
+  wrap.appendChild(sub);
+
+  const tabs = document.createElement('div');
+  tabs.className = 'ds-tabs';
+  [['tools', 'TOOLS'], ['bags', 'BAGS'], ['owned', 'OWNED']].forEach(([id, label]) => {
+    const t = document.createElement('button');
+    t.className = 'ds-tab' + (shopTab === id ? ' ds-on' : '');
+    t.textContent = label;
+    t.onclick = () => { shopTab = id; sfx.click(); renderShop(); };
+    tabs.appendChild(t);
   });
+  wrap.appendChild(tabs);
+
+  const list = document.createElement('div');
+  list.className = 'ds-list';
+  wrap.appendChild(list);
+
+  // [item, isTool, tier] rows for the active tab. Starters are listed so
+  // the equipped spoon/spoonful shows its IN HAND state like any row.
+  let rows = [];
+  if (shopTab === 'tools') rows = Object.values(TOOLS).map((t, i) => [t, true, i]);
+  else if (shopTab === 'bags') rows = Object.values(BAGS).map((b, i) => [b, false, i]);
+  else rows = Object.values(TOOLS).map((t, i) => [t, true, i])
+    .concat(Object.values(BAGS).map((b, i) => [b, false, i]))
+    .filter(([item, isTool]) =>
+      (isTool ? state.ownedTools : state.ownedBags).includes(item.id));
+
+  rows.forEach(([item, isTool, tier]) => {
+    const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
+    const equipped = isTool ? state.tool === item.id : state.bag === item.id;
+    const lock = lockReason(item.id, isTool);
+    const cur = isTool ? TOOLS[state.tool] : BAGS[state.bag];
+    const compare = equipped ? 'In your hand right now'
+      : isTool ? cur.rate + ' -> ' + item.rate + ' kg/s · radius ' + cur.radius + ' -> ' + item.radius + ' m · reach ' + cur.reach + ' -> ' + item.reach + ' m'
+      : cur.capacity + ' -> ' + item.capacity + ' kg capacity';
+    const tierColor = TIER_COLORS[Math.min(tier, TIER_COLORS.length - 1)];
+    const row = document.createElement('div');
+    row.className = 'ds-row' + (lock ? ' ds-locked' : '');
+    row.innerHTML =
+      '<div class="ds-tile" style="background:' + tierColor + '2e;color:' + tierColor + '">' +
+        ICONS[item.icon] +
+        '<span class="ds-badge" style="background:' + tierColor + '">' + tier + '</span></div>' +
+      '<div class="ds-info"><b>' + item.name + '</b>' +
+        '<div class="ds-sub">' + item.desc + '</div>' +
+        '<div class="ds-chips">' + shopChips(item, isTool) + '</div>' +
+        '<div class="ds-compare">' + compare + (lock ? ' · Locked: ' + lock : '') + '</div></div>';
+    const btn = document.createElement('button');
+    // Five price states (section 4.11), each distinct at a glance.
+    if (equipped) {
+      btn.className = 'ds-btn ds-inhand'; btn.textContent = 'IN HAND'; btn.disabled = true;
+    } else if (owned) {
+      btn.className = 'ds-btn ds-equip'; btn.textContent = 'EQUIP';
+      btn.onclick = () => equip(item.id, isTool);
+    } else if (lock) {
+      btn.className = 'ds-btn ds-lockbtn'; btn.textContent = 'LOCKED';
+      btn.disabled = true; btn.title = lock;
+    } else if (state.money >= item.price) {
+      btn.className = 'ds-btn ds-afford'; btn.textContent = '$' + item.price;
+      btn.onclick = () => buyItem(item.id, isTool);
+    } else {
+      btn.className = 'ds-btn ds-pricey'; btn.disabled = true;
+      btn.innerHTML = '$' + item.price +
+        '<span class="ds-need">NEED $' + Math.ceil(item.price - state.money) + ' MORE</span>';
+    }
+    row.appendChild(btn);
+    list.appendChild(row);
+  });
+
+  const foot = document.createElement('div');
+  foot.className = 'ds-footer';
+  foot.textContent = 'E or Esc closes the terminal · skill points are spent in the skill tree (K)';
+  wrap.appendChild(foot);
 }
 function buyItem(id, isTool) {
   const item = isTool ? TOOLS[id] : BAGS[id];
