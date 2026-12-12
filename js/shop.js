@@ -6,20 +6,65 @@ const ICONS = {
   spoon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5.5" rx="3.6" ry="4.8" fill="currentColor" stroke="none"/><path d="M12 10.5 L12 21"/></svg>',
   trowel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14.5 2.5 L21 9 L13 17 L8.5 12.5 Z" fill="currentColor" stroke="none"/><path d="M8.5 12.5 L3 18"/></svg>',
   shovel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13.5 3 L18.5 8 L15.5 16.5 L10.5 16.5 L9.5 8 Z" fill="currentColor" stroke="none"/><path d="M12.5 16.5 L12.5 21"/></svg>',
+  rake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4 h16 M6 4 v5 M10 4 v5 M14 4 v5 M18 4 v5 M12 9 v12"/></svg>',
+  spade: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 L17 9 L12 15 L7 9 Z" fill="currentColor" stroke="none"/><path d="M12 15 v7"/></svg>',
+  scoop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8 h13 l-2 8 H6 Z" fill="currentColor" stroke="none"/><path d="M16 10 l5-4"/></svg>',
+  gold: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5.5" rx="4.4" ry="5" fill="currentColor" stroke="none"/><path d="M12 10.5 L12 22 M8 18 h8"/></svg>',
+  excavator: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 20 h13 M6 20 v-6 h6 l4-7 h5 M16 7 l-3 6" /><circle cx="7" cy="21" r="1.6" fill="currentColor"/><circle cx="14" cy="21" r="1.6" fill="currentColor"/></svg>',
+  sack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 3 h6 l1 4 c3 2 4 5 4 8 a8 6 0 0 1-16 0 c0-3 1-6 4-8 Z" fill="currentColor" stroke="none"/></svg>',
+  pack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="3" fill="currentColor" stroke="none"/><path d="M9 5 V3 h6 v2 M9 12 h6"/></svg>',
+  cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5 h3 l2 11 h11 l2-8 H7"/><circle cx="9" cy="20" r="1.8" fill="currentColor"/><circle cx="17" cy="20" r="1.8" fill="currentColor"/></svg>',
   bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 8 h14 l-1.5 12 h-11 Z" fill="currentColor" stroke="none"/><path d="M9 8 V6 a3 3 0 0 1 6 0 v2"/></svg>'
 };
 
 /* ---------------- Catalog: tools & bags (own names/art) ---------------- */
+/* Tier order = object order. Each purchasable tier unlocks when the
+   previous tier is owned (lock reason shown in the shop); owned items
+   from older saves always stay equippable. `special` is the functional
+   identity (wide/deep/treasure/heavy); rate/radius/reach/capacity are
+   the measurable effects the dig/HUD code already reads. Prices form a
+   ladder with a goal every few minutes toward the >=2h completion
+   target (wave-2 economy pass may retune numbers, ids stay stable). */
 const TOOLS = {
-  spoon:  { id: 'spoon',  name: 'Soup Spoon',    icon: 'spoon',  rate: 0.5, radius: 0.6, reach: 4.5, price: 0,   desc: 'Where every legend starts. 0.5 kg/s.' },
-  trowel: { id: 'trowel', name: 'Garden Trowel', icon: 'trowel', rate: 1.0, radius: 0.9, reach: 5.0, price: 15,  desc: 'Twice the scoop. 1.0 kg/s.' },
-  shovel: { id: 'shovel', name: 'Dune Shovel',   icon: 'shovel', rate: 2.0, radius: 1.3, reach: 5.5, price: 150, desc: 'Four times the spoon. 2.0 kg/s.' }
+  spoon:      { id: 'spoon',      name: 'Soup Spoon',       icon: 'spoon',     model: 'spoon',  modelScale: 0.78, rate: 0.5,  radius: 0.6, reach: 4.5, price: 0,    special: 'starter',  desc: 'Where every legend starts. 0.5 kg/s.' },
+  trowel:     { id: 'trowel',     name: 'Garden Trowel',    icon: 'trowel',    model: 'trowel', modelScale: 0.82, rate: 1.0,  radius: 0.9, reach: 5.0, price: 12,   special: 'balanced', desc: 'Twice the scoop. 1.0 kg/s.' },
+  shovel:     { id: 'shovel',     name: 'Dune Shovel',      icon: 'shovel',    model: 'shovel', modelScale: 0.9,  rate: 2.0,  radius: 1.3, reach: 5.5, price: 60,   special: 'balanced', desc: 'Four times the spoon. 2.0 kg/s.' },
+  wideScoop:  { id: 'wideScoop',  name: 'Wide Scoop',       icon: 'scoop',     model: 'shovel', modelScale: 1.0,  rate: 2.6,  radius: 2.0, reach: 5.2, price: 140,  special: 'wide',     desc: 'Huge bite radius for flattening piles. 2.6 kg/s, radius 2.0 m.' },
+  deepSpade:  { id: 'deepSpade',  name: 'Deep Spade',       icon: 'spade',     model: 'shovel', modelScale: 1.0,  rate: 3.8,  radius: 1.1, reach: 6.5, price: 300,  special: 'deep',     desc: 'Long reach, digs deep spots from farther. 3.8 kg/s, reach 6.5 m.' },
+  expedition: { id: 'expedition', name: 'Expedition Shovel',icon: 'rake',      model: 'shovel', modelScale: 1.08, rate: 5.5,  radius: 1.7, reach: 6.0, price: 650,  special: 'heavy',    desc: 'Built for the Dark Wadi. 5.5 kg/s.' },
+  goldenSpoon:{ id: 'goldenSpoon',name: 'Golden Spoon',     icon: 'gold',      model: 'spoon',  modelScale: 0.95, rate: 7.5,  radius: 1.6, reach: 6.2, price: 1400, special: 'treasure', desc: 'Legendary scoop; wide bite finds buried treasure sooner. 7.5 kg/s.' },
+  excavator:  { id: 'excavator',  name: 'Mini Excavator',   icon: 'excavator', model: 'shovel', modelScale: 1.2,  rate: 11.0, radius: 2.4, reach: 6.8, price: 3000, special: 'heavy',    desc: 'A machine in your hands. 11 kg/s, radius 2.4 m.' }
 };
 const BAGS = {
-  spoonful: { id: 'spoonful', name: 'Spoonful',   icon: 'spoon', capacity: 0.5, price: 0,  desc: 'Holds one scoop. 0.5 kg.' },
-  smallBag: { id: 'smallBag', name: 'Small Bag',  icon: 'bag',   capacity: 5,   price: 8,  desc: 'A real bag at last. 5 kg.' },
-  medBag:   { id: 'medBag',   name: 'Medium Bag', icon: 'bag',   capacity: 15,  price: 40, desc: 'Haul serious sand. 15 kg.' }
+  spoonful:   { id: 'spoonful',   name: 'Spoonful',        icon: 'spoon', capacity: 0.5, price: 0,    special: 'starter', desc: 'Holds one scoop. 0.5 kg.' },
+  smallBag:   { id: 'smallBag',   name: 'Small Bag',       icon: 'bag',   capacity: 5,   price: 3,    special: 'light',   desc: 'A real bag at last. 5 kg.' },
+  medBag:     { id: 'medBag',     name: 'Medium Bag',      icon: 'bag',   capacity: 15,  price: 25,   special: 'balanced',desc: 'Haul serious sand. 15 kg.' },
+  largeSack:  { id: 'largeSack',  name: 'Large Sack',      icon: 'sack',  capacity: 35,  price: 90,   special: 'balanced',desc: 'Fewer trips to the hopper. 35 kg.' },
+  expeditionPack:{ id: 'expeditionPack', name: 'Expedition Pack', icon: 'pack', capacity: 70, price: 260, special: 'heavy', desc: 'Carry a dune on your back. 70 kg.' },
+  camelBag:   { id: 'camelBag',   name: 'Camel Saddlebag', icon: 'sack',  capacity: 130, price: 700,  special: 'heavy',   desc: 'Two sacks, one legend. 130 kg.' },
+  vaultCart:  { id: 'vaultCart',  name: 'Vault Cart',      icon: 'cart',  capacity: 220, price: 1800, special: 'heavy',   desc: 'Roll the whole yard to the hopper. 220 kg.' }
 };
+/* Previous tier in catalog order, or null for the starter tier. */
+function prevTierId(catalog, id) {
+  const ids = Object.keys(catalog);
+  const i = ids.indexOf(id);
+  return i > 0 ? ids[i - 1] : null;
+}
+/* Lock reason for an unowned item, or null when it can be bought. */
+function lockReason(id, isTool) {
+  const catalog = isTool ? TOOLS : BAGS;
+  const ownedList = isTool ? state.ownedTools : state.ownedBags;
+  if (ownedList.includes(id)) return null;
+  const prev = prevTierId(catalog, id);
+  if (prev && !ownedList.includes(prev)) return 'Own the ' + catalog[prev].name + ' first';
+  return null;
+}
+function applyToolModelScale() {
+  const t = TOOLS[state.tool];
+  if (typeof handTool !== 'undefined' && handTool && t && t.modelScale) {
+    handTool.scale.setScalar(t.modelScale);
+  }
+}
 /* Sell price ($/kg) and total finite sand (game kg) are per-stage data —
    see STAGES below. sellPrice() reads the active stage. */
 function sellPrice() { return currentStage ? currentStage.sellPrice : 1.00; }
@@ -204,7 +249,8 @@ const AudioSys = {
     if (now - this.lastDigAt < 140) return;
     this.lastDigAt = now;
     const toolId = (typeof state !== 'undefined' && state.tool) || 'spoon';
-    const weight = toolId === 'shovel' ? 1 : toolId === 'trowel' ? 0.65 : 0.4;
+    const _t = (typeof TOOLS !== 'undefined' && TOOLS[toolId]) || null;
+    const weight = _t ? Math.min(1, 0.35 + _t.rate / 12) : 0.4;
     this.play('dig', 0.8, { semitones: -2 * weight });
     setTimeout(() => this.play('pour', 0.16 + 0.1 * weight, { semitones: 5 }), 70);
     setTimeout(() => this.play('thud', 0.10 + 0.22 * weight, { semitones: -4 }), 30);
@@ -239,29 +285,45 @@ function renderShop() {
   $('shop-money').textContent = 'Your money: $' + state.money.toFixed(2);
   const wrap = $('shop-items');
   wrap.innerHTML = '';
-  const items = [
-    ...Object.values(TOOLS).filter(t => t.id !== 'spoon'),
-    ...Object.values(BAGS).filter(b => b.id !== 'spoonful')
+  const sections = [
+    { title: 'TOOLS', isTool: true, items: Object.values(TOOLS).filter(t => t.id !== 'spoon') },
+    { title: 'BAGS', isTool: false, items: Object.values(BAGS).filter(b => b.id !== 'spoonful') }
   ];
-  items.forEach(item => {
-    const isTool = !!TOOLS[item.id];
-    const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
-    const equipped = isTool ? state.tool === item.id : state.bag === item.id;
-    const row = document.createElement('div');
-    row.className = 'shop-item';
-    row.innerHTML = '<div class="shop-icon">' + ICONS[item.icon] + '</div>' +
-      '<div class="shop-info"><b>' + item.name + '</b><p>' + item.desc + '</p></div>';
-    const btn = document.createElement('button');
-    btn.className = 'shop-buy';
-    if (equipped) { btn.textContent = 'EQUIPPED'; btn.disabled = true; }
-    else if (owned) { btn.textContent = 'EQUIP'; btn.onclick = () => equip(item.id, isTool); }
-    else {
-      btn.textContent = 'BUY $' + item.price;
-      btn.disabled = state.money < item.price;
-      btn.onclick = () => buyItem(item.id, isTool);
-    }
-    row.appendChild(btn);
-    wrap.appendChild(row);
+  sections.forEach(section => {
+    const head = document.createElement('div');
+    head.className = 'shop-section';
+    head.textContent = section.title;
+    head.style.cssText = 'font:800 12px system-ui,sans-serif;letter-spacing:.14em;color:#facc15;margin:10px 2px 6px;';
+    wrap.appendChild(head);
+    section.items.forEach(item => {
+      const isTool = section.isTool;
+      const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
+      const equipped = isTool ? state.tool === item.id : state.bag === item.id;
+      const lock = lockReason(item.id, isTool);
+      // before/after vs the currently equipped item
+      const cur = isTool ? TOOLS[state.tool] : BAGS[state.bag];
+      const compare = equipped ? 'Equipped now'
+        : isTool ? cur.rate + ' -> ' + item.rate + ' kg/s · radius ' + cur.radius + ' -> ' + item.radius + ' m · reach ' + cur.reach + ' -> ' + item.reach + ' m'
+        : cur.capacity + ' -> ' + item.capacity + ' kg capacity';
+      const row = document.createElement('div');
+      row.className = 'shop-item';
+      if (lock) row.style.opacity = '0.55';
+      row.innerHTML = '<div class="shop-icon">' + ICONS[item.icon] + '</div>' +
+        '<div class="shop-info"><b>' + item.name + '</b><p>' + item.desc + '</p>' +
+        '<p style="color:#93c5fd">' + compare + (lock ? ' · Locked: ' + lock : '') + '</p></div>';
+      const btn = document.createElement('button');
+      btn.className = 'shop-buy';
+      if (equipped) { btn.textContent = 'EQUIPPED'; btn.disabled = true; }
+      else if (owned) { btn.textContent = 'EQUIP'; btn.onclick = () => equip(item.id, isTool); }
+      else if (lock) { btn.textContent = 'LOCKED'; btn.disabled = true; btn.title = lock; }
+      else {
+        btn.textContent = 'BUY $' + item.price;
+        btn.disabled = state.money < item.price;
+        btn.onclick = () => buyItem(item.id, isTool);
+      }
+      row.appendChild(btn);
+      wrap.appendChild(row);
+    });
   });
 }
 function buyItem(id, isTool) {
@@ -269,6 +331,8 @@ function buyItem(id, isTool) {
   if (!item) { sfx.denied(); return false; }
   const ownedList = isTool ? state.ownedTools : state.ownedBags;
   if (ownedList.includes(id)) { sfx.denied(); toast('Already owned!'); return false; }
+  const lock = lockReason(id, isTool);
+  if (lock) { sfx.denied(); toast('Locked: ' + lock); return false; }
   if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return false; }
   state.money -= item.price;
   if (isTool) {
@@ -280,7 +344,7 @@ function buyItem(id, isTool) {
   }
   sfx.buy();
   toast('Bought ' + item.name + '!');
-  buildHandTool();
+  buildHandTool(); applyToolModelScale();
   renderShop(); updateHUD();
   saveSoon();
   return true;
@@ -309,7 +373,7 @@ function equip(id, isTool) {
     equipBag(id);
   }
   sfx.click();
-  buildHandTool();
+  buildHandTool(); applyToolModelScale();
   renderShop(); updateHUD();
   saveSoon();
 }
