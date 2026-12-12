@@ -415,20 +415,65 @@ function checkTreasures(hit) {
   }
 }
 
+/* ---- Sell animation (Phase 2) ----
+   Pressing sell settles the economy instantly (load emptied, cash + XP
+   credited once, saved) so no save/quit/shop action mid-animation can lose
+   or duplicate the sale; what animates over 0.8-2.0 s (scaled by how full
+   the bag was) is the presentation: a ballistic sand stream from the bag
+   to the hopper funnel, the bag counter draining, the money counter
+   counting up, and the hand tool tipping over to pour. sellAnim guards
+   against a duplicate sale while it runs (held E, double-tap SELL). */
+let sellAnim = null; // {kg, cash, startMoney, t, dur, spawnAcc}
+function sellProgress() { return sellAnim ? Math.min(1, sellAnim.t / sellAnim.dur) : 1; }
+function sellEased() { const p = sellProgress(); return 1 - Math.pow(1 - p, 3); }
+/* Bag load as displayed: real load plus the not-yet-poured remainder. */
+function displayLoadKg() {
+  return state.loadKg + (sellAnim ? sellAnim.kg * (1 - sellEased()) : 0);
+}
 function sellLoad() {
+  if (sellAnim) return; // a sale is already pouring — never sell twice
   if (state.loadKg <= 0) { toast('Bag is empty — go dig first!'); sfx.denied(); return; }
   const kg = state.loadKg;
   const cash = kg * sellPrice();
+  const startMoney = state.money;
   state.money += cash;
   state.loadKg = 0;
   addXp(kg);
+  const fillFrac = Math.min(1, kg / bagCapacity());
+  sellAnim = { kg, cash, startMoney, t: 0, dur: 0.8 + 1.2 * fillFrac, spawnAcc: 0 };
+  displayedMoney = startMoney; // counter counts up from here in updateSellAnim
   sfx.sell();
-  spawnGold(new THREE.Vector3(hopperPos.x, 2.2, hopperPos.z + 1.7), 22);
   if (typeof hubFx !== 'undefined' && hubFx.onSell) hubFx.onSell(kg, cash);
-  spawnFloater('+$' + cash.toFixed(2), 'big');
-  shakeT = Math.max(shakeT, 0.4);
-  toast('Sold ' + kg.toFixed(1) + ' kg for $' + cash.toFixed(2));
   saveSoon();
+}
+function updateSellAnim(dt) {
+  if (!sellAnim) return;
+  sellAnim.t += dt;
+  const p = sellProgress();
+  // sand stream: from in front of the player (the bag) into the funnel mouth
+  const envelope = Math.max(0, Math.min(1, p / 0.12, (1 - p) / 0.12));
+  sellAnim.spawnAcc += dt * 120 * envelope;
+  const n = Math.floor(sellAnim.spawnAcc);
+  if (n > 0) {
+    sellAnim.spawnAcc -= n;
+    const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+    const from = new THREE.Vector3(
+      player.pos.x + fx * 0.45, eyeY() - 0.55, player.pos.z + fz * 0.45);
+    const to = new THREE.Vector3(
+      hopperPos.x + (Math.random() - 0.5) * 0.7, 3.55,
+      hopperPos.z + (Math.random() - 0.5) * 0.7);
+    spawnSandStream(from, to, n);
+  }
+  displayedMoney = sellAnim.startMoney + sellAnim.cash * sellEased();
+  if (p >= 1) {
+    const cash = sellAnim.cash, kg = sellAnim.kg;
+    sellAnim = null;
+    displayedMoney = state.money;
+    spawnGold(new THREE.Vector3(hopperPos.x, 2.2, hopperPos.z + 1.7), 22);
+    spawnFloater('+$' + cash.toFixed(2), 'big');
+    shakeT = Math.max(shakeT, 0.4);
+    toast('Sold ' + kg.toFixed(1) + ' kg for $' + cash.toFixed(2));
+  }
 }
 
 
@@ -652,12 +697,14 @@ function animate() {
     const dip = digging ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
     const walkBob = player.moving ? Math.sin(player.walkTime) * 0.012 : 0;
     const idle = Math.sin(performance.now() * 0.0016) * 0.004;
-    handTool.position.set(0.38, -0.36 + walkBob + idle - (dip * 0.05 + swingDip * 0.06), -0.62 - dip * 0.04 - swingDip * 0.05);
-    handTool.rotation.set(0.45 + dip * 0.3 + swingDip * 0.4, 0, -0.35);
+    const pourP = sellProgress();
+    const pour = sellAnim ? Math.max(0, Math.min(1, pourP / 0.15, (1 - pourP) / 0.15)) : 0;
+    handTool.position.set(0.38, -0.36 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) + pour * 0.1, -0.62 - dip * 0.04 - swingDip * 0.05 - pour * 0.08);
+    handTool.rotation.set(0.45 + dip * 0.3 + swingDip * 0.4 + pour * 0.85, 0, -0.35 - pour * 0.3);
     const squash = 1 - 0.1 * swingDip;
     handTool.scale.set(0.78, 0.78 * squash, 0.78);
     if (sandMound) {
-      const fill = Math.max(0, Math.min(1, state.loadKg / bagCapacity()));
+      const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
       sandMound.visible = fill > 0.02;
       const ms = 0.4 + fill * 0.75;
       sandMound.scale.set(ms, 0.45 * ms + 0.1, ms * 1.25);
@@ -702,7 +749,9 @@ function animate() {
   // context prompt + crosshair
   crosshair.classList.toggle('dig', !!hit && !full);
   const hubT = hubTarget();
-  if (hubT === 'hopper') {
+  if (sellAnim) {
+    setPrompt('Selling ' + sellAnim.kg.toFixed(1) + ' kg…');
+  } else if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
       ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
       : 'Bag is empty — go dig some sand!');
@@ -719,7 +768,10 @@ function animate() {
   }
   // touch action buttons — touch devices only, never on desktop
   if (isTouch) {
-    if (hubT === 'hopper') {
+    if (sellAnim) {
+      $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELLING…';
+      $('btn-shop').style.display = 'none';
+    } else if (hubT === 'hopper') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELL';
       $('btn-shop').style.display = 'none';
     } else if (hubT === 'terminal') {
@@ -732,9 +784,13 @@ function animate() {
     $('btn-act').style.display = 'none'; $('btn-shop').style.display = 'none';
   }
 
-  // money counter ticks up toward the real value
-  displayedMoney += (state.money - displayedMoney) * Math.min(1, dt * 6);
-  if (Math.abs(state.money - displayedMoney) < 0.01) displayedMoney = state.money;
+  // sell animation drives the money counter while it runs
+  updateSellAnim(dt);
+  if (!sellAnim) {
+    // money counter ticks up toward the real value
+    displayedMoney += (state.money - displayedMoney) * Math.min(1, dt * 6);
+    if (Math.abs(state.money - displayedMoney) < 0.01) displayedMoney = state.money;
+  }
 
   updateParticles(dt);
   if (typeof updateHub === 'function') updateHub();
@@ -799,7 +855,7 @@ async function wipeSaveAndReset() {
   buildHandTool();
   loadNote = '';
   displayedMoney = 0;
-  scoopAcc = 0; swing = 1; shakeT = 0;
+  scoopAcc = 0; swing = 1; shakeT = 0; sellAnim = null;
   refreshProgress();
   updateHUD();
 }
@@ -852,6 +908,10 @@ async function boot() {
       unlock: () => { hadLock = false; if (document.pointerLockElement) document.exitPointerLock(); },
       setDig: v => { digHeld = v; },
       sell: sellLoad,
+      get selling() { return !!sellAnim; },
+      get sellProgress() { return sellProgress(); },
+      get displayLoadKg() { return displayLoadKg(); },
+      get displayedMoney() { return displayedMoney; },
       buy: id => buyItem(id, !!TOOLS[id]),
       grant: n => { state.money += n; updateHUD(); },
       heightAt: (x, z) => field.height(x, z),
