@@ -23,26 +23,27 @@ const ICONS = {
    from older saves always stay equippable. `special` is the functional
    identity (wide/deep/treasure/heavy); rate/radius/reach/capacity are
    the measurable effects the dig/HUD code already reads. Prices form a
-   ladder with a goal every few minutes toward the >=2h completion
-   target (wave-2 economy pass may retune numbers, ids stay stable). */
+   ladder tuned in the wave-2 economy pass (model + arithmetic in
+   core.js ECONOMY): first upgrade inside ~1-2 min, then a purchasable
+   goal every ~1-4 min early, stretching to ~4-7 min late. Ids stable. */
 const TOOLS = {
   spoon:      { id: 'spoon',      name: 'Soup Spoon',       icon: 'spoon',     model: 'spoon',  modelScale: 0.78, rate: 0.5,  radius: 0.6, reach: 4.5, price: 0,    special: 'starter',  desc: 'Where every legend starts. 0.5 kg/s.' },
-  trowel:     { id: 'trowel',     name: 'Garden Trowel',    icon: 'trowel',    model: 'trowel', modelScale: 0.82, rate: 1.0,  radius: 0.9, reach: 5.0, price: 12,   special: 'balanced', desc: 'Twice the scoop. 1.0 kg/s.' },
-  shovel:     { id: 'shovel',     name: 'Dune Shovel',      icon: 'shovel',    model: 'shovel', modelScale: 0.9,  rate: 2.0,  radius: 1.3, reach: 5.5, price: 60,   special: 'balanced', desc: 'Four times the spoon. 2.0 kg/s.' },
-  wideScoop:  { id: 'wideScoop',  name: 'Wide Scoop',       icon: 'scoop',     model: 'shovel', modelScale: 1.0,  rate: 2.6,  radius: 2.0, reach: 5.2, price: 140,  special: 'wide',     desc: 'Huge bite radius for flattening piles. 2.6 kg/s, radius 2.0 m.' },
-  deepSpade:  { id: 'deepSpade',  name: 'Deep Spade',       icon: 'spade',     model: 'shovel', modelScale: 1.0,  rate: 3.8,  radius: 1.1, reach: 6.5, price: 300,  special: 'deep',     desc: 'Long reach, digs deep spots from farther. 3.8 kg/s, reach 6.5 m.' },
-  expedition: { id: 'expedition', name: 'Expedition Shovel',icon: 'rake',      model: 'shovel', modelScale: 1.08, rate: 5.5,  radius: 1.7, reach: 6.0, price: 650,  special: 'heavy',    desc: 'Built for the Dark Wadi. 5.5 kg/s.' },
-  goldenSpoon:{ id: 'goldenSpoon',name: 'Golden Spoon',     icon: 'gold',      model: 'spoon',  modelScale: 0.95, rate: 7.5,  radius: 1.6, reach: 6.2, price: 1400, special: 'treasure', desc: 'Legendary scoop; wide bite finds buried treasure sooner. 7.5 kg/s.' },
-  excavator:  { id: 'excavator',  name: 'Mini Excavator',   icon: 'excavator', model: 'shovel', modelScale: 1.2,  rate: 11.0, radius: 2.4, reach: 6.8, price: 3000, special: 'heavy',    desc: 'A machine in your hands. 11 kg/s, radius 2.4 m.' }
+  trowel:     { id: 'trowel',     name: 'Garden Trowel',    icon: 'trowel',    model: 'trowel', modelScale: 0.82, rate: 1.0,  radius: 0.9, reach: 5.0, price: 10,   special: 'balanced', desc: 'Twice the scoop. 1.0 kg/s.' },
+  shovel:     { id: 'shovel',     name: 'Dune Shovel',      icon: 'shovel',    model: 'shovel', modelScale: 0.9,  rate: 2.0,  radius: 1.3, reach: 5.5, price: 45,   special: 'balanced', desc: 'Four times the spoon. 2.0 kg/s.' },
+  wideScoop:  { id: 'wideScoop',  name: 'Wide Scoop',       icon: 'scoop',     model: 'shovel', modelScale: 1.0,  rate: 2.6,  radius: 2.0, reach: 5.2, price: 110,  special: 'wide',     desc: 'Huge bite radius for flattening piles. 2.6 kg/s, radius 2.0 m.' },
+  deepSpade:  { id: 'deepSpade',  name: 'Deep Spade',       icon: 'spade',     model: 'shovel', modelScale: 1.0,  rate: 3.8,  radius: 1.1, reach: 6.5, price: 240,  special: 'deep',     desc: 'Long reach, digs deep spots from farther. 3.8 kg/s, reach 6.5 m.' },
+  expedition: { id: 'expedition', name: 'Expedition Shovel',icon: 'rake',      model: 'shovel', modelScale: 1.08, rate: 5.5,  radius: 1.7, reach: 6.0, price: 520,  special: 'heavy',    desc: 'Built for the Dark Wadi. 5.5 kg/s.' },
+  goldenSpoon:{ id: 'goldenSpoon',name: 'Golden Spoon',     icon: 'gold',      model: 'spoon',  modelScale: 0.95, rate: 7.5,  radius: 1.6, reach: 6.2, price: 1100, special: 'treasure', desc: 'Legendary scoop; wide bite finds buried treasure sooner. 7.5 kg/s.' },
+  excavator:  { id: 'excavator',  name: 'Mini Excavator',   icon: 'excavator', model: 'shovel', modelScale: 1.2,  rate: 11.0, radius: 2.4, reach: 6.8, price: 2400, special: 'heavy',    desc: 'A machine in your hands. 11 kg/s, radius 2.4 m.' }
 };
 const BAGS = {
   spoonful:   { id: 'spoonful',   name: 'Spoonful',        icon: 'spoon', capacity: 0.5, price: 0,    special: 'starter', desc: 'Holds one scoop. 0.5 kg.' },
-  smallBag:   { id: 'smallBag',   name: 'Small Bag',       icon: 'bag',   capacity: 5,   price: 3,    special: 'light',   desc: 'A real bag at last. 5 kg.' },
-  medBag:     { id: 'medBag',     name: 'Medium Bag',      icon: 'bag',   capacity: 15,  price: 25,   special: 'balanced',desc: 'Haul serious sand. 15 kg.' },
-  largeSack:  { id: 'largeSack',  name: 'Large Sack',      icon: 'sack',  capacity: 35,  price: 90,   special: 'balanced',desc: 'Fewer trips to the hopper. 35 kg.' },
-  expeditionPack:{ id: 'expeditionPack', name: 'Expedition Pack', icon: 'pack', capacity: 70, price: 260, special: 'heavy', desc: 'Carry a dune on your back. 70 kg.' },
-  camelBag:   { id: 'camelBag',   name: 'Camel Saddlebag', icon: 'sack',  capacity: 130, price: 700,  special: 'heavy',   desc: 'Two sacks, one legend. 130 kg.' },
-  vaultCart:  { id: 'vaultCart',  name: 'Vault Cart',      icon: 'cart',  capacity: 220, price: 1800, special: 'heavy',   desc: 'Roll the whole yard to the hopper. 220 kg.' }
+  smallBag:   { id: 'smallBag',   name: 'Small Bag',       icon: 'bag',   capacity: 5,   price: 2,    special: 'light',   desc: 'A real bag at last. 5 kg.' },
+  medBag:     { id: 'medBag',     name: 'Medium Bag',      icon: 'bag',   capacity: 15,  price: 20,   special: 'balanced',desc: 'Haul serious sand. 15 kg.' },
+  largeSack:  { id: 'largeSack',  name: 'Large Sack',      icon: 'sack',  capacity: 35,  price: 70,   special: 'balanced',desc: 'Fewer trips to the hopper. 35 kg.' },
+  expeditionPack:{ id: 'expeditionPack', name: 'Expedition Pack', icon: 'pack', capacity: 70, price: 200, special: 'heavy', desc: 'Carry a dune on your back. 70 kg.' },
+  camelBag:   { id: 'camelBag',   name: 'Camel Saddlebag', icon: 'sack',  capacity: 130, price: 550,  special: 'heavy',   desc: 'Two sacks, one legend. 130 kg.' },
+  vaultCart:  { id: 'vaultCart',  name: 'Vault Cart',      icon: 'cart',  capacity: 220, price: 1400, special: 'heavy',   desc: 'Roll the whole yard to the hopper. 220 kg.' }
 };
 /* Previous tier in catalog order, or null for the starter tier. */
 function prevTierId(catalog, id) {
@@ -206,17 +207,18 @@ const AudioSys = {
     if (this._ac && this._ac.state === 'suspended') this._ac.resume();
     return this._ac;
   },
-  _blip(freq, dur, type, vol, when) {
+  _blip(freq, dur, type, vol, when, endFreq) {
     const ac = this._ctx(); if (!ac) return;
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = type || 'sine'; o.frequency.value = freq;
     const t0 = ac.currentTime + (when || 0);
+    if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
     g.gain.setValueAtTime((vol || 0.08) * this.masterVolume, t0);
     g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
     o.connect(g).connect(ac.destination);
     o.start(t0); o.stop(t0 + dur + 0.02);
   },
-  _noise(dur, freq, vol) {
+  _noise(dur, freq, vol, when) {
     const ac = this._ctx(); if (!ac) return;
     const len = Math.max(1, (ac.sampleRate * dur) | 0);
     const buf = ac.createBuffer(1, len, ac.sampleRate);
@@ -225,7 +227,7 @@ const AudioSys = {
     const src = ac.createBufferSource(); src.buffer = buf;
     const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 1600; f.Q.value = 1.1;
     const g = ac.createGain(); g.gain.value = (vol || 0.1) * this.masterVolume;
-    src.connect(f).connect(g).connect(ac.destination); src.start();
+    src.connect(f).connect(g).connect(ac.destination); src.start(ac.currentTime + (when || 0));
   },
   synth(key) {
     // layered-noise scoop (band-pass hiss + low thud), per the research recipe
@@ -239,6 +241,42 @@ const AudioSys = {
     else if (key === 'uiError') this._blip(160, 0.18, 'sawtooth', 0.04);
     else if (key === 'pour') this._noise(0.35, 1200, 0.09);
     else if (key === 'thud') this._blip(90, 0.1, 'triangle', 0.09);
+    // Phase 3 wave 2 (Dave): event sounds from the wave-1 list. Synth-only
+    // on purpose — no new audio files, so nothing to license or download;
+    // each is distinct from uiClick/uiError/levelup so events read by ear.
+    else if (key === 'equipTool') { // metal/leather clink
+      this._noise(0.05, 3200, 0.06); this._blip(2350, 0.07, 'triangle', 0.05);
+      this._blip(3140, 0.09, 'triangle', 0.04, 0.045);
+    }
+    else if (key === 'equipBag') { // fabric rustle + zip glide
+      this._noise(0.16, 620, 0.08); this._noise(0.1, 950, 0.05, 0.07);
+      this._blip(700, 0.14, 'sine', 0.025, 0.02, 1500);
+    }
+    else if (key === 'bagFull') { // soft double thud, not the uiError buzz
+      this._blip(118, 0.11, 'triangle', 0.1); this._blip(98, 0.14, 'triangle', 0.1, 0.13);
+      this._noise(0.08, 420, 0.05, 0.13);
+    }
+    else if (key === 'skillUnlock') [659, 880, 1175].forEach((f, i) => this._blip(f, 0.14, 'triangle', 0.075, i * 0.08));
+    else if (key === 'skillPoint') { this._blip(1568, 0.06, 'sine', 0.05); this._blip(1568, 0.06, 'sine', 0.04, 0.09); }
+    else if (key === 'treasureCommon') [1568, 2093, 2637].forEach((f, i) => this._blip(f, 0.12, 'sine', 0.06, i * 0.07));
+    else if (key === 'treasureRare') { // fanfare sting + coin sparkle
+      [523, 659, 784, 1046, 1318].forEach((f, i) => this._blip(f, 0.18, 'triangle', 0.085, i * 0.09));
+      this._noise(0.25, 5200, 0.035, 0.3);
+    }
+    else if (key === 'areaUnlock') { // gate rumble opening into a rising call
+      this._noise(0.5, 180, 0.11); this._blip(72, 0.45, 'triangle', 0.09);
+      [392, 523, 659].forEach((f, i) => this._blip(f, 0.16, 'triangle', 0.07, 0.28 + i * 0.11));
+    }
+    else if (key === 'goalComplete') [784, 988, 1175].forEach((f, i) => this._blip(f, 0.15, 'sine', 0.07, i * 0.1));
+    else if (key === 'digWet') { // compact/wet scrape: lower, duller, sticky
+      this._noise(0.13, 480 + Math.random() * 300, 0.1);
+      this._blip(120, 0.09, 'triangle', 0.05, 0.02, 70);
+    }
+    else if (key === 'digRocky') { // gravel crunch: bright grit + stone ticks
+      this._noise(0.08, 2600 + Math.random() * 1200, 0.09);
+      this._blip(1800 + Math.random() * 900, 0.04, 'square', 0.02, 0.03);
+      this._blip(1400 + Math.random() * 700, 0.04, 'square', 0.018, 0.07);
+    }
   },
   // Layered scoop: scrape (dig variant) + grains settling (quiet pour,
   // pitched up, a beat later) + a soft low thud that grows with the tool,
@@ -276,7 +314,28 @@ const sfx = {
   level: () => AudioSys.play('levelup', 0.9),
   denied: () => AudioSys.play('uiError', 0.8),
   click: () => AudioSys.play('uiClick', 0.6),
-  thud: () => AudioSys.play('thud', 0.8)
+  thud: () => AudioSys.play('thud', 0.8),
+  // Phase 3 wave 2 event sounds. Wired in shop.js/core.js where the event
+  // lives; skillUnlock/skillPoint are exposed for skills.js (Brain) and
+  // digWet/digRocky for sand-type digging (Hero) to call — one line each.
+  equipTool: () => AudioSys.play('equipTool', 0.8),
+  equipBag: () => AudioSys.play('equipBag', 0.8),
+  bagFull: () => AudioSys.play('bagFull', 0.9),
+  skillUnlock: () => AudioSys.play('skillUnlock', 0.9),
+  skillPoint: () => AudioSys.play('skillPoint', 0.7),
+  treasure: tier => AudioSys.play(tier === 'rare' ? 'treasureRare' : 'treasureCommon', 0.95),
+  areaUnlock: () => AudioSys.play('areaUnlock', 0.95),
+  goalComplete: () => AudioSys.play('goalComplete', 0.9),
+  digWet: () => AudioSys.play('digWet', 0.85),
+  digRocky: () => AudioSys.play('digRocky', 0.85),
+  // Big-sale variant: same recorded cha-ching pitched up + a coin layer,
+  // so a full large bag sounds richer than a spoonful (wave-1 item 8).
+  bigSell: () => {
+    AudioSys.play('chaching', 1, { semitones: 4 });
+    AudioSys.play('pour', 0.8);
+    setTimeout(() => AudioSys.play('coin', 0.8, { semitones: 3 }), 140);
+    setTimeout(() => AudioSys.play('coin', 0.7, { semitones: 6 }), 280);
+  }
 };
 
 
@@ -343,6 +402,7 @@ function buyItem(id, isTool) {
     equipBag(id);
   }
   sfx.buy();
+  setTimeout(() => { if (isTool) sfx.equipTool(); else sfx.equipBag(); }, 190);
   toast('Bought ' + item.name + '!');
   buildHandTool(); applyToolModelScale();
   renderShop(); updateHUD();
@@ -372,7 +432,7 @@ function equip(id, isTool) {
     if (!state.ownedBags.includes(id)) { sfx.denied(); return; }
     equipBag(id);
   }
-  sfx.click();
+  if (isTool) sfx.equipTool(); else sfx.equipBag();
   buildHandTool(); applyToolModelScale();
   renderShop(); updateHUD();
   saveSoon();
