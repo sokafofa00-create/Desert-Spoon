@@ -1,4 +1,4 @@
-/* Desert Spoon — shop: icons, tool/bag catalog, audio system, shop UI logic, mute. Step zero split of js/game.js (no behavior change). */
+/* Desert Spoon — shop: icons, tool/bag catalog, audio system (layered dig sounds + master volume), shop UI logic, mute. */
 'use strict';
 
 /* ---------------- Icons: inline SVG pictograms (no emojis anywhere) ---------------- */
@@ -45,8 +45,17 @@ const AUDIO_FILES = {
   pour:    ['audio/sand-pour.mp3'],
   thud:    ['audio/thud.mp3']
 };
+const VOLUME_KEY = 'desert-spoon-volume';
+function loadMasterVolume() {
+  try {
+    const v = parseFloat(localStorage.getItem(VOLUME_KEY));
+    if (Number.isFinite(v)) return Math.min(1, Math.max(0, v));
+  } catch (e) {}
+  return 0.8;
+}
 const AudioSys = {
   ready: false, useHowler: false, howls: {}, lastVariant: {}, windStarted: false,
+  masterVolume: loadMasterVolume(), lastDigAt: -1000,
   init() {
     if (typeof window.Howl === 'function') {
       this.useHowler = true;
@@ -64,12 +73,25 @@ const AudioSys = {
       }
       this.ready = true;
     }
-    this.applyMute();
+    this.applyVolume();
   },
-  applyMute() {
+  // One master volume for every sound (dig layers, wind, sell, UI): the
+  // slider and the mute toggle both funnel through here, so they can
+  // never fight each other. Persisted on its own key — the save format
+  // is untouched.
+  applyVolume() {
     if (this.useHowler) {
-      try { window.Howler.volume(state.muted ? 0 : 1); } catch (e) {}
+      try { window.Howler.volume(state.muted ? 0 : this.masterVolume); } catch (e) {}
     }
+  },
+  applyMute() { this.applyVolume(); },
+  setVolume(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return this.masterVolume;
+    this.masterVolume = Math.min(1, Math.max(0, n));
+    try { localStorage.setItem(VOLUME_KEY, String(this.masterVolume)); } catch (e) {}
+    this.applyVolume();
+    return this.masterVolume;
   },
   startWind() {
     if (!this.useHowler || this.windStarted || state.muted) return;
@@ -86,18 +108,20 @@ const AudioSys = {
     this.lastVariant[key] = idx;
     return idx;
   },
-  play(key, vol) {
-    if (state.muted) return;
+  play(key, vol, opts) {
+    if (state.muted || this.masterVolume <= 0) return;
+    const o = opts || {};
     if (this.useHowler && this.howls[key]) {
       const idx = this.pick(key);
       const h = this.howls[key][idx];
       if (!h) { this.synth(key); return; }
       try {
         const id = h.play();
-        // ±1-3 semitones pitch, ±10-20% volume
-        const semitones = (Math.random() * 2 - 1) * 2; // -2..+2
+        // ±2 semitones pitch, ±15% volume around the caller's level;
+        // clamped to 1 so fast layered digs cannot clip.
+        const semitones = (o.semitones || 0) + (Math.random() * 2 - 1) * 2;
         h.rate(Math.pow(2, semitones / 12), id);
-        h.volume((vol || 0.9) * (0.85 + Math.random() * 0.3), id);
+        h.volume(Math.min(1, (vol || 0.9) * (0.85 + Math.random() * 0.3)), id);
       } catch (e) { this.synth(key); }
     } else {
       this.synth(key);
@@ -115,7 +139,7 @@ const AudioSys = {
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = type || 'sine'; o.frequency.value = freq;
     const t0 = ac.currentTime + (when || 0);
-    g.gain.setValueAtTime(vol || 0.08, t0);
+    g.gain.setValueAtTime((vol || 0.08) * this.masterVolume, t0);
     g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
     o.connect(g).connect(ac.destination);
     o.start(t0); o.stop(t0 + dur + 0.02);
@@ -128,7 +152,7 @@ const AudioSys = {
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
     const src = ac.createBufferSource(); src.buffer = buf;
     const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 1600; f.Q.value = 1.1;
-    const g = ac.createGain(); g.gain.value = vol || 0.1;
+    const g = ac.createGain(); g.gain.value = (vol || 0.1) * this.masterVolume;
     src.connect(f).connect(g).connect(ac.destination); src.start();
   },
   synth(key) {
@@ -144,8 +168,22 @@ const AudioSys = {
     else if (key === 'pour') this._noise(0.35, 1200, 0.09);
     else if (key === 'thud') this._blip(90, 0.1, 'triangle', 0.09);
   },
+  // Layered scoop: scrape (dig variant) + grains settling (quiet pour,
+  // pitched up, a beat later) + a soft low thud that grows with the tool,
+  // so a shovel sounds heavier than the spoon. Throttled so holding dig
+  // with the fastest tool stacks at most ~7 scoops/sec of layers.
+  digSound() {
+    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    if (now - this.lastDigAt < 140) return;
+    this.lastDigAt = now;
+    const toolId = (typeof state !== 'undefined' && state.tool) || 'spoon';
+    const weight = toolId === 'shovel' ? 1 : toolId === 'trowel' ? 0.65 : 0.4;
+    this.play('dig', 0.8, { semitones: -2 * weight });
+    setTimeout(() => this.play('pour', 0.16 + 0.1 * weight, { semitones: 5 }), 70);
+    setTimeout(() => this.play('thud', 0.10 + 0.22 * weight, { semitones: -4 }), 30);
+  },
   state() {
-    const out = { useHowler: this.useHowler, ready: this.ready };
+    const out = { useHowler: this.useHowler, ready: this.ready, masterVolume: this.masterVolume, muted: !!state.muted };
     for (const k of Object.keys(AUDIO_FILES)) {
       const list = this.howls[k];
       if (!this.useHowler) { out[k] = 'synth-fallback'; continue; }
@@ -156,7 +194,7 @@ const AudioSys = {
   }
 };
 const sfx = {
-  dig: () => AudioSys.play('dig', 0.85),
+  dig: () => AudioSys.digSound(),
   stepSand: () => AudioSys.play('stepSand', 0.4),
   stepHard: () => AudioSys.play('stepHard', 0.35),
   coin: () => AudioSys.play('coin', 0.7),
@@ -274,3 +312,35 @@ function updateMuteBtn() {
   if (b) b.textContent = state.muted ? 'SOUND: OFF' : 'SOUND: ON';
 }
 $('mute-btn').addEventListener('click', () => { toggleMute(); });
+
+/* Master volume slider, built here so index.html stays untouched.
+   Sits just above the mute button; dragging it also un-mutes, and the
+   chosen level survives reloads via VOLUME_KEY. */
+(function buildVolumeControl() {
+  const muteBtn = $('mute-btn');
+  if (!muteBtn || $('volume-wrap')) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'volume-wrap';
+  wrap.style.cssText = 'position:absolute;right:12px;bottom:58px;display:flex;align-items:center;gap:8px;' +
+    'background:rgba(30,41,59,.88);border:1px solid rgba(148,163,184,.45);border-radius:10px;' +
+    'padding:7px 10px;pointer-events:auto;color:#e2e8f0;font:600 11px system-ui,sans-serif;letter-spacing:.06em;';
+  const label = document.createElement('label');
+  label.htmlFor = 'volume-slider';
+  label.textContent = 'VOLUME';
+  const slider = document.createElement('input');
+  slider.id = 'volume-slider';
+  slider.type = 'range';
+  slider.min = '0'; slider.max = '100'; slider.step = '1';
+  slider.value = String(Math.round(AudioSys.masterVolume * 100));
+  slider.style.cssText = 'width:110px;accent-color:#f59e0b;cursor:pointer;';
+  slider.setAttribute('aria-label', 'Master volume');
+  slider.addEventListener('input', () => {
+    AudioSys.setVolume(Number(slider.value) / 100);
+    if (state.muted && AudioSys.masterVolume > 0) toggleMute();
+  });
+  // Keep game keys (WASD/M) from firing while the slider has focus.
+  slider.addEventListener('keydown', e => e.stopPropagation());
+  wrap.appendChild(label);
+  wrap.appendChild(slider);
+  muteBtn.parentNode.appendChild(wrap);
+})();
