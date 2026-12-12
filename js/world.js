@@ -853,6 +853,126 @@ function makeLamp(x, z) {
   colliders.push({ x, z, r: 0.3, decor: true });
 }
 
+
+/* ---------------- Phase 3 world content: sand types, zones, treasures ----
+   Owned by هيرو in wave 1 (js/world.js only). This is data + readable
+   in-world markers, deliberately not a second economy: stage sellPrice in
+   core.js/shop.js stays authoritative today, while priceMult/hardness here
+   give Dave's wave-2 economy balancing and Kreet's shop catalog one shared
+   table to read (zoneAt / sandTypeAt) instead of inventing their own.
+   Zones tile the diggable field (x -33..33, z -30..2) in a 3x2 grid per
+   stage, so every scoop position resolves to exactly one zone/sand type.
+   Extra treasures are appended to stage.treasures idempotently, so the
+   existing checkTreasures()/save flow in core.js collects and persists
+   them with no core change; revealDepth is lower (deeper dig) and value
+   higher than the Phase 1 treasures in the same stage. */
+const SAND_TYPES = {
+  golden:    { id: 'golden',    label: 'Golden sand',    tint: '#e8b977', flag: 0xf2c14e, priceMult: 1.00, hardness: 1.00, rarity: 'common' },
+  quartz:    { id: 'quartz',    label: 'Pale quartz',    tint: '#ead9b0', flag: 0xf5ead0, priceMult: 1.15, hardness: 1.10, rarity: 'uncommon' },
+  rose:      { id: 'rose',      label: 'Rose sand',      tint: '#e0a184', flag: 0xe07a5f, priceMult: 1.30, hardness: 1.05, rarity: 'uncommon' },
+  copper:    { id: 'copper',    label: 'Copper sand',    tint: '#c47b4a', flag: 0xb87333, priceMult: 1.45, hardness: 1.20, rarity: 'rare' },
+  wadi:      { id: 'wadi',      label: 'Dark wadi sand', tint: '#9c6a38', flag: 0x8a5a2b, priceMult: 1.35, hardness: 1.15, rarity: 'common' },
+  magnetite: { id: 'magnetite', label: 'Black magnetite', tint: '#4a4038', flag: 0x2f2a26, priceMult: 1.80, hardness: 1.35, rarity: 'rare' }
+};
+/* Bounds are [x0, x1, z0, z1]; north row first (far from spawn, richer). */
+const STAGE_ZONES = {
+  yard: [
+    { id: 'yard-quartz-flats', name: 'QUARTZ FLATS', sandType: 'quartz', bounds: [-33, -11, -30, -14], treasureTier: 2 },
+    { id: 'yard-golden-deep',  name: 'GOLDEN DEEP',  sandType: 'golden', bounds: [-11,  11, -30, -14], treasureTier: 2 },
+    { id: 'yard-rose-dunes',   name: 'ROSE DUNES',   sandType: 'rose',   bounds: [ 11,  33, -30, -14], treasureTier: 2 },
+    { id: 'yard-west-yard',    name: 'WEST YARD',    sandType: 'golden', bounds: [-33, -11, -14,   2], treasureTier: 1 },
+    { id: 'yard-home-sand',    name: 'HOME SAND',    sandType: 'golden', bounds: [-11,  11, -14,   2], treasureTier: 1 },
+    { id: 'yard-east-yard',    name: 'EAST YARD',    sandType: 'quartz', bounds: [ 11,  33, -14,   2], treasureTier: 1 }
+  ],
+  wadi: [
+    { id: 'wadi-west-wall',    name: 'WEST WALL',    sandType: 'wadi',      bounds: [-33, -11, -30, -14], treasureTier: 3 },
+    { id: 'wadi-black-heart',  name: 'BLACK HEART',  sandType: 'magnetite', bounds: [-11,  11, -30, -14], treasureTier: 3 },
+    { id: 'wadi-east-wall',    name: 'EAST WALL',    sandType: 'copper',    bounds: [ 11,  33, -30, -14], treasureTier: 3 },
+    { id: 'wadi-rose-mouth',   name: 'ROSE MOUTH',   sandType: 'rose',      bounds: [-33, -11, -14,   2], treasureTier: 2 },
+    { id: 'wadi-channel',      name: 'THE CHANNEL',  sandType: 'wadi',      bounds: [-11,  11, -14,   2], treasureTier: 2 },
+    { id: 'wadi-copper-mouth', name: 'COPPER MOUTH', sandType: 'copper',    bounds: [ 11,  33, -14,   2], treasureTier: 2 }
+  ]
+};
+const PHASE3_TREASURES = {
+  yard: [
+    { id: 'yard-turquoise-scarab', x: -18, z: -2,  revealDepth: 0.22, value: 35, xp: 25, label: 'Turquoise scarab' },
+    { id: 'yard-copper-key',       x:  18, z: -2,  revealDepth: 0.22, value: 40, xp: 28, label: 'Copper key' },
+    { id: 'yard-amber-ring',       x: -12, z: -10, revealDepth: 0.20, value: 50, xp: 32, label: 'Amber ring' },
+    { id: 'yard-glass-bead-jar',   x:   4, z: -14, revealDepth: 0.20, value: 45, xp: 30, label: 'Glass bead jar' },
+    { id: 'yard-old-compass',      x: -22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Old compass' },
+    { id: 'yard-pearl-shell',      x:  22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Pearl shell' }
+  ],
+  wadi: [
+    { id: 'wadi-ruby-amulet',    x: -24, z: -18, revealDepth: 0.18, value: 140, xp: 90,  label: 'Ruby amulet' },
+    { id: 'wadi-sapphire-ring',  x:  24, z: -18, revealDepth: 0.18, value: 140, xp: 90,  label: 'Sapphire ring' },
+    { id: 'wadi-obsidian-knife', x: -10, z: -24, revealDepth: 0.16, value: 160, xp: 105, label: 'Obsidian knife' },
+    { id: 'wadi-emerald-brooch', x:  10, z: -24, revealDepth: 0.16, value: 170, xp: 110, label: 'Emerald brooch' }
+  ]
+};
+function zonesForStage(stage) {
+  const id = typeof stage === 'string' ? stage : (stage && stage.id);
+  return STAGE_ZONES[id] || STAGE_ZONES.yard;
+}
+function zoneAt(x, z, stage) {
+  const zones = zonesForStage(stage || currentStage);
+  for (const zone of zones) {
+    const b = zone.bounds;
+    if (x >= b[0] && x < b[1] && z >= b[2] && z < b[3]) return zone;
+  }
+  return null; // hub lot / outside the diggable field
+}
+function sandTypeAt(x, z, stage) {
+  const zone = zoneAt(x, z, stage);
+  return zone ? SAND_TYPES[zone.sandType] : null;
+}
+function ensurePhase3Treasures(stage) {
+  if (!stage || !Array.isArray(stage.treasures)) return 0;
+  const extra = PHASE3_TREASURES[stage.id] || [];
+  let added = 0;
+  for (const t of extra) {
+    if (stage.treasures.some(e => e.id === t.id)) continue;
+    const zone = zoneAt(t.x, t.z, stage);
+    stage.treasures.push(Object.assign({}, t, {
+      zoneId: zone ? zone.id : null,
+      sandType: zone ? zone.sandType : null
+    }));
+    added++;
+  }
+  return added;
+}
+/* Zone markers: a coloured flag at each south corner of the zone plus a
+   small readable sign at its south-east corner, facing spawn (+z). No
+   colliders — markers must never block digging or walking (Issue #16
+   colliders are for buildings/fences). Rebuilt with decorGroup per stage. */
+function makeZoneFlag(x, z, color) {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 6),
+    std({ color: 0x6b4423, roughness: 0.9 }));
+  pole.position.y = 0.75; pole.castShadow = true; g.add(pole);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.34),
+    std({ color, roughness: 0.85, side: THREE.DoubleSide }));
+  flag.position.set(0.33, 1.28, 0); g.add(flag);
+  g.position.set(x, 0, z);
+  decorGroup.add(g);
+}
+function buildZoneMarkers(stage) {
+  for (const zone of zonesForStage(stage)) {
+    const b = zone.bounds;
+    const sand = SAND_TYPES[zone.sandType];
+    makeZoneFlag(b[0] + 0.7, b[3] - 0.7, sand.flag);
+    makeZoneFlag(b[1] - 0.7, b[3] - 0.7, sand.flag);
+    const sign = new THREE.Group();
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.05, 0.09),
+      std({ color: 0x6b4423, roughness: 0.9 }));
+    post.position.y = 0.52; post.castShadow = true; sign.add(post);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75),
+      new THREE.MeshBasicMaterial({ map: signTexture(zone.name, '#111827', sand.tint) }));
+    face.position.y = 1.18; sign.add(face);
+    sign.position.set(b[1] - 2.3, 0, b[3] - 1.1);
+    decorGroup.add(sign);
+  }
+}
+
 /* Stage decorations from data: palms + lamps in a group that loadStage
    rebuilds per stage (props with gameplay roles arrive in Issue #18). */
 function buildDecorations(stage) {
@@ -867,6 +987,9 @@ function buildDecorations(stage) {
   // their colliders are cleaned up with the rest).
   makePalm(-13.8, 3.6, 0.95);
   makePalm(13.8, 3.6, 0.95);
+  // Phase 3 (هيرو): zone flags/signs + extra buried treasures for this stage.
+  ensurePhase3Treasures(stage);
+  buildZoneMarkers(stage);
 }
 
 /* ---------------- Lot props (Issue #18) ----------------
