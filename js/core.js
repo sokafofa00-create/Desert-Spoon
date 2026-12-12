@@ -384,8 +384,19 @@ function segmentBlocked(x0, z0, x1, z1) {
   return false;
 }
 
+let lastDigVariantAt = -10000;
 function scoopEvent(hit) {
   sfx.dig();
+  // Sand-type layer over the normal dig (Phase 3 wave 2): dark wadi sand
+  // is compact/wet, the hard mineral sands (copper, magnetite — hardness
+  // >= 1.20 in world.js SAND_TYPES) crunch like gravel. Throttled to the
+  // same 140 ms as AudioSys.digSound() so a fast tool cannot stack them.
+  const sandType = (typeof sandTypeAt === 'function') ? sandTypeAt(hit.x, hit.z) : null;
+  const nowMs = performance.now();
+  if (sandType && nowMs - lastDigVariantAt >= 140) {
+    if (sandType.id === 'wadi') { lastDigVariantAt = nowMs; sfx.digWet(); }
+    else if (sandType.hardness >= 1.2) { lastDigVariantAt = nowMs; sfx.digRocky(); }
+  }
   spawnParticles(hit, 12);
   spawnFloater('+0.5 kg', '');
   swing = 0; // tool swing arc starts
