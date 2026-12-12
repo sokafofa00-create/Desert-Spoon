@@ -35,7 +35,7 @@ const AUDIO_FILES = {
   dig:     ['audio/dig-1.mp3', 'audio/dig-2.mp3', 'audio/dig-3.mp3', 'audio/dig-4.mp3'],
   stepSand:['audio/step-sand-1.mp3', 'audio/step-sand-2.mp3', 'audio/step-sand-3.mp3'],
   stepHard:['audio/step-hard-1.mp3', 'audio/step-hard-2.mp3', 'audio/step-hard-3.mp3'],
-  wind:    ['audio/wind-loop.ogg', 'audio/wind-loop.mp3'], // OGG first: gapless loop
+  wind:    ['audio/wind-loop.ogg', 'audio/wind-loop.mp3'], // ONE loop, two formats (see AudioSys.init)
   coin:    ['audio/coin-1.mp3', 'audio/coin-2.mp3'],
   chaching:['audio/cha-ching.mp3'],
   levelup: ['audio/level-up.mp3'],
@@ -53,6 +53,11 @@ function loadMasterVolume() {
   } catch (e) {}
   return 0.8;
 }
+/* Wind is a single ambient loop, not a variant sound: one Howl, one
+   volume, started once by startWind(). Mute and the master slider both
+   flow through the global Howler volume in applyVolume(), like every
+   other sound. */
+const WIND_VOLUME = 0.22;
 const AudioSys = {
   ready: false, useHowler: false, howls: {}, lastVariant: {}, windStarted: false,
   masterVolume: loadMasterVolume(), lastDigAt: -1000,
@@ -60,13 +65,28 @@ const AudioSys = {
     if (typeof window.Howl === 'function') {
       this.useHowler = true;
       for (const key of Object.keys(AUDIO_FILES)) {
+        if (key === 'wind') {
+          // src array = Howler format fallback (OGG gapless first, MP3
+          // where OGG is unsupported), so exactly one wind source exists
+          // and it plays everywhere. One-item list keeps the shape
+          // startWind()/state() already expect.
+          this.howls.wind = [new window.Howl({
+            src: AUDIO_FILES.wind,
+            preload: true,
+            loop: true,
+            volume: WIND_VOLUME,
+            onloaderror: () => {},
+            onplayerror: () => {}
+          })];
+          continue;
+        }
         // one Howl per variant file (Howler's src array is format fallback,
         // not a variant list — variants need separate Howls)
         this.howls[key] = AUDIO_FILES[key].map(src => new window.Howl({
           src: [src],
           preload: true,
-          loop: key === 'wind',
-          volume: key === 'wind' ? 0.22 : 0.9,
+          loop: false,
+          volume: 0.9,
           onloaderror: () => { /* marked missing in state() via state check */ },
           onplayerror: () => {}
         }));
@@ -96,7 +116,13 @@ const AudioSys = {
   startWind() {
     if (!this.useHowler || this.windStarted || state.muted) return;
     const list = this.howls.wind;
-    if (list && list[0]) { try { list[0].play(); this.windStarted = true; } catch (e) {} }
+    if (list && list[0]) {
+      try {
+        const id = list[0].play();
+        list[0].fade(0, WIND_VOLUME, 1500, id); // gentle fade-in, once
+        this.windStarted = true;
+      } catch (e) {}
+    }
   },
   // pick a random variant index, never the same as last time
   pick(key) {
@@ -110,6 +136,7 @@ const AudioSys = {
   },
   play(key, vol, opts) {
     if (state.muted || this.masterVolume <= 0) return;
+    if (key === 'wind') { this.startWind(); return; } // single loop, never a random variant
     const o = opts || {};
     if (this.useHowler && this.howls[key]) {
       const idx = this.pick(key);
