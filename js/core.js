@@ -65,6 +65,32 @@ const crosshair = $('crosshair');
 const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
 const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
 
+/* ---------------- Economy pacing (Phase 3 wave 2, Dave) ----------------
+   Model: one sell cycle = fill the bag (capacity / tool rate) + ~12 s
+   walking to the hopper, selling and walking back (a new player is
+   slower; a skilled one faster). Income/min = capacity * sellPrice /
+   cycle * 60. Yard price $1.00/kg, catalog prices in shop.js:
+     spoon+spoonful  0.5 kg,  1 s dig -> ~$1.8-3/min  => Small Bag $2
+       lands at ~4 spoonful trips, inside the first 1-2 minutes.
+     spoon+smallBag  5 kg, 10 s dig   -> ~$13.6/min   => Trowel $10 <1 min
+     trowel+smallBag 5 kg,  5 s dig   -> ~$17.6/min   => Medium Bag $20 ~1 min
+     trowel+medBag  15 kg, 15 s dig   -> ~$33/min     => Shovel $45 ~1.5 min
+     shovel+medBag  15 kg, 7.5 s dig  -> ~$46/min     => Large Sack $70 ~1.5 min
+     shovel+large   35 kg, 17.5 s dig -> ~$71/min     => Wide Scoop $110 ~1.5 min
+     wide+large     35 kg, 13.5 s dig -> ~$82/min     => Expedition Pack $200 ~2.5 min
+     wide+pack      70 kg, 27 s dig   -> ~$108/min    => Deep Spade $240 ~2 min
+     deep+pack      70 kg, 18 s dig   -> ~$138/min    => Camel Bag $550 / Expedition $520 ~4 min
+     expedition+camel 130 kg, 24 s    -> ~$217/min    => Golden Spoon $1100 ~5 min
+     golden+camel   130 kg, 17 s dig  -> ~$267/min    => Vault Cart $1400 ~5 min
+     golden+vault   220 kg, 29 s dig  -> ~$320/min    => Mini Excavator $2400 ~7 min
+   So a purchasable goal lands every ~1-2 min early (the hook), every
+   ~2-4 min mid-game and ~4-7 min late, with level-ups (XP_PER_KG below:
+   level 2 after ~67 kg sold, ~4-6 min in), treasures and stage bonuses
+   filling the gaps. Wadi sand at $1.50/kg keeps late goals on pace once
+   the yard is cleared. Save format untouched: only prices/values move. */
+const XP_PER_KG = 1.5; // XP per kg sold (was 1: first skill point ~4-6 min in)
+const BIG_SALE_KG = 35; // a full Large Sack or more earns the big-sale sound
+
 /* ---------------- Stages as data (Issue #15) ----------------
    Every stage is one entry here: identity, bounds, sand layout + amount,
    palette, sell price, gate, decorations, treasures and unlock rule.
@@ -109,7 +135,7 @@ const STAGES = [
     id: 'wadi',
     name: 'DARK WADI',
     fieldGen: 4,
-    sellPrice: 1.35, // darker wadi sand sells for more
+    sellPrice: 1.50, // darker wadi sand sells for more (wave-2 pacing, see ECONOMY)
     totalSandKg: 19000,
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
     spawn: { x: 0, z: 14 },
@@ -371,8 +397,15 @@ function digCellBlocked(cx, cz) {
   }
   return false;
 }
+let lastBagFullAt = -10000;
 function dig(dt, hitOpt) {
-  if (state.loadKg >= bagCapacity()) return;
+  if (state.loadKg >= bagCapacity()) {
+    // Trying to dig on a full bag: soft double-thud warning, throttled so
+    // holding the mouse cannot machine-gun it.
+    const nowMs = performance.now();
+    if (nowMs - lastBagFullAt > 2500) { lastBagFullAt = nowMs; sfx.bagFull(); }
+    return;
+  }
   const hit = hitOpt || aimField();
   if (!hit) return;
   const tool = TOOLS[state.tool];
@@ -389,6 +422,11 @@ function dig(dt, hitOpt) {
   if (takenVol <= 0) return;
   const gained = takenVol * kgPerM3;
   state.loadKg += gained;
+  if (state.loadKg >= bagCapacity()) { // the scoop that fills the bag
+    lastBagFullAt = performance.now();
+    sfx.bagFull();
+    toast('Bag full! Sell at the SAND HUB hopper.');
+  }
   state.totalRemoved += gained;
   scoopAcc += gained;
   while (scoopAcc >= 0.5) { scoopAcc -= 0.5; scoopEvent(hit); }
@@ -408,7 +446,7 @@ function checkTreasures(hit) {
     state.treasuresFound.push(t.id);
     state.money += t.value;
     addXp(t.xp);
-    sfx.coin();
+    sfx.treasure(t.value >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
     spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
     toast('Treasure found: ' + t.label + '! +$' + t.value + ' +' + t.xp + ' XP', 3400);
     saveSoon();
@@ -438,11 +476,11 @@ function sellLoad() {
   const startMoney = state.money;
   state.money += cash;
   state.loadKg = 0;
-  addXp(kg);
+  addXp(kg * XP_PER_KG);
   const fillFrac = Math.min(1, kg / bagCapacity());
   sellAnim = { kg, cash, startMoney, t: 0, dur: 0.8 + 1.2 * fillFrac, spawnAcc: 0 };
   displayedMoney = startMoney; // counter counts up from here in updateSellAnim
-  sfx.sell();
+  if (kg >= BIG_SALE_KG) sfx.bigSell(); else sfx.sell();
   if (typeof hubFx !== 'undefined' && hubFx.onSell) hubFx.onSell(kg, cash);
   saveSoon();
 }
@@ -593,7 +631,7 @@ function completeStage() {
   state.money += bonusMoney;
   addXp(bonusXp);
   openGate(false);
-  sfx.level(); sfx.coin();
+  sfx.goalComplete(); sfx.areaUnlock();
   $('stage-tagline').textContent = 'You cleared ' + currentStage.completion.pct + '% of the ' + currentStage.name + '.';
   $('stage-time').textContent = fmtTime(state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0));
   $('stage-sand').textContent = cachedProgress.removedKg.toFixed(0) + ' kg';
@@ -736,6 +774,7 @@ function animate() {
     const next = nextStageOf(currentStage);
     if (next && stageUnlocked(next)) {
       state.stageComplete = false;
+      sfx.areaUnlock();
       loadStage(next);
       showStageIntro(next);
       saveGame();
