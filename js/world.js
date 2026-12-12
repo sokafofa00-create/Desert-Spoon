@@ -760,37 +760,71 @@ function makeGate() {
    rectangular collider per panel, plus the lot fence. The north run sits on
    the gate line and leaves the gate span open — the only way out, and only
    once the stage gate opens. Geometries/materials are shared by all panels. */
-let fencePanelGeo = null, fencePostGeo = null, fenceMats = null, fencePostMat = null, fencePanelCount = 0;
+let fencePanelGeo = null, fencePostGeo = null, fenceMats = null;
+let fencePostMat = null, fencePlinthMat = null, fencePanelCount = 0;
+const fencePostKeys = new Set();
+// ART-DIRECTION 4.2 colour cycle: rust, teal, silver repeating, with a
+// mustard accent every seventh panel. The counter threads through every
+// run, so the cycle never restarts at a corner and no two neighbouring
+// panels share a colour.
+const FENCE_COLOUR_ORDER = [0, 1, 2, 0, 1, 2, 3];
+function ensureFenceAssets() {
+  if (fencePanelGeo) return;
+  fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
+  fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
+  fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
+               ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
+    .map(pair => std({ map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
+  fencePostMat = std({ color: 0x374151, roughness: 0.7 });
+  fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
+}
+function addFencePost(x, z) {
+  const key = Math.round(x * 20) + ',' + Math.round(z * 20);
+  if (fencePostKeys.has(key)) return; // one post per joint, corners included
+  fencePostKeys.add(key);
+  const post = new THREE.Mesh(fencePostGeo, fencePostMat);
+  post.position.set(x, 1.27, z);
+  post.castShadow = true;
+  scene.add(post);
+}
 function fencePanel(x, z, rotY, len, ci) {
-  if (!fencePanelGeo) {
-    fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
-    fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
-    fenceMats = [['#f97316', '#ea580c'], ['#2563eb', '#1d4ed8'], ['#9ca3af', '#6b7280']]
-      .map(p => std({ map: fenceTexture(p[0], p[1]), roughness: 0.8 }));
-    fencePostMat = std({ color: 0x374151, roughness: 0.7 });
-  }
-  const m = new THREE.Mesh(fencePanelGeo, fenceMats[ci % fenceMats.length]);
+  ensureFenceAssets();
+  const mat = fenceMats[FENCE_COLOUR_ORDER[ci % FENCE_COLOUR_ORDER.length]];
+  const m = new THREE.Mesh(fencePanelGeo, mat);
   m.position.set(x, 1.2, z);
   m.rotation.y = rotY;
   m.scale.x = len / 3.0;
   m.castShadow = true;
+  m.receiveShadow = true;
   scene.add(m);
-  const post = new THREE.Mesh(fencePostGeo, fencePostMat);
-  post.position.set(x + (rotY === 0 ? len / 2 : 0), 1.27, z + (rotY === 0 ? 0 : len / 2));
-  scene.add(post);
-  // rectangular collider matching the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.09);
-  else addBoxCollider(x, z, 0.09, len / 2);
+  addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
+  // one rectangular collider per panel, exactly the panel footprint
+  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.06);
+  else addBoxCollider(x, z, 0.06, len / 2);
   fencePanelCount++;
 }
 /* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
-   panels of at most 3 m so there are no gaps. Returns the next colour index. */
+   panels of at most 3 m so there are no gaps. A dark cap rail and a
+   concrete plinth run the full length so panels never float above
+   uneven sand. Returns the next colour index. */
 function fenceRun(x0, z0, x1, z1, ci) {
+  ensureFenceAssets();
   const dx = x1 - x0, dz = z1 - z0;
   const len = Math.hypot(dx, dz);
   const n = Math.max(1, Math.ceil(len / 3.0));
   const panelLen = len / n;
   const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.16), fencePostMat);
+  cap.position.set((x0 + x1) / 2, 2.44, (z0 + z1) / 2);
+  cap.rotation.y = rotY;
+  cap.castShadow = true;
+  scene.add(cap);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.2), fencePlinthMat);
+  plinth.position.set((x0 + x1) / 2, 0.11, (z0 + z1) / 2);
+  plinth.rotation.y = rotY;
+  plinth.receiveShadow = true;
+  scene.add(plinth);
+  addFencePost(x0, z0);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
     fencePanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++);
@@ -810,6 +844,17 @@ function makeFences() {
   ci = fenceRun(LOT.x0 - 0.6, LOT.z1 + 0.6, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
   ci = fenceRun(LOT.x0 - 0.6, LOT.z0, LOT.x0 - 0.6, LOT.z1 + 0.6, ci);
   ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
+  // one flat advertising board on the south lot fence, facing into the
+  // yard; the fence collider behind it already blocks the player
+  const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
+  board.position.set(10.5, 1.55, LOT.z1 + 0.49);
+  board.castShadow = true;
+  scene.add(board);
+  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.15),
+    std({ map: hoardingTexture(), roughness: 0.85 }));
+  boardFace.position.set(10.5, 1.55, LOT.z1 + 0.44);
+  boardFace.rotation.y = Math.PI;
+  scene.add(boardFace);
 }
 
 /* Push the player (a circle of PLAYER_RADIUS) out of every rectangular
@@ -1223,6 +1268,20 @@ function initScene() {
   const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, 0.7),
     std({ color: 0x6b4423, roughness: 0.9 }));
   step.position.set(0, 0.05, 1.02); step.receiveShadow = true; scene.add(step);
+  // ART-DIRECTION 4.1: light concrete edge strip on the west, east and
+  // south sides of the lot (the north edge is the boardwalk). Flush
+  // enough to walk over, so it deliberately gets no collider.
+  const edgeMat = std({ color: 0xb7ab97, roughness: 0.95 });
+  for (const sx of [-14.94, 14.94]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 16), edgeMat);
+    strip.position.set(sx, 0.06, 10);
+    strip.receiveShadow = true;
+    scene.add(strip);
+  }
+  const southStrip = new THREE.Mesh(new THREE.BoxGeometry(29.76, 0.02, 0.12), edgeMat);
+  southStrip.position.set(0, 0.06, 17.94);
+  southStrip.receiveShadow = true;
+  scene.add(southStrip);
 
   makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
   makeDunes(); makeSandstorm(); makeClouds();
