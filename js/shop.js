@@ -1,0 +1,276 @@
+/* Desert Spoon — shop: icons, tool/bag catalog, audio system, shop UI logic, mute. Step zero split of js/game.js (no behavior change). */
+'use strict';
+
+/* ---------------- Icons: inline SVG pictograms (no emojis anywhere) ---------------- */
+const ICONS = {
+  spoon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5.5" rx="3.6" ry="4.8" fill="currentColor" stroke="none"/><path d="M12 10.5 L12 21"/></svg>',
+  trowel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14.5 2.5 L21 9 L13 17 L8.5 12.5 Z" fill="currentColor" stroke="none"/><path d="M8.5 12.5 L3 18"/></svg>',
+  shovel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13.5 3 L18.5 8 L15.5 16.5 L10.5 16.5 L9.5 8 Z" fill="currentColor" stroke="none"/><path d="M12.5 16.5 L12.5 21"/></svg>',
+  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 8 h14 l-1.5 12 h-11 Z" fill="currentColor" stroke="none"/><path d="M9 8 V6 a3 3 0 0 1 6 0 v2"/></svg>'
+};
+
+/* ---------------- Catalog: tools & bags (own names/art) ---------------- */
+const TOOLS = {
+  spoon:  { id: 'spoon',  name: 'Soup Spoon',    icon: 'spoon',  rate: 0.5, radius: 0.6, reach: 4.5, price: 0,   desc: 'Where every legend starts. 0.5 kg/s.' },
+  trowel: { id: 'trowel', name: 'Garden Trowel', icon: 'trowel', rate: 1.0, radius: 0.9, reach: 5.0, price: 15,  desc: 'Twice the scoop. 1.0 kg/s.' },
+  shovel: { id: 'shovel', name: 'Dune Shovel',   icon: 'shovel', rate: 2.0, radius: 1.3, reach: 5.5, price: 150, desc: 'Four times the spoon. 2.0 kg/s.' }
+};
+const BAGS = {
+  spoonful: { id: 'spoonful', name: 'Spoonful',   icon: 'spoon', capacity: 0.5, price: 0,  desc: 'Holds one scoop. 0.5 kg.' },
+  smallBag: { id: 'smallBag', name: 'Small Bag',  icon: 'bag',   capacity: 5,   price: 8,  desc: 'A real bag at last. 5 kg.' },
+  medBag:   { id: 'medBag',   name: 'Medium Bag', icon: 'bag',   capacity: 15,  price: 40, desc: 'Haul serious sand. 15 kg.' }
+};
+/* Sell price ($/kg) and total finite sand (game kg) are per-stage data —
+   see STAGES below. sellPrice() reads the active stage. */
+function sellPrice() { return currentStage ? currentStage.sellPrice : 1.00; }
+
+
+/* ---------------- Audio ----------------
+   Real recorded CC0 sounds via Howler.js (vendored). Every recurring sound
+   has several variants; each trigger picks a random variant (never the same
+   twice in a row) with ±1-3 semitones pitch and ±10-20% volume.
+   If Howler or a file is missing, tiny synth blips are the fallback so the
+   game never goes silent and never throws. */
+const AUDIO_FILES = {
+  dig:     ['audio/dig-1.mp3', 'audio/dig-2.mp3', 'audio/dig-3.mp3', 'audio/dig-4.mp3'],
+  stepSand:['audio/step-sand-1.mp3', 'audio/step-sand-2.mp3', 'audio/step-sand-3.mp3'],
+  stepHard:['audio/step-hard-1.mp3', 'audio/step-hard-2.mp3', 'audio/step-hard-3.mp3'],
+  wind:    ['audio/wind-loop.ogg', 'audio/wind-loop.mp3'], // OGG first: gapless loop
+  coin:    ['audio/coin-1.mp3', 'audio/coin-2.mp3'],
+  chaching:['audio/cha-ching.mp3'],
+  levelup: ['audio/level-up.mp3'],
+  uiClick: ['audio/ui-click.mp3'],
+  uiBuy:   ['audio/ui-buy.mp3'],
+  uiError: ['audio/ui-error.mp3'],
+  pour:    ['audio/sand-pour.mp3'],
+  thud:    ['audio/thud.mp3']
+};
+const AudioSys = {
+  ready: false, useHowler: false, howls: {}, lastVariant: {}, windStarted: false,
+  init() {
+    if (typeof window.Howl === 'function') {
+      this.useHowler = true;
+      for (const key of Object.keys(AUDIO_FILES)) {
+        // one Howl per variant file (Howler's src array is format fallback,
+        // not a variant list — variants need separate Howls)
+        this.howls[key] = AUDIO_FILES[key].map(src => new window.Howl({
+          src: [src],
+          preload: true,
+          loop: key === 'wind',
+          volume: key === 'wind' ? 0.22 : 0.9,
+          onloaderror: () => { /* marked missing in state() via state check */ },
+          onplayerror: () => {}
+        }));
+      }
+      this.ready = true;
+    }
+    this.applyMute();
+  },
+  applyMute() {
+    if (this.useHowler) {
+      try { window.Howler.volume(state.muted ? 0 : 1); } catch (e) {}
+    }
+  },
+  startWind() {
+    if (!this.useHowler || this.windStarted || state.muted) return;
+    const list = this.howls.wind;
+    if (list && list[0]) { try { list[0].play(); this.windStarted = true; } catch (e) {} }
+  },
+  // pick a random variant index, never the same as last time
+  pick(key) {
+    const files = AUDIO_FILES[key];
+    if (!files || files.length === 0) return -1;
+    if (files.length === 1) return 0;
+    let idx;
+    do { idx = (Math.random() * files.length) | 0; } while (idx === this.lastVariant[key]);
+    this.lastVariant[key] = idx;
+    return idx;
+  },
+  play(key, vol) {
+    if (state.muted) return;
+    if (this.useHowler && this.howls[key]) {
+      const idx = this.pick(key);
+      const h = this.howls[key][idx];
+      if (!h) { this.synth(key); return; }
+      try {
+        const id = h.play();
+        // ±1-3 semitones pitch, ±10-20% volume
+        const semitones = (Math.random() * 2 - 1) * 2; // -2..+2
+        h.rate(Math.pow(2, semitones / 12), id);
+        h.volume((vol || 0.9) * (0.85 + Math.random() * 0.3), id);
+      } catch (e) { this.synth(key); }
+    } else {
+      this.synth(key);
+    }
+  },
+  // ---- tiny synth fallback (ZzFX-style blips, only for UI/coin or when files miss) ----
+  _ac: null,
+  _ctx() {
+    if (!this._ac) { try { this._ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+    if (this._ac && this._ac.state === 'suspended') this._ac.resume();
+    return this._ac;
+  },
+  _blip(freq, dur, type, vol, when) {
+    const ac = this._ctx(); if (!ac) return;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    const t0 = ac.currentTime + (when || 0);
+    g.gain.setValueAtTime(vol || 0.08, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  },
+  _noise(dur, freq, vol) {
+    const ac = this._ctx(); if (!ac) return;
+    const len = Math.max(1, (ac.sampleRate * dur) | 0);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 1600; f.Q.value = 1.1;
+    const g = ac.createGain(); g.gain.value = vol || 0.1;
+    src.connect(f).connect(g).connect(ac.destination); src.start();
+  },
+  synth(key) {
+    // layered-noise scoop (band-pass hiss + low thud), per the research recipe
+    if (key === 'dig') { this._noise(0.09, 800 + Math.random() * 1700, 0.11); this._blip(95 + Math.random() * 25, 0.07, 'triangle', 0.05); }
+    else if (key === 'stepSand') this._noise(0.06, 500 + Math.random() * 400, 0.05);
+    else if (key === 'stepHard') { this._noise(0.04, 2000, 0.05); this._blip(140, 0.04, 'triangle', 0.03); }
+    else if (key === 'coin' || key === 'chaching') { this._blip(1320, 0.07, 'sine', 0.07); this._blip(1760, 0.12, 'sine', 0.06, 0.05); }
+    else if (key === 'levelup') [523, 659, 784, 1046].forEach((f, i) => this._blip(f, 0.12, 'triangle', 0.08, i * 0.09));
+    else if (key === 'uiBuy') { this._blip(523, 0.08, 'triangle', 0.08); this._blip(659, 0.08, 'triangle', 0.08, 0.07); this._blip(784, 0.16, 'triangle', 0.08, 0.14); }
+    else if (key === 'uiClick') this._blip(880, 0.05, 'sine', 0.05);
+    else if (key === 'uiError') this._blip(160, 0.18, 'sawtooth', 0.04);
+    else if (key === 'pour') this._noise(0.35, 1200, 0.09);
+    else if (key === 'thud') this._blip(90, 0.1, 'triangle', 0.09);
+  },
+  state() {
+    const out = { useHowler: this.useHowler, ready: this.ready };
+    for (const k of Object.keys(AUDIO_FILES)) {
+      const list = this.howls[k];
+      if (!this.useHowler) { out[k] = 'synth-fallback'; continue; }
+      if (!list) { out[k] = 'error'; continue; }
+      out[k] = list.map(h => { try { return h.state(); } catch (e) { return 'error'; } }).join(',');
+    }
+    return out;
+  }
+};
+const sfx = {
+  dig: () => AudioSys.play('dig', 0.85),
+  stepSand: () => AudioSys.play('stepSand', 0.4),
+  stepHard: () => AudioSys.play('stepHard', 0.35),
+  coin: () => AudioSys.play('coin', 0.7),
+  sell: () => { AudioSys.play('chaching', 0.9); AudioSys.play('pour', 0.7); },
+  buy: () => AudioSys.play('uiBuy', 0.9),
+  level: () => AudioSys.play('levelup', 0.9),
+  denied: () => AudioSys.play('uiError', 0.8),
+  click: () => AudioSys.play('uiClick', 0.6),
+  thud: () => AudioSys.play('thud', 0.8)
+};
+
+
+/* ---------------- Shop ---------------- */
+function renderShop() {
+  $('shop-money').textContent = 'Your money: $' + state.money.toFixed(2);
+  const wrap = $('shop-items');
+  wrap.innerHTML = '';
+  const items = [
+    ...Object.values(TOOLS).filter(t => t.id !== 'spoon'),
+    ...Object.values(BAGS).filter(b => b.id !== 'spoonful')
+  ];
+  items.forEach(item => {
+    const isTool = !!TOOLS[item.id];
+    const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
+    const equipped = isTool ? state.tool === item.id : state.bag === item.id;
+    const row = document.createElement('div');
+    row.className = 'shop-item';
+    row.innerHTML = '<div class="shop-icon">' + ICONS[item.icon] + '</div>' +
+      '<div class="shop-info"><b>' + item.name + '</b><p>' + item.desc + '</p></div>';
+    const btn = document.createElement('button');
+    btn.className = 'shop-buy';
+    if (equipped) { btn.textContent = 'EQUIPPED'; btn.disabled = true; }
+    else if (owned) { btn.textContent = 'EQUIP'; btn.onclick = () => equip(item.id, isTool); }
+    else {
+      btn.textContent = 'BUY $' + item.price;
+      btn.disabled = state.money < item.price;
+      btn.onclick = () => buyItem(item.id, isTool);
+    }
+    row.appendChild(btn);
+    wrap.appendChild(row);
+  });
+}
+function buyItem(id, isTool) {
+  const item = isTool ? TOOLS[id] : BAGS[id];
+  if (!item) { sfx.denied(); return false; }
+  const ownedList = isTool ? state.ownedTools : state.ownedBags;
+  if (ownedList.includes(id)) { sfx.denied(); toast('Already owned!'); return false; }
+  if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return false; }
+  state.money -= item.price;
+  if (isTool) {
+    state.ownedTools.push(id);
+    state.tool = id;
+  } else {
+    state.ownedBags.push(id);
+    equipBag(id);
+  }
+  sfx.buy();
+  toast('Bought ' + item.name + '!');
+  buildHandTool();
+  renderShop(); updateHUD();
+  saveSoon();
+  return true;
+}
+/* Equipping a smaller bag never deletes sand silently: the excess is
+   auto-sold at the normal price with a clear message. */
+function equipBag(id) {
+  const cap = BAGS[id].capacity;
+  if (state.loadKg > cap) {
+    const excess = state.loadKg - cap;
+    const cash = excess * sellPrice();
+    state.money += cash;
+    addXp(excess);
+    sfx.sell();
+    toast('Auto-sold ' + excess.toFixed(1) + ' kg for $' + cash.toFixed(2) + ' to fit the ' + BAGS[id].name);
+  }
+  state.bag = id;
+  state.loadKg = Math.min(state.loadKg, cap);
+}
+function equip(id, isTool) {
+  if (isTool) {
+    if (!state.ownedTools.includes(id)) { sfx.denied(); return; }
+    state.tool = id;
+  } else {
+    if (!state.ownedBags.includes(id)) { sfx.denied(); return; }
+    equipBag(id);
+  }
+  sfx.click();
+  buildHandTool();
+  renderShop(); updateHUD();
+  saveSoon();
+}
+function openShop() {
+  shopOpen = true;
+  renderShop();
+  $('shop').classList.add('on');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+function closeShop() {
+  shopOpen = false;
+  $('shop').classList.remove('on');
+  if (started && !paused && !isTouch) lockPointer();
+}
+$('shop-close').addEventListener('click', closeShop);
+
+/* ---------------- Mute ---------------- */
+function toggleMute() {
+  state.muted = !state.muted;
+  AudioSys.applyMute();
+  if (!state.muted) AudioSys.startWind();
+  updateMuteBtn();
+  saveSoon();
+}
+function updateMuteBtn() {
+  const b = $('mute-btn');
+  if (b) b.textContent = state.muted ? 'SOUND: OFF' : 'SOUND: ON';
+}
+$('mute-btn').addEventListener('click', () => { toggleMute(); });
