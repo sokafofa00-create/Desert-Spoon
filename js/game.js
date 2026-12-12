@@ -762,11 +762,17 @@ function signTexture(text, bg, fg) {
 }
 
 /* ---------------- SandView: the sand on the GPU (Grain by Grain pattern) ----------------
-   One vertex per field cell, lifted by a float texture (R = sand top,
-   G = solid base, B = top at start, A = inside the dig plot). Normals are
-   built from the four neighbouring texels, so they stay correct after
-   digging. Untouched sand shows wind ripples; dug sand is looser/damper.
-   customDepthMaterial reuses the vertex code so shadows follow the holes. */
+   Render mesh is subdivided 2x over the field cells (0.25 m render verts,
+   CPU field stays 0.5 m) and lifted by a float texture (R = sand top,
+   G = solid base, B = top at start, A = inside the dig plot). Heights use
+   Catmull-Rom bicubic interpolation over the texels with analytic normals,
+   so mound faces shade as one organic surface instead of square cell
+   facets; a small world-space noise relief breaks any remaining grid
+   regularity. The fragment shader feathers thin sand into the asphalt
+   with a noise-warped edge (no rectangular plot cut, no see-through
+   holes where sand is scraped to the base). Untouched sand shows wind
+   ripples; dug sand is looser/damper. customDepthMaterial reuses the
+   vertex code so shadows follow the holes. */
 const SAND_VERT_HEAD = `
 uniform sampler2D uH;
 uniform vec4 uGrid;
@@ -785,24 +791,78 @@ float cliffAt(ivec2 cc, float b, ivec2 tsz) {
   float m = max(max(abs(b - bL), abs(b - bR)), max(abs(b - bD), abs(b - bU)));
   return step(0.3, m);
 }
+float sandHash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float sandNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = sandHash(i), b = sandHash(i + vec2(1.0, 0.0));
+  float c = sandHash(i + vec2(0.0, 1.0)), d = sandHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+// Catmull-Rom spline through p.y..p.z (p.x/p.w are the outer neighbours):
+// C1-continuous height + analytic derivative, so normals have no seams
+// at cell borders.
+float crVal(vec4 p, float t) {
+  float t2 = t * t, t3 = t2 * t;
+  return 0.5 * ((2.0 * p.y) + (-p.x + p.z) * t
+    + (2.0 * p.x - 5.0 * p.y + 4.0 * p.z - p.w) * t2
+    + (-p.x + 3.0 * p.y - 3.0 * p.z + p.w) * t3);
+}
+float crDer(vec4 p, float t) {
+  return 0.5 * ((-p.x + p.z)
+    + 2.0 * (2.0 * p.x - 5.0 * p.y + 4.0 * p.z - p.w) * t
+    + 3.0 * (-p.x + 3.0 * p.y - 3.0 * p.z + p.w) * t * t);
+}
 `;
 const SAND_VERT_NORMAL = `
-ivec2 cc = ivec2(aCell);
 ivec2 tsz = textureSize(uH, 0);
-vec4 sH = texelFetch(uH, cc, 0);
-float hL = texelFetch(uH, ivec2(max(cc.x - 1, 0), cc.y), 0).r;
-float hR = texelFetch(uH, ivec2(min(cc.x + 1, tsz.x - 1), cc.y), 0).r;
-float hD = texelFetch(uH, ivec2(cc.x, max(cc.y - 1, 0)), 0).r;
-float hU = texelFetch(uH, ivec2(cc.x, min(cc.y + 1, tsz.y - 1)), 0).r;
-vec3 objectNormal = normalize(vec3(hL - hR, 2.0 * uGrid.z, hD - hU));
+vec2 cp = clamp(aCell, vec2(0.0), vec2(tsz) - 1.0);
+ivec2 i0 = ivec2(min(floor(cp), vec2(tsz) - 2.0));
+vec2 ft = cp - vec2(i0);
+int xm = max(i0.x - 1, 0), x2 = min(i0.x + 2, tsz.x - 1);
+int ym = max(i0.y - 1, 0), y2 = min(i0.y + 2, tsz.y - 1);
+vec4 c00 = texelFetch(uH, i0, 0);
+vec4 c10 = texelFetch(uH, ivec2(i0.x + 1, i0.y), 0);
+vec4 c01 = texelFetch(uH, ivec2(i0.x, i0.y + 1), 0);
+vec4 c11 = texelFetch(uH, ivec2(i0.x + 1, i0.y + 1), 0);
+vec4 r0 = vec4(texelFetch(uH, ivec2(xm, ym), 0).r, texelFetch(uH, ivec2(i0.x, ym), 0).r,
+               texelFetch(uH, ivec2(i0.x + 1, ym), 0).r, texelFetch(uH, ivec2(x2, ym), 0).r);
+vec4 r1 = vec4(texelFetch(uH, ivec2(xm, i0.y), 0).r, c00.r, c10.r,
+               texelFetch(uH, ivec2(x2, i0.y), 0).r);
+vec4 r2 = vec4(texelFetch(uH, ivec2(xm, i0.y + 1), 0).r, c01.r, c11.r,
+               texelFetch(uH, ivec2(x2, i0.y + 1), 0).r);
+vec4 r3 = vec4(texelFetch(uH, ivec2(xm, y2), 0).r, texelFetch(uH, ivec2(i0.x, y2), 0).r,
+               texelFetch(uH, ivec2(i0.x + 1, y2), 0).r, texelFetch(uH, ivec2(x2, y2), 0).r);
+vec4 rowVals = vec4(crVal(r0, ft.x), crVal(r1, ft.x), crVal(r2, ft.x), crVal(r3, ft.x));
+vec4 rowDers = vec4(crDer(r0, ft.x), crDer(r1, ft.x), crDer(r2, ft.x), crDer(r3, ft.x));
+float hCR = crVal(rowVals, ft.y);
+float dhdx = crVal(rowDers, ft.y) / uGrid.z;
+float dhdz = crDer(rowVals, ft.y) / uGrid.z;
+vec2 bf = ft * ft * (3.0 - 2.0 * ft);
+vec4 sH = mix(mix(c00, c10, bf.x), mix(c01, c11, bf.x), bf.y);
+float hMin = min(min(c00.r, c10.r), min(c01.r, c11.r));
+float hMax = max(max(c00.r, c10.r), max(c01.r, c11.r));
+// Clamp spline overshoot, keep the surface on/above the solid base, then
+// add +-1.5 cm of organic micro-relief where the sand is deep enough to
+// carry it (visual only; CPU heightfield and digging are unchanged).
+float sandY = clamp(hCR, hMin - 0.03, hMax + 0.03);
+sandY = max(sandY, sH.g - 0.015);
+float micro = (sandNoise(position.xz * 1.35 + 4.7) - 0.5) * 0.03
+            + (sandNoise(position.xz * 3.1 + 9.2) - 0.5) * 0.012;
+sandY += micro * clamp((sH.r - sH.g) / 0.25, 0.0, 1.0);
+vec3 objectNormal = normalize(vec3(-dhdx, 1.0, -dhdz));
 vNW = objectNormal;
 vDepth = sH.r - sH.g;
-vCliff = cliffAt(cc, sH.g, tsz);
+vCliff = cliffAt(ivec2(round(cp)), sH.g, tsz);
 vPlot = sH.a;
 vDug = clamp((sH.b - sH.r) * 6.0, 0.0, 1.0);
 `;
 const SAND_VERT_BEGIN = `
-vec3 transformed = vec3(position.x, sH.r, position.z);
+vec3 transformed = vec3(position.x, sandY, position.z);
 vW = (modelMatrix * vec4(transformed, 1.0)).xyz;
 `;
 const SAND_VERT_HEAD_DEPTH = `
@@ -820,12 +880,40 @@ float cliffAt(ivec2 cc, float b, ivec2 tsz) {
   float m = max(max(abs(b - bL), abs(b - bR)), max(abs(b - bD), abs(b - bU)));
   return step(0.3, m);
 }
+float sandHash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float sandNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = sandHash(i), b = sandHash(i + vec2(1.0, 0.0));
+  float c = sandHash(i + vec2(0.0, 1.0)), d = sandHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+vec4 sandBilinear(vec2 cp, ivec2 tsz) {
+  cp = clamp(cp, vec2(0.0), vec2(tsz) - 1.0);
+  ivec2 i0 = ivec2(min(floor(cp), vec2(tsz) - 2.0));
+  vec2 ft = cp - vec2(i0);
+  vec2 bf = ft * ft * (3.0 - 2.0 * ft);
+  vec4 c00 = texelFetch(uH, i0, 0);
+  vec4 c10 = texelFetch(uH, ivec2(i0.x + 1, i0.y), 0);
+  vec4 c01 = texelFetch(uH, ivec2(i0.x, i0.y + 1), 0);
+  vec4 c11 = texelFetch(uH, ivec2(i0.x + 1, i0.y + 1), 0);
+  return mix(mix(c00, c10, bf.x), mix(c01, c11, bf.x), bf.y);
+}
 `;
 const SAND_VERT_BEGIN_DEPTH = `
-vec4 sH = texelFetch(uH, ivec2(aCell), 0);
-vDepth = sH.a > 0.5 ? sH.r - sH.g : 1.0;
-vCliff = cliffAt(ivec2(aCell), sH.g, textureSize(uH, 0));
-vec3 transformed = vec3(position.x, sH.r, position.z);
+ivec2 tsz = textureSize(uH, 0);
+vec4 sH = sandBilinear(aCell, tsz);
+vDepth = sH.r - sH.g;
+vCliff = cliffAt(ivec2(round(clamp(aCell, vec2(0.0), vec2(tsz) - 1.0))), sH.g, tsz);
+float sandY = max(sH.r, sH.g - 0.015);
+float micro = (sandNoise(position.xz * 1.35 + 4.7) - 0.5) * 0.03
+            + (sandNoise(position.xz * 3.1 + 9.2) - 0.5) * 0.012;
+sandY += micro * clamp((sH.r - sH.g) / 0.25, 0.0, 1.0);
+vec3 transformed = vec3(position.x, sandY, position.z);
 vW = (modelMatrix * vec4(transformed, 1.0)).xyz;
 `;
 const SAND_FRAG_HEAD = `
@@ -849,17 +937,43 @@ varying vec3 vNW;
 varying float vCliff;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float sandNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = h21(i), b = h21(i + vec2(1.0, 0.0));
+  float c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 `;
 const SAND_FRAG_DISCARD = `
 if (vCliff > 0.001) {
   vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
   if (abs(fn.y) < 0.5) discard;
 }
-float thin = smoothstep(0.004, 0.045, vDepth);
-if (vPlot > 0.5 && thin < ign(gl_FragCoord.xy)) discard;
+// Organic edge feather (#17): thin sand does not end on the rectangular
+// plot contour or on a fixed depth line where it meets the asphalt. The
+// effective depth is perturbed by two scales of world-space noise, so
+// spilled sand thins out in irregular tongues over roughly 1-3 m, and
+// the lot boundary itself is noise-warped by about +-1.3 m. Inside the
+// lot the feather is a screen-door blend into the asphalt below;
+// outside the lot nothing is discarded (the mesh is the ground there),
+// thin/scraped areas shade as packed earth instead of see-through holes.
+float nBig = sandNoise(vW.xz * 0.42 + 1.3);
+float nMid = sandNoise(vW.xz * 1.9 + 7.1);
+float nGx = sandNoise(vW.xz * 1.9 + vec2(0.45, 0.0) + 7.1) - nMid;
+float nGz = sandNoise(vW.xz * 1.9 + vec2(0.0, 0.45) + 7.1) - nMid;
+float featherDepth = vDepth + (nBig - 0.5) * 0.075 + (nMid - 0.5) * 0.03;
+float thinK = smoothstep(0.0, 0.09, featherDepth);
+vec2 lotQ = abs(vW.xz - vec2(${((LOT.x0 + LOT.x1) / 2).toFixed(1)}, ${((LOT.z0 + LOT.z1) / 2).toFixed(1)}))
+          - vec2(${((LOT.x1 - LOT.x0) / 2).toFixed(1)}, ${((LOT.z1 - LOT.z0) / 2).toFixed(1)});
+float lotD = length(max(lotQ, vec2(0.0))) + min(max(lotQ.x, lotQ.y), 0.0)
+           + (nBig - 0.5) * 2.6;
+float inLotK = 1.0 - smoothstep(-0.5, 1.8, lotD);
+float coverK = mix(1.0, thinK, inLotK);
+if (coverK < ign(gl_FragCoord.xy)) discard;
 `;
 const SAND_FRAG_ALBEDO = `
-vec2 suv = vec2(vW.x, -vW.z);
+vec2 suv = vec2(vW.x, -vW.z) + (vec2(nBig, nMid) - 0.5) * 0.55;
 vec3 rip = texture2D(uRipple, suv * 0.22).rgb;
 vec3 rip2 = texture2D(uRipple, suv * 0.053 + 0.37).rgb;
 vec3 loo = texture2D(uLoose, suv * 0.45).rgb;
@@ -869,6 +983,10 @@ vec3 dug = uTintB * (0.5 + 0.7 * dot(loo, vec3(0.333))) * 0.85;
 float dugK = smoothstep(0.0, 1.0, vDug);
 vec3 sandCol = mix(dune, dug, dugK);
 sandCol *= 1.0 - 0.12 * dugK * smoothstep(0.1, 1.2, vDepth);
+sandCol *= (0.93 + 0.14 * nBig) * (0.96 + 0.08 * nMid);
+vec3 earth = uTintB * 0.52 * (0.75 + 0.5 * nMid);
+float groundK = mix(thinK, 1.0, inLotK);
+sandCol = mix(earth, sandCol, groundK);
 float rd = length(vW.xz - uRing.xy);
 float near = (1.0 - smoothstep(0.12, 0.4, abs(vW.y - uRingY))) * smoothstep(0.35, 0.7, normalize(vNW).y);
 float ring = (1.0 - smoothstep(0.012, 0.03, abs(rd - uRing.z))) * uRing.w * near;
@@ -879,11 +997,16 @@ diffuseColor.rgb = sandCol;
 const SAND_FRAG_NORMAL = `
 {
   vec3 Nw = normalize(vNW);
+  vec3 T = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x);
+  vec3 B = normalize(cross(Nw, T));
+  // Mid-scale organic normal perturbation, stronger on mound faces:
+  // breaks any straight cell-aligned shading lines left by the grid.
+  float slopeK = clamp(1.0 - Nw.y, 0.0, 1.0);
+  Nw = normalize(Nw + (T * nGx + B * nGz) * (0.55 + 1.15 * slopeK)
+                     * (0.35 + 0.65 * groundK));
   vec3 nR = texture2D(uRippleN, suv * 0.22).xyz * 2.0 - 1.0;
   vec3 nL = texture2D(uLooseN, suv * 0.45).xyz * 2.0 - 1.0;
   vec3 nt = normalize(mix(nR * vec3(1.15, 1.15, 1.0), nL * vec3(0.9, 0.9, 1.0), dugK));
-  vec3 T = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x);
-  vec3 B = normalize(cross(Nw, T));
   vec3 nW = normalize(T * nt.x + B * nt.y + Nw * nt.z);
   normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
 }
@@ -932,19 +1055,22 @@ class SandView {
       uSparkle: { value: 1 }
     };
     const u = this.uniforms;
-    const pos = new Float32Array(nx * nz * 3);
-    const cellA = new Float32Array(nx * nz * 2);
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-      const k = j * nx + i;
-      pos[k * 3] = field.x0 + i * field.cell;
+    // 2x render subdivision (0.25 m verts over the 0.5 m CPU cells):
+    // ~71k verts / ~141k tris, same fragment cost, no smaller CPU cells.
+    const SUB = 2, rx = (nx - 1) * SUB + 1, rz = (nz - 1) * SUB + 1;
+    const pos = new Float32Array(rx * rz * 3);
+    const cellA = new Float32Array(rx * rz * 2);
+    for (let j = 0; j < rz; j++) for (let i = 0; i < rx; i++) {
+      const k = j * rx + i;
+      pos[k * 3] = field.x0 + (i / SUB) * field.cell;
       pos[k * 3 + 1] = 0;
-      pos[k * 3 + 2] = field.z0 + j * field.cell;
-      cellA[k * 2] = i; cellA[k * 2 + 1] = j;
+      pos[k * 3 + 2] = field.z0 + (j / SUB) * field.cell;
+      cellA[k * 2] = i / SUB; cellA[k * 2 + 1] = j / SUB;
     }
-    const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
+    const idx = new Uint32Array((rx - 1) * (rz - 1) * 6);
     let t = 0;
-    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+    for (let j = 0; j < rz - 1; j++) for (let i = 0; i < rx - 1; i++) {
+      const a = j * rx + i, b = a + 1, c = a + rx, d = c + 1;
       if ((i + j) & 1) { idx[t++] = a; idx[t++] = c; idx[t++] = b; idx[t++] = b; idx[t++] = c; idx[t++] = d; }
       else { idx[t++] = a; idx[t++] = c; idx[t++] = d; idx[t++] = a; idx[t++] = d; idx[t++] = b; }
     }
@@ -968,7 +1094,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v3';
+    this.material.customProgramCacheKey = () => 'sand-v4';
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
@@ -977,7 +1103,7 @@ class SandView {
         '#include <clipping_planes_fragment>',
         '#include <clipping_planes_fragment>\nif (vDepth < 0.01) discard;');
     };
-    depthMat.customProgramCacheKey = () => 'sand-depth-v3';
+    depthMat.customProgramCacheKey = () => 'sand-depth-v4';
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.customDepthMaterial = depthMat;
     this.mesh.receiveShadow = true;
