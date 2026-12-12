@@ -41,7 +41,7 @@ function updateHUD() {
   $('area-pct').textContent = pct.toFixed(1) + '%';
   $('area-kg').textContent = cachedProgress.removedKg.toFixed(1) + ' kg';
   const bag = BAGS[state.bag];
-  const load = Math.max(0, Math.min(state.loadKg, bag.capacity));
+  const load = Math.max(0, Math.min(displayLoadKg(), bag.capacity)); // drains during sell animation
   $('bag-name').textContent = bag.name.toUpperCase();
   $('bag-kg').textContent = load.toFixed(1) + ' / ' + bag.capacity + ' kg';
   $('bag-value').textContent = '$' + (load * sellPrice()).toFixed(2);

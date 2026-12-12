@@ -872,6 +872,28 @@ function spawnInto(sys, point, n, toward) {
   }
 }
 function spawnParticles(point, n) { if (sandParticles) spawnInto(sandParticles, point, n, player.pos); }
+/* Ballistic stream (sell animation): grains leave `from` with exactly the
+   velocity that lands them on `to` after T seconds under the same gravity
+   updateParticles applies, plus a little jitter so it reads as a stream. */
+function spawnSandStream(from, to, n) {
+  if (!sandParticles) return;
+  const sys = sandParticles;
+  const arr = sys.points.geometry.attributes.position.array;
+  const T = 0.5 + Math.random() * 0.15;
+  let spawned = 0;
+  for (let i = 0; i < sys.data.length && spawned < n; i++) {
+    if (sys.data[i].life <= 0) {
+      sys.data[i].life = T + 0.05;
+      sys.data[i].vx = (to.x - from.x) / T + (Math.random() - 0.5) * 0.5;
+      sys.data[i].vy = (to.y - from.y + 0.5 * 9.8 * T * T) / T + (Math.random() - 0.5) * 0.5;
+      sys.data[i].vz = (to.z - from.z) / T + (Math.random() - 0.5) * 0.5;
+      arr[i * 3] = from.x + (Math.random() - 0.5) * 0.12;
+      arr[i * 3 + 1] = from.y + (Math.random() - 0.5) * 0.12;
+      arr[i * 3 + 2] = from.z + (Math.random() - 0.5) * 0.12;
+      spawned++;
+    }
+  }
+}
 function spawnGold(point, n) { if (goldParticles) spawnInto(goldParticles, point, n, null); }
 function updateParticles(dt) {
   for (const sys of [sandParticles, goldParticles]) {
