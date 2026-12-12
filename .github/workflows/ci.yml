@@ -49,12 +49,12 @@ jobs:
         run: |
           set -e
           missing=0
-          refs=$(grep -oE 'audio/[A-Za-z0-9._-]+' js/game.js | sort -u)
+          refs=$(grep -hoE 'audio/[A-Za-z0-9._-]+' js/*.js | sort -u)
           for a in $refs; do
             if [ -f "$a" ]; then
               echo "ok   $a"
             else
-              echo "::error file=js/game.js::missing audio asset: $a"
+              echo "::error::missing audio asset: $a"
               missing=1
             fi
           done
