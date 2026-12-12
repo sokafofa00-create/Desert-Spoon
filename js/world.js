@@ -413,27 +413,148 @@ function buildDecorations(stage) {
   for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
   (stage.decorations.palms || []).forEach(([x, z, s]) => makePalm(x, z, s));
   (stage.decorations.lamps || []).forEach(([x, z]) => makeLamp(x, z));
+  // Issue #18: palms inside the lot's north corners, so the hub yard reads
+  // as a planted work lot from spawn (rebuilt with the stage decor, so
+  // their colliders are cleaned up with the rest).
+  makePalm(-13.8, 3.6, 0.95);
+  makePalm(13.8, 3.6, 0.95);
 }
 
+/* ---------------- Lot props (Issue #18) ----------------
+   Functional hub-yard props with collision: contracts board, water tank,
+   sand carts and rock clusters (palms live in buildDecorations). Built
+   once in initScene like the hopper/terminal, so their colliders persist
+   across stage loads. Positions keep the spawn -> sand centre line and
+   the hopper/terminal fronts clear. */
+function makeContractsBoard(x, z) {
+  const g = new THREE.Group();
+  const wood = std({ color: 0x8a5f36, roughness: 0.9 });
+  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
+  [-1.15, 1.15].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 0.16), darkWood);
+    post.position.set(px, 1.25, 0); post.castShadow = true; g.add(post);
+  });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.6, 0.12), wood);
+  board.position.y = 1.55; board.castShadow = true; g.add(board);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.1, 0.7), darkWood);
+  roof.position.set(0, 2.48, -0.12); roof.rotation.x = 0.28; roof.castShadow = true; g.add(roof);
+  // the readable face looks north, toward spawn and the sand
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.55),
+    new THREE.MeshBasicMaterial({ map: signTexture('CONTRACTS', '#111827', '#facc15') }));
+  sign.position.set(0, 2.02, -0.07); sign.rotation.y = Math.PI; g.add(sign);
+  const noteMats = [0xfff7d6, 0xffffff, 0xffe9a8, 0xe0f2fe].map(c =>
+    std({ color: c, roughness: 0.95 }));
+  for (let i = 0; i < 8; i++) {
+    const note = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.34), noteMats[i % noteMats.length]);
+    note.position.set(-0.92 + (i % 4) * 0.61, 1.42 - Math.floor(i / 4) * 0.46, -0.07);
+    note.rotation.y = Math.PI;
+    note.rotation.z = (i % 3 - 1) * 0.05;
+    g.add(note);
+  }
+  g.position.set(x, 0.03, z);
+  scene.add(g);
+  addBoxCollider(x, z, 1.4, 0.3);
+}
+function makeWaterTank(x, z) {
+  const g = new THREE.Group();
+  const steel = std({ color: 0x7fb3c8, roughness: 0.45, metalness: 0.45 });
+  const dark = std({ color: 0x374151, roughness: 0.65, metalness: 0.4 });
+  [[-0.75, -0.75], [0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.14), dark);
+    leg.position.set(lx, 0.45, lz); g.add(leg);
+  });
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1.9, 20), steel);
+  tank.position.y = 1.85; tank.castShadow = true; g.add(tank);
+  const lid = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.5, 20), dark);
+  lid.position.y = 3.05; lid.castShadow = true; g.add(lid);
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.1, 8), dark);
+  pipe.position.set(-0.95, 0.85, 0); g.add(pipe);
+  const tap = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.1), dark);
+  tap.position.set(-1.08, 0.38, 0); g.add(tap);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.55),
+    new THREE.MeshBasicMaterial({ map: signTexture('WATER', '#ffffff', '#1e6fd9') }));
+  sign.position.set(-1.06, 1.95, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
+  g.position.set(x, 0.03, z);
+  scene.add(g);
+  colliders.push({ x, z, r: 1.4 });
+}
+function makeCart(x, z, color) {
+  const g = new THREE.Group();
+  const bedMat = std({ color, roughness: 0.6, metalness: 0.3 });
+  const dark = std({ color: 0x1f2937, roughness: 0.8 });
+  const bed = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.42, 1.05), bedMat);
+  bed.position.y = 0.72; bed.castShadow = true; g.add(bed);
+  const sandLoad = new THREE.Mesh(new THREE.SphereGeometry(0.72, 12, 8),
+    std({ color: 0xe8c37a, roughness: 0.95 }));
+  sandLoad.scale.set(1.15, 0.42, 0.68); sandLoad.position.y = 0.95; g.add(sandLoad);
+  [[-0.62, -0.58], [0.62, -0.58], [-0.62, 0.58], [0.62, 0.58]].forEach(([wx, wz]) => {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 14), dark);
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.set(wx, 0.34, wz); wheel.castShadow = true; g.add(wheel);
+  });
+  [-0.34, 0.34].forEach(hz => {
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 0.07), dark);
+    handle.position.set(-1.25, 0.62, hz); handle.rotation.z = 0.18; g.add(handle);
+  });
+  g.position.set(x, 0.03, z);
+  scene.add(g);
+  addBoxCollider(x - 0.25, z, 1.35, 0.68); // bed + handles footprint
+}
+function makeRockCluster(x, z, s) {
+  const g = new THREE.Group();
+  const mats = [0x9a7b5f, 0x87705c, 0xa89070].map(c => std({ color: c, roughness: 1 }));
+  [[0, 0, 0.72], [0.62, 0.28, 0.48], [-0.55, 0.34, 0.42], [0.18, -0.52, 0.38]].forEach(([rx, rz, r], i) => {
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mats[i % mats.length]);
+    rock.position.set(rx, r * 0.52, rz);
+    rock.scale.y = 0.72;
+    rock.rotation.set(i * 0.7, i * 1.3, i * 0.4);
+    rock.castShadow = true; rock.receiveShadow = true;
+    g.add(rock);
+  });
+  g.position.set(x, 0.03, z);
+  g.scale.setScalar(s || 1);
+  scene.add(g);
+  colliders.push({ x, z, r: 1.05 * (s || 1) });
+}
+function makeLotProps() {
+  makeContractsBoard(-5, 16.6);
+  makeWaterTank(12.6, 13.2);
+  makeCart(-12.3, 10.5, 0xd97706);
+  makeCart(5.8, 16.7, 0x2563eb);
+  makeRockCluster(-13.6, 6.4, 1);
+  makeRockCluster(13.9, 8.4, 0.9);
+  makeRockCluster(-9, 17.1, 0.8);
+  makeRockCluster(-3.6, 3.1, 0.75);
+}
+
+/* Horizon closure (Issue #18): an extended desert floor under and beyond
+   the sand field, plus two overlapping dune rings, so no sky-coloured
+   void or world edge shows behind the field from any reachable point.
+   The floor disc reaches past the fog far plane (190 m), so its own edge
+   is fully fogged out; it shares duneMat so stage palettes recolour it
+   with the dunes. Ring placement is seeded — the old Math.random dunes
+   could leave a gap on the horizon. */
 function makeDunes() {
   const mat = std({ color: 0xd9b380, roughness: 0.95 });
   duneMat = mat;
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2 + 0.3;
-    const r = 58 + Math.random() * 26;
-    const dune = new THREE.Mesh(new THREE.SphereGeometry(16 + Math.random() * 14, 20, 12), mat);
-    dune.scale.y = 0.2 + Math.random() * 0.12;
-    dune.position.set(Math.cos(a) * r, -1, Math.sin(a) * r);
-    scene.add(dune);
-  }
-  for (let i = 0; i < 6; i++) {
-    const a = Math.PI * (0.15 + i * 0.14);
-    const r = 44 + Math.random() * 8;
-    const dune = new THREE.Mesh(new THREE.SphereGeometry(12 + Math.random() * 6, 18, 10), mat);
-    dune.scale.y = 0.24;
-    dune.position.set(Math.cos(a) * r, -1, Math.sin(a) * r);
-    scene.add(dune);
-  }
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), mat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.08; // just under the field base (0.02), no z-fight
+  scene.add(floor);
+  const rand = mulberry32(1818);
+  const ring = (count, rMin, rMax, sMin, sMax, y) => {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rand() * 0.08;
+      const r = rMin + rand() * (rMax - rMin);
+      const s = sMin + rand() * (sMax - sMin);
+      const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), mat);
+      dune.scale.y = 0.26 + rand() * 0.14;
+      dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      scene.add(dune);
+    }
+  };
+  ring(24, 54, 68, 16, 23, -1.2);  // near ridge: diameters overlap the spacing
+  ring(16, 86, 104, 20, 30, -1.6); // far ridge behind it, into the fog
 }
 
 function makeSandstorm() {
@@ -514,11 +635,25 @@ function initScene() {
   lot.position.set(0, 0.05, 10);
   lot.receiveShadow = true;
   scene.add(lot);
-  const curb = new THREE.Mesh(new THREE.BoxGeometry(30.6, 0.18, 0.5),
-    std({ color: 0x9ca3af, roughness: 0.9 }));
-  curb.position.set(0, 0.09, 1.8); curb.receiveShadow = true; scene.add(curb);
+  // Issue #18: the old plain grey curb slab on the lot's north edge read
+  // as a mysterious flat slab from the sand valley. It is now a wooden
+  // boardwalk threshold — segmented planks with a centre step down to
+  // the sand — so the lot/sand boundary is a readable element.
+  const plankMats = [0x9a6b3f, 0x8a5f36, 0xa87948].map(c =>
+    std({ color: c, roughness: 0.9 }));
+  for (let i = 0; i < 15; i++) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.14, 0.95),
+      plankMats[i % plankMats.length]);
+    plank.position.set(-14 + i * 2, 0.1, 1.75);
+    plank.receiveShadow = true; plank.castShadow = true;
+    scene.add(plank);
+  }
+  const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, 0.7),
+    std({ color: 0x6b4423, roughness: 0.9 }));
+  step.position.set(0, 0.05, 1.02); step.receiveShadow = true; scene.add(step);
 
-  makeHopper(); makeTerminal(); makeGate(); makeFences(); makeDunes(); makeSandstorm(); makeClouds();
+  makeHopper(); makeTerminal(); makeGate(); makeFences(); makeLotProps();
+  makeDunes(); makeSandstorm(); makeClouds();
   buildDecorations(currentStage);
   initParticles();
   buildHandTool();
