@@ -57,11 +57,14 @@ const hud = $('hud'), promptEl = $('prompt'), toastsEl = $('toasts');
 const crosshair = $('crosshair');
 
 
-/* The sand field geometry. Lives here (not in js/sand.js) because STAGES
-   below references it and core.js loads first — defining it in sand.js
-      broke boot with a temporal-dead-zone error (FIELD uninitialized when
-         the STAGES literal evaluates). */
-const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32};
+/* Field + lot geometry. Defined here, before STAGES, because core.js loads
+   first and the stage entries reference FIELD at definition time (a const
+   in sand.js would still be in its temporal dead zone — that was a real
+   startup crash after the step-zero split; FIELD fix merged via PR #47,
+   LOT rides with the Phase 2 sell hub). */
+const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
+const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+
 /* ---------------- Stages as data (Issue #15) ----------------
    Every stage is one entry here: identity, bounds, sand layout + amount,
    palette, sell price, gate, decorations, treasures and unlock rule.
@@ -228,8 +231,8 @@ document.addEventListener('keydown', e => {
   if (!started || paused) return; // no interaction before starting or while paused
   if (e.key === 'e' || e.key === 'E') {
     if (shopOpen) closeShop();
-    else if (nearTerminal()) openShop();
-    else if (nearHopper()) sellLoad();
+    else if (hubTarget() === 'terminal') openShop();
+    else if (hubTarget() === 'hopper') sellLoad();
   }
   if (e.key === 'm' || e.key === 'M') toggleMute();
   if (e.key === 'Escape' && shopOpen) closeShop();
@@ -277,7 +280,7 @@ function initTouch() {
   $('btn-dig').addEventListener('touchend', e => { e.preventDefault(); digHeld = false; }, { passive: false });
   $('btn-act').addEventListener('touchstart', e => {
     e.preventDefault();
-    if (nearHopper()) sellLoad(); else if (nearTerminal()) openShop();
+    if (hubTarget() === 'hopper') sellLoad(); else if (hubTarget() === 'terminal') openShop();
   }, { passive: false });
   $('btn-shop').addEventListener('touchstart', e => { e.preventDefault(); openShop(); }, { passive: false });
 }
@@ -296,6 +299,16 @@ function moveStick(t, zone, knob) {
 function dist2d(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
 function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < 3.4; }
 function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z) < 3.2; }
+/* Phase 2 hub: the two fronts are close, so E / tap / prompt all resolve
+   to whichever building the player is actually nearest to. */
+function hubTarget() {
+  const dh = dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z);
+  const dt2 = dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z);
+  if (dh < 3.4 && dh <= dt2) return 'hopper';
+  if (dt2 < 3.2) return 'terminal';
+  if (dh < 3.4) return 'hopper';
+  return null;
+}
 function onLot(x, z) { return lotMask(x, z) > 0.5; }
 function aimField() {
   const eye = new THREE.Vector3(player.pos.x, eyeY(), player.pos.z);
@@ -410,7 +423,8 @@ function sellLoad() {
   state.loadKg = 0;
   addXp(kg);
   sfx.sell();
-  spawnGold(new THREE.Vector3(hopperPos.x, 1.6, hopperPos.z + 1.6), 22);
+  spawnGold(new THREE.Vector3(hopperPos.x, 2.2, hopperPos.z + 1.7), 22);
+  if (typeof hubFx !== 'undefined' && hubFx.onSell) hubFx.onSell(kg, cash);
   spawnFloater('+$' + cash.toFixed(2), 'big');
   shakeT = Math.max(shakeT, 0.4);
   toast('Sold ' + kg.toFixed(1) + ' kg for $' + cash.toFixed(2));
@@ -687,14 +701,15 @@ function animate() {
 
   // context prompt + crosshair
   crosshair.classList.toggle('dig', !!hit && !full);
-  if (nearHopper()) {
+  const hubT = hubTarget();
+  if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
       ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
       : 'Bag is empty — go dig some sand!');
-  } else if (nearTerminal()) {
-    setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Supply Terminal</b>' : 'Press <b>E</b> to open the <b>Supply Terminal</b>');
+  } else if (hubT === 'terminal') {
+    setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
   } else if (hit && full) {
-    setPrompt('Bag full! Walk to the yellow <b>Hopper</b> to sell.');
+    setPrompt('Bag full! Walk to the <b>SAND HUB</b> hopper to sell.');
   } else if (hit) {
     setPrompt(isTouch ? 'Hold <b>DIG</b> to dig' : 'Hold <b>mouse</b> to dig');
   } else if (onLot(player.pos.x, player.pos.z)) {
@@ -704,10 +719,10 @@ function animate() {
   }
   // touch action buttons — touch devices only, never on desktop
   if (isTouch) {
-    if (nearHopper()) {
+    if (hubT === 'hopper') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELL';
       $('btn-shop').style.display = 'none';
-    } else if (nearTerminal()) {
+    } else if (hubT === 'terminal') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SHOP';
       $('btn-shop').style.display = 'flex';
     } else {
@@ -722,6 +737,7 @@ function animate() {
   if (Math.abs(state.money - displayedMoney) < 0.01) displayedMoney = state.money;
 
   updateParticles(dt);
+  if (typeof updateHub === 'function') updateHub();
   updateHUD();
   if (sandView) sandView.uniforms.uTime.value = performance.now() * 0.001;
   if (postFX) postFX.render(scene, camera);
@@ -818,7 +834,7 @@ async function boot() {
     animate();
     if (new URLSearchParams(window.location.search).get('debug') === '1') {
     window.__DS = {
-      version: '0.5-phase1-stages',
+      version: '0.6-phase2-hub',
       get state() { return state; },
       get started() { return started; },
       get isTouch() { return isTouch; },
@@ -868,6 +884,9 @@ async function boot() {
       get stageComplete() { return state.stageComplete; },
       get gateOpen() { return gateOpen; },
       colliders: () => ({ circles: colliders.length, boxes: boxColliders.length, fencePanels: fencePanelCount }),
+      hub: () => ({ hopper: { x: hopperPos.x, z: hopperPos.z }, terminal: { x: terminalPos.x, z: terminalPos.z },
+        target: hubTarget(), scaleText: hubState.scaleText, lampOn: hubState.lampOn,
+        mouth: { x: hubFx.hopperMouth.x, y: hubFx.hopperMouth.y, z: hubFx.hopperMouth.z } }),
       get progress() { return { pct: cachedProgress.pct, removedKg: cachedProgress.removedKg }; },
       plotStats: () => {
         let nonPlot = 0;

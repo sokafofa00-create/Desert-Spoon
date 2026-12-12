@@ -131,8 +131,24 @@ class PostFX {
 /* ---------------- Three.js scene ---------------- */
 let renderer, scene, camera, postFX, sandView, field;
 let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
-let hopperPos = new THREE.Vector3(10, 0, 4);
-let terminalPos = new THREE.Vector3(-10, 0, 4);
+/* Phase 2 central hub (Issue #19): hopper + shop stall flank the spawn ->
+   sand path at the lot centre (0, 10), fronts facing spawn (south, +z),
+   so selling and shopping are one short stop instead of two corners. */
+let hopperPos = new THREE.Vector3(3.6, 0, 10);
+let terminalPos = new THREE.Vector3(-3.6, 0, 10);
+/* Integration points for the rest of Phase 2: برين's sell animation streams
+   sand to hubFx.hopperMouth and can hook hubFx.onSell(kg, cash); هيرو's hub
+   detail can extend hubFx.group. updateHub() (below) drives the scale,
+   status lamp and tank fill from game state every frame. */
+const hubFx = {
+  group: null,
+  hopperMouth: new THREE.Vector3(3.6, 3.15, 10),
+  onSell: null // optional callback(kg, cash), set by the sell-animation task
+};
+const hubState = {
+  scaleCanvas: null, scaleCtx: null, scaleTex: null, scaleText: '',
+  lampMat: null, tankFill: null, lampOn: null
+};
 let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data by loadStage)
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, duneMat = null, decorGroup = null;
@@ -213,63 +229,327 @@ function makePalm(x, z, scale) {
   colliders.push({ x, z, r: 0.5, decor: true });
 }
 
+/* Digital scale readout on the hopper front: live bag kg + value at the
+   active stage price. Redrawn by updateHub() only when the text changes. */
+function makeScaleDisplay() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  hubState.scaleCanvas = c;
+  hubState.scaleCtx = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  hubState.scaleTex = tex;
+  hubState.scaleText = '';
+  return tex;
+}
+function drawScale(kg, cash) {
+  const g = hubState.scaleCtx; if (!g) return;
+  g.fillStyle = '#0b1220'; g.fillRect(0, 0, 256, 128);
+  g.strokeStyle = '#facc15'; g.lineWidth = 6; g.strokeRect(4, 4, 248, 120);
+  g.fillStyle = '#4ade80'; g.textAlign = 'center';
+  g.font = '900 44px Trebuchet MS, sans-serif';
+  g.fillText(kg.toFixed(1) + ' kg', 128, 54);
+  g.fillStyle = '#facc15';
+  g.fillText('$' + cash.toFixed(2), 128, 106);
+  hubState.scaleTex.needsUpdate = true;
+}
+
+/* Hopper redesign (Issue #19): open funnel with a dark mouth and grate,
+   digital kg/$ scale, a tank window that fills as sand is sold, a status
+   lamp (green = bag has sand to sell), sacks, and a two-sided sign. */
 function makeHopper() {
   const g = new THREE.Group();
   const yellow = std({ color: 0xeab308, roughness: 0.5, metalness: 0.35 });
-  const grey = std({ color: 0x6b7280, roughness: 0.6, metalness: 0.5 });
-  const dark = std({ color: 0x374151, roughness: 0.7, metalness: 0.3 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.9, 2.3), yellow);
-  body.position.y = 1.55; body.castShadow = true; g.add(body);
-  const funnel = new THREE.Mesh(new THREE.ConeGeometry(1.8, 1.6, 4), grey);
-  funnel.position.y = 3.3; funnel.rotation.y = Math.PI / 4; funnel.castShadow = true; g.add(funnel);
-  const rim = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.28, 2.6), dark);
-  rim.position.y = 2.6; g.add(rim);
-  const chute = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.7), grey);
-  chute.position.set(0, 1.0, 1.35); chute.rotation.x = 0.3; g.add(chute);
+  const grey = std({ color: 0x6b7280, roughness: 0.55, metalness: 0.55 });
+  const dark = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
+  // tank body
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.0, 2.3), yellow);
+  body.position.y = 1.45; body.castShadow = true; g.add(body);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(3.06, 0.22, 2.36), dark);
+  band.position.y = 2.32; g.add(band);
+  // open funnel: truncated cone shell, dark mouth disc, grate bars
+  const funnel = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.75, 0.55, 1.15, 4, 1, true),
+    std({ color: 0x9ca3af, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }));
+  funnel.position.y = 3.0; funnel.rotation.y = Math.PI / 4; funnel.castShadow = true; g.add(funnel);
+  const mouth = new THREE.Mesh(new THREE.CircleGeometry(1.18, 4),
+    new THREE.MeshBasicMaterial({ color: 0x0a0a0a }));
+  mouth.rotation.x = -Math.PI / 2; mouth.rotation.z = Math.PI / 4;
+  mouth.position.y = 3.52; g.add(mouth);
+  for (let i = -2; i <= 2; i++) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.3 - Math.abs(i) * 0.42, 0.05, 0.09), dark);
+    bar.position.set(0, 3.56, i * 0.42); g.add(bar);
+  }
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.16, 2.62), dark);
+  rim.position.y = 3.6; rim.castShadow = true; g.add(rim);
+  const rimHole = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.18, 2.3),
+    new THREE.MeshBasicMaterial({ color: 0x0a0a0a }));
+  rimHole.position.y = 3.6; g.add(rimHole);
+  // legs + chute
   [[-1.25, -0.9], [1.25, -0.9], [-1.25, 0.9], [1.25, 0.9]].forEach(([lx, lz]) => {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.8, 0.24), dark);
-    leg.position.set(lx, 0.4, lz); g.add(leg);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.55, 0.24), dark);
+    leg.position.set(lx, 0.27, lz); g.add(leg);
   });
+  const chute = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.7), grey);
+  chute.position.set(-0.85, 0.85, 1.3); chute.rotation.x = 0.35; g.add(chute);
+  // tank fill window (front): frame + sand level driven by updateHub()
+  const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.5, 0.08), dark);
+  winFrame.position.set(1.05, 1.35, 1.16); g.add(winFrame);
+  const fill = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.34, 0.05),
+    std({ color: 0xe8c37a, roughness: 0.95 }));
+  fill.position.set(1.05, 0.68, 1.19); g.add(fill);
+  hubState.tankFill = fill;
+  // digital scale (front, left of the window)
+  const scale = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75),
+    new THREE.MeshBasicMaterial({ map: makeScaleDisplay() }));
+  scale.position.set(-0.55, 1.95, 1.16); g.add(scale);
+  // status lamp on a short pole: green when the bag holds sand
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 8), dark);
+  pole.position.set(1.35, 2.75, 1.0); g.add(pole);
+  hubState.lampMat = std({ color: 0x374151, roughness: 0.4, emissive: 0xf59e0b, emissiveIntensity: 1.2 });
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), hubState.lampMat);
+  lamp.position.set(1.35, 3.18, 1.0); g.add(lamp);
+  // filled sacks beside the chute
   const sackMat = std({ color: 0xd9a066, roughness: 0.95 });
   for (let i = 0; i < 3; i++) {
     const sack = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), sackMat);
     sack.scale.set(1, 0.75, 1);
-    sack.position.set(2.1 + (i % 2) * 0.7, 0.38, -0.6 + i * 0.7);
+    sack.position.set(-1.9 + (i % 2) * 0.75, 0.38, 1.15 + Math.floor(i / 2) * 0.75);
     sack.castShadow = true;
     g.add(sack);
   }
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2),
-    new THREE.MeshBasicMaterial({ map: signTexture('SAND DEPOSIT', '#111827', '#facc15') }));
-  sign.position.set(0, 2.0, 1.16); g.add(sign);
+  // two-sided sign (readable from spawn and from the sand)
+  const signMat = new THREE.MeshBasicMaterial({ map: signTexture('SELL SAND', '#111827', '#facc15') });
+  const signF = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
+  signF.position.set(0, 1.05, 1.16); g.add(signF);
+  const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
+  signB.position.set(0, 1.6, -1.16); signB.rotation.y = Math.PI; g.add(signB);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
   scene.add(g);
-  addBoxCollider(hopperPos.x, hopperPos.z + 0.15, 1.65, 1.35); // body + chute footprint
+  addBoxCollider(hopperPos.x, hopperPos.z + 0.15, 1.65, 1.4); // body + chute footprint
 }
 
+/* Mini display models for the shop shelves (readable silhouettes, no text). */
+function miniTool(id) {
+  const g = new THREE.Group();
+  const silver = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8 });
+  const green = std({ color: 0x22c55e, roughness: 0.5 });
+  const wood = std({ color: 0x8a5f36, roughness: 0.85 });
+  if (id === 'spoon') {
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.85, 8), silver);
+    h.position.y = 0.42; g.add(h);
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), silver);
+    bowl.scale.set(1, 0.45, 1.35); bowl.position.y = 0.95; g.add(bowl);
+  } else if (id === 'trowel') {
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 8), green);
+    h.position.y = 0.25; g.add(h);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.55, 4), silver);
+    blade.scale.z = 0.35; blade.position.y = 0.78; g.add(blade);
+  } else { // shovel
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.95, 8), wood);
+    h.position.y = 0.48; g.add(h);
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.24, 0.5, 4),
+      std({ color: 0x16a34a, roughness: 0.5 }));
+    blade.scale.z = 0.45; blade.position.y = 1.18; g.add(blade);
+  }
+  return g;
+}
+function miniBag(scale) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10),
+    std({ color: 0xd9a066, roughness: 0.95 }));
+  body.scale.set(1, 1.1, 0.85); body.position.y = 0.37; g.add(body);
+  const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.18, 8),
+    std({ color: 0x8a5f36, roughness: 0.9 }));
+  tie.position.y = 0.8; g.add(tie);
+  g.scale.setScalar(scale || 1);
+  return g;
+}
+/* Price board canvas: the real catalog, so prices can never drift. */
+function priceBoardTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1e293b'; g.fillRect(0, 0, 256, 320);
+  g.strokeStyle = '#facc15'; g.lineWidth = 6; g.strokeRect(4, 4, 248, 312);
+  g.fillStyle = '#facc15'; g.textAlign = 'center';
+  g.font = '900 30px Trebuchet MS, sans-serif';
+  g.fillText('PRICES', 128, 42);
+  g.font = '700 21px Trebuchet MS, sans-serif'; g.textAlign = 'left';
+  const items = [...Object.values(TOOLS), ...Object.values(BAGS)].filter(i => i.price > 0);
+  items.forEach((it, i) => {
+    const y = 86 + i * 42;
+    g.fillStyle = '#f1f5f9'; g.fillText(it.name, 18, y);
+    g.fillStyle = '#4ade80'; g.textAlign = 'right';
+    g.fillText('$' + it.price, 238, y);
+    g.textAlign = 'left';
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
+/* Shop redesign (Issue #19): open stall — counter, shelves displaying the
+   actual tools and bags, striped canopy that stops below the lit sign,
+   and a price board with the real catalog prices. */
 function makeTerminal() {
   const g = new THREE.Group();
   const blue = std({ color: 0x1e6fd9, roughness: 0.55, metalness: 0.15 });
   const white = std({ color: 0xf1f5f9, roughness: 0.6 });
-  const dark = std({ color: 0x1e293b, roughness: 0.7 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.7, 2.4), blue);
-  body.position.y = 1.35; body.castShadow = true; g.add(body);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.22, 2.9), white);
-  roof.position.y = 2.85; roof.castShadow = true; g.add(roof);
-  const awning = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.0),
-    std({ map: stripeTexture('#ffffff', '#1e6fd9'), roughness: 0.8 }));
-  awning.position.set(0, 2.35, 1.45); awning.rotation.x = -0.5; g.add(awning);
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.9, 0.7), white);
-  counter.position.set(0, 0.45, 1.45); counter.castShadow = true; g.add(counter);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.4),
+  const wood = std({ color: 0x8a5f36, roughness: 0.85 });
+  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
+  // back wall + side cheeks (open front)
+  const back = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.6, 0.18), blue);
+  back.position.set(0, 1.3, -1.05); back.castShadow = true; g.add(back);
+  [-1.72, 1.72].forEach(px => {
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 2.2), blue);
+    cheek.position.set(px, 1.3, 0); cheek.castShadow = true; g.add(cheek);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.3, 0.16), darkWood);
+    post.position.set(px, 1.65, 1.15); post.castShadow = true; g.add(post);
+  });
+  // counter
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.95, 0.65), white);
+  counter.position.set(0, 0.48, 1.0); counter.castShadow = true; g.add(counter);
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.66, 0.09, 0.8), wood);
+  counterTop.position.set(0, 1.0, 1.0); g.add(counterTop);
+  // shelves with the actual catalog on display
+  [1.55, 2.15].forEach(sy => {
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.08, 0.55), wood);
+    shelf.position.set(0, sy, -0.72); g.add(shelf);
+  });
+  const spoon = miniTool('spoon'); spoon.position.set(-1.25, 1.59, -0.72); g.add(spoon);
+  const trowel = miniTool('trowel'); trowel.position.set(-0.45, 1.59, -0.72); g.add(trowel);
+  const shovel = miniTool('shovel'); shovel.position.set(0.35, 1.59, -0.72); shovel.scale.setScalar(0.8); g.add(shovel);
+  const bagS = miniBag(0.8); bagS.position.set(1.15, 1.59, -0.72); g.add(bagS);
+  const bagM = miniBag(1.15); bagM.position.set(-0.95, 2.19, -0.72); g.add(bagM);
+  const bagL = miniBag(1.45); bagL.position.set(0.15, 2.19, -0.72); g.add(bagL);
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
+  crate.position.set(1.2, 2.47, -0.72); crate.castShadow = true; g.add(crate);
+  // canopy: striped, front edge below the sign so it never hides it
+  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7),
+    std({ map: stripeTexture('#ffffff', '#1e6fd9'), roughness: 0.8, side: THREE.DoubleSide }));
+  canopy.position.set(0, 3.05, 0.55); canopy.rotation.x = -0.42; canopy.castShadow = true; g.add(canopy);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 2.5), darkWood);
+  roof.position.set(0, 3.32, -0.1); roof.castShadow = true; g.add(roof);
+  // lit sign above the canopy + price board on the counter front
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95),
     new THREE.MeshBasicMaterial({ map: signTexture('DESERT SUPPLY', '#ffffff', '#1e6fd9') }));
-  sign.position.set(0, 1.75, 1.22); g.add(sign);
-  const win = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.9),
-    std({ color: 0x0f172a, roughness: 0.25, metalness: 0.6 }));
-  win.position.set(1.72, 1.7, 0); win.rotation.y = Math.PI / 2; g.add(win);
+  sign.position.set(0, 3.95, 0.35); g.add(sign);
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.1), darkWood);
+  signBack.position.set(0, 3.95, 0.28); g.add(signBack);
+  [-1.4, 1.4].forEach(px => {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.75, 0.09), darkWood);
+    strut.position.set(px, 3.55, 0.3); g.add(strut);
+  });
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19),
+    new THREE.MeshBasicMaterial({ map: priceBoardTexture() }));
+  board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08; g.add(board);
   g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
-  addBoxCollider(terminalPos.x, terminalPos.z + 0.3, 1.75, 1.55); // body + counter footprint
+  addBoxCollider(terminalPos.x, terminalPos.z + 0.1, 1.85, 1.45); // stall + counter footprint
 }
+
+/* Central hub dressing (Issue #19): plaza pad, ground paths with arrows
+   from spawn to the hub and on to the sand, a SAND HUB gantry over the
+   centre path, and warm lamps. Pure dressing — no gameplay state. */
+function arrowTexture(label) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = 'rgba(250,204,21,0.92)';
+  g.beginPath();
+  g.moveTo(128, 18); g.lineTo(196, 118); g.lineTo(152, 118);
+  g.lineTo(152, 196); g.lineTo(104, 196); g.lineTo(104, 118); g.lineTo(60, 118);
+  g.closePath(); g.fill();
+  g.fillStyle = '#111827'; g.textAlign = 'center';
+  g.font = '900 40px Trebuchet MS, sans-serif';
+  g.fillText(label, 128, 240);
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+function groundArrow(x, z, rotY, label) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7),
+    new THREE.MeshBasicMaterial({ map: arrowTexture(label), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.rotation.z = rotY;
+  m.position.set(x, 0.09, z);
+  scene.add(m);
+}
+function makeHub() {
+  const g = new THREE.Group();
+  hubFx.group = g;
+  // plaza pad under both buildings + centre path
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(6.4, 36),
+    std({ color: 0x7a6a52, roughness: 0.95 }));
+  pad.rotation.x = -Math.PI / 2; pad.position.set(0, 0.07, 10);
+  pad.receiveShadow = true; g.add(pad);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(6.05, 6.4, 36),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+  ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.08, 10); g.add(ring);
+  const pathMat = std({ color: 0x8a7a5c, roughness: 0.95 });
+  const pathS = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 4.6), pathMat);
+  pathS.rotation.x = -Math.PI / 2; pathS.position.set(0, 0.075, 14.6);
+  pathS.receiveShadow = true; g.add(pathS);
+  const pathN = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 7.6), pathMat);
+  pathN.rotation.x = -Math.PI / 2; pathN.position.set(0, 0.075, 5.4);
+  pathN.receiveShadow = true; g.add(pathN);
+  scene.add(g);
+  // ground arrows: spawn -> hub, hub -> sand, and side cues to each front
+  groundArrow(0, 13.2, 0, 'HUB');
+  groundArrow(0, 6.4, 0, 'DIG');
+  groundArrow(1.9, 12.6, -Math.PI / 3.2, 'SELL');
+  groundArrow(-1.9, 12.6, Math.PI / 3.2, 'SHOP');
+  // gantry sign over the centre path (south entrance)
+  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
+  [-1.7, 1.7].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 4.4, 0.2), darkWood);
+    post.position.set(px, 2.2, 12.9); post.castShadow = true; scene.add(post);
+    colliders.push({ x: px, z: 12.9, r: 0.32 });
+  });
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.24, 0.24), darkWood);
+  beam.position.set(0, 4.35, 12.9); beam.castShadow = true; scene.add(beam);
+  const hubSignMat = new THREE.MeshBasicMaterial({ map: signTexture('SAND HUB', '#111827', '#facc15') });
+  const hsF = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
+  hsF.position.set(0, 3.75, 13.03); scene.add(hsF);
+  const hsB = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
+  hsB.position.set(0, 3.75, 12.77); hsB.rotation.y = Math.PI; scene.add(hsB);
+  // warm lamps flanking the plaza (emissive heads + two bounded lights)
+  [[-6.1, 13.4], [6.1, 13.4]].forEach(([lx, lz]) => {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8),
+      std({ color: 0x374151, roughness: 0.6, metalness: 0.5 }));
+    pole.position.set(lx, 1.8, lz); pole.castShadow = true; scene.add(pole);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10),
+      std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.6, roughness: 0.4 }));
+    head.position.set(lx, 3.75, lz); scene.add(head);
+    const light = new THREE.PointLight(0xffc766, 0.85, 13, 2);
+    light.position.set(lx, 3.7, lz); scene.add(light);
+    colliders.push({ x: lx, z: lz, r: 0.3 });
+  });
+}
+
+/* Per-frame hub readouts: scale text (redrawn on change only), status lamp
+   colour, tank fill level (cycles every 500 kg sold, derived from the
+   persisted totalRemoved so no save-schema change is needed). */
+function updateHub() {
+  if (!hubState.scaleCtx) return;
+  const kg = Math.max(0, state.loadKg);
+  const cash = kg * sellPrice();
+  const text = kg.toFixed(1) + '|' + cash.toFixed(2);
+  if (text !== hubState.scaleText) {
+    hubState.scaleText = text;
+    drawScale(kg, cash);
+  }
+  const on = kg > 0.01;
+  if (on !== hubState.lampOn && hubState.lampMat) {
+    hubState.lampOn = on;
+    hubState.lampMat.emissive.set(on ? 0x22c55e : 0xf59e0b);
+  }
+  if (hubState.tankFill) {
+    const frac = ((state.totalRemoved % 500) / 500);
+    const h = Math.max(0.02, frac);
+    hubState.tankFill.scale.y = h;
+    hubState.tankFill.position.y = 0.68 + (h - 1) * 0.67;
+  }
+}
+
 
 function makeGate() {
   const g = new THREE.Group();
@@ -652,7 +932,7 @@ function initScene() {
     std({ color: 0x6b4423, roughness: 0.9 }));
   step.position.set(0, 0.05, 1.02); step.receiveShadow = true; scene.add(step);
 
-  makeHopper(); makeTerminal(); makeGate(); makeFences(); makeLotProps();
+  makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
   makeDunes(); makeSandstorm(); makeClouds();
   buildDecorations(currentStage);
   initParticles();
