@@ -523,6 +523,175 @@ function makeHub() {
     light.position.set(lx, 3.7, lz); scene.add(light);
     colliders.push({ x: lx, z: lz, r: 0.3 });
   });
+  makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
+}
+
+/* Hub detail dressing (Phase 2, هيرو): crates/barrels flanking both
+   buildings, a striped awning over the hopper scale, A-frame SELL/SHOP
+   signs, potted cacti by the gantry, string lights from the gantry to
+   both roofs, a hopper vent pipe, spare bags and sand spills. Everything
+   hangs off hubFx.group (identity transform, world coords); solid props
+   register circle colliders like the gantry posts/lamps, overhead and
+   walk-over dressing does not. Pure dressing — no gameplay state. */
+function makeHubDetails() {
+  const g = hubFx.group; if (!g) return;
+  const wood = std({ color: 0x8a5f36, roughness: 0.85 });
+  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
+  const dark = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
+  const grey = std({ color: 0x6b7280, roughness: 0.55, metalness: 0.55 });
+  // thin cylinder between two points (awning struts, string-light wire)
+  const strut = (a, b, r, mat) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, dir.length(), 6), mat);
+    m.position.copy(a).addScaledVector(dir, 0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    g.add(m);
+  };
+  // stacked shipping crates with slat trim, one per building flank
+  const crateStack = (x, z, rotY) => {
+    const stack = new THREE.Group();
+    const crate = (s, y, ry) => {
+      const c = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), wood);
+      box.castShadow = true; c.add(box);
+      [-0.32, 0, 0.32].forEach(f => {
+        [1, -1].forEach(side => {
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(s + 0.04, s * 0.13, 0.04), darkWood);
+          slat.position.set(0, f * s, side * (s / 2 + 0.01)); c.add(slat);
+        });
+      });
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(s + 0.06, 0.07, s + 0.06), darkWood);
+      lid.position.y = s / 2 + 0.02; c.add(lid);
+      c.position.y = y; c.rotation.y = ry;
+      stack.add(c);
+    };
+    crate(0.95, 0.48, 0);
+    crate(0.78, 1.38, 0.38);
+    stack.position.set(x, 0.03, z); stack.rotation.y = rotY;
+    g.add(stack);
+    colliders.push({ x, z, r: 0.62 });
+  };
+  crateStack(5.85, 10.7, -0.15);  // hopper east flank
+  crateStack(-5.85, 10.7, 0.2);   // kiosk west flank
+  // oil drums with rim bands at the back corners
+  const barrel = (x, z, color) => {
+    const b = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.95, 14),
+      std({ color, roughness: 0.5, metalness: 0.45 }));
+    body.position.y = 0.48; body.castShadow = true; b.add(body);
+    [0.22, 0.74].forEach(y => {
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.07, 14), dark);
+      rim.position.y = y; b.add(rim);
+    });
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.04, 14), grey);
+    lid.position.y = 0.97; b.add(lid);
+    b.position.set(x, 0.03, z);
+    g.add(b);
+    colliders.push({ x, z, r: 0.42 });
+  };
+  barrel(5.85, 8.55, 0x6b7280); barrel(6.25, 9.45, 0xeab308);   // hopper NE corner
+  barrel(-5.85, 8.55, 0x1e6fd9); barrel(-6.25, 9.45, 0xf1f5f9); // kiosk NW corner
+  // striped awning over the hopper scale/sign, echoing the kiosk canopy
+  const awning = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 1.05),
+    std({ map: stripeTexture('#ffffff', '#eab308'), roughness: 0.8, side: THREE.DoubleSide }));
+  awning.position.set(hopperPos.x, 2.55, hopperPos.z + 1.62);
+  awning.rotation.x = -0.55; awning.castShadow = true; g.add(awning);
+  [-1.3, 1.3].forEach(dx => {
+    strut(new THREE.Vector3(hopperPos.x + dx, 2.15, hopperPos.z + 1.16),
+          new THREE.Vector3(hopperPos.x + dx, 2.16, hopperPos.z + 1.84), 0.03, dark);
+  });
+  // hopper vent pipe up the back-east corner, clamp bands + rain cap
+  const pipeX = hopperPos.x + 1.4, pipeZ = hopperPos.z - 1.2;
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 3.5, 10), grey);
+  pipe.position.set(pipeX, 2.15, pipeZ); pipe.castShadow = true; g.add(pipe);
+  [1.1, 2.7].forEach(y => {
+    const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.09, 10), dark);
+    clamp.position.set(pipeX, y, pipeZ); g.add(clamp);
+  });
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.22, 10), dark);
+  cap.position.set(pipeX, 4.02, pipeZ); g.add(cap);
+  // A-frame signs pointing spawn traffic at each front
+  const aFrame = (x, z, rotY, text, bg, fg) => {
+    const side = new THREE.Group();
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.05), darkWood);
+    board.position.set(0, 0.52, 0.16); board.rotation.x = -0.28;
+    board.castShadow = true; side.add(board);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.0),
+      new THREE.MeshBasicMaterial({ map: signTexture(text, bg, fg) }));
+    face.position.set(0, 0.52, 0.16); face.rotation.x = -0.28;
+    face.translateZ(0.035); side.add(face);
+    const f = new THREE.Group();
+    f.add(side);
+    const back = side.clone(); back.rotation.y = Math.PI; f.add(back);
+    f.position.set(x, 0.03, z); f.rotation.y = rotY;
+    g.add(f);
+    colliders.push({ x, z, r: 0.34 });
+  };
+  aFrame(2.55, 12.55, -0.35, 'SELL', '#111827', '#facc15');
+  aFrame(-2.55, 12.55, 0.35, 'SHOP', '#ffffff', '#1e6fd9');
+  // potted cacti flanking the gantry entrance
+  const cactus = (x, z) => {
+    const c = new THREE.Group();
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.48, 12),
+      std({ color: 0xa85b2a, roughness: 0.9 }));
+    pot.position.y = 0.24; pot.castShadow = true; c.add(pot);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.09, 12),
+      std({ color: 0x8f4a20, roughness: 0.9 }));
+    rim.position.y = 0.48; c.add(rim);
+    const green = std({ color: 0x2f7d3a, roughness: 0.85 });
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.95, 10), green);
+    trunk.position.y = 0.98; trunk.castShadow = true; c.add(trunk);
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), green);
+    top.position.y = 1.45; c.add(top);
+    [[1, 1.05], [-1, 0.85]].forEach(([s, y]) => {
+      const out = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 8), green);
+      out.rotation.z = Math.PI / 2; out.position.set(s * 0.28, y, 0); c.add(out);
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.42, 8), green);
+      up.position.set(s * 0.44, y + 0.2, 0); up.castShadow = true; c.add(up);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), green);
+      tip.position.set(s * 0.44, y + 0.41, 0); c.add(tip);
+    });
+    c.position.set(x, 0.03, z);
+    g.add(c);
+    colliders.push({ x, z, r: 0.36 });
+  };
+  cactus(2.5, 13.6); cactus(-2.5, 13.6);
+  // spare bags by the kiosk counter; a shovel leaning on the hopper crates
+  const bagA = miniBag(1.25); bagA.position.set(-5.0, 0.03, 11.85); g.add(bagA);
+  const bagB = miniBag(1.0); bagB.position.set(-4.35, 0.03, 11.95); bagB.rotation.y = 0.6; g.add(bagB);
+  colliders.push({ x: -4.7, z: 11.85, r: 0.45 });
+  const lean = miniTool('shovel'); lean.scale.setScalar(1.35);
+  lean.position.set(5.45, 0.03, 11.3); lean.rotation.z = -0.32; lean.rotation.y = -0.4;
+  g.add(lean);
+  // sand spills by the hopper chute (walk-over dressing, no collider)
+  const spillMat = std({ color: 0xe8c37a, roughness: 0.95 });
+  [[2.35, 11.95, 0.6], [4.85, 11.8, 0.45], [3.1, 12.35, 0.35]].forEach(([x, z, r]) => {
+    const spill = new THREE.Mesh(new THREE.ConeGeometry(r, r * 0.38, 14), spillMat);
+    spill.position.set(x, 0.07 + r * 0.19, z); spill.receiveShadow = true; g.add(spill);
+  });
+  // string lights: gantry beam -> each roof, sagging wire + warm bulbs
+  const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
+  const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
+  const stringLights = (a, b) => {
+    const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.55;
+    let prev = null;
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const p = new THREE.Vector3()
+        .addScaledVector(a, (1 - t) * (1 - t))
+        .addScaledVector(mid, 2 * (1 - t) * t)
+        .addScaledVector(b, t * t);
+      if (prev) strut(prev, p, 0.015, dark);
+      if (i > 0 && i < 10) {
+        const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+        bulb.position.set(p.x, p.y - 0.1, p.z); g.add(bulb);
+        strut(p, new THREE.Vector3(p.x, p.y - 0.04, p.z), 0.012, dark);
+      }
+      prev = p;
+    }
+  };
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25));  // gantry -> hopper rim
+  stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), new THREE.Vector3(-5.3, 3.32, 11.15)); // gantry -> kiosk post
 }
 
 /* Per-frame hub readouts: scale text (redrawn on change only), status lamp
