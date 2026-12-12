@@ -57,6 +57,11 @@ const hud = $('hud'), promptEl = $('prompt'), toastsEl = $('toasts');
 const crosshair = $('crosshair');
 
 
+/* The sand field geometry. Lives here (not in js/sand.js) because STAGES
+   below references it and core.js loads first — defining it in sand.js
+      broke boot with a temporal-dead-zone error (FIELD uninitialized when
+         the STAGES literal evaluates). */
+const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32};
 /* ---------------- Stages as data (Issue #15) ----------------
    Every stage is one entry here: identity, bounds, sand layout + amount,
    palette, sell price, gate, decorations, treasures and unlock rule.
