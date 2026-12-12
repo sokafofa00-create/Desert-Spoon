@@ -244,8 +244,8 @@ class SandField {
 /* ---------------- Terrain generation ----------------
    One heightfield for the yard: domain-warped dune swells outside the lot,
    a flat asphalt lot, and 11 sand mounds (the diggable piles). */
-const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
-const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+/* FIELD and LOT are defined in js/core.js (it loads first and STAGES
+   references FIELD at definition time). */
 
 
 function lotMask(x, z) {
