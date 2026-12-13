@@ -51,10 +51,12 @@ function prevTierId(catalog, id) {
   const i = ids.indexOf(id);
   return i > 0 ? ids[i - 1] : null;
 }
-/* Lock reason for an unowned item, or null when it can be bought. */
-function lockReason(id, isTool) {
-  const catalog = isTool ? TOOLS : BAGS;
-  const ownedList = isTool ? state.ownedTools : state.ownedBags;
+/* Lock reason for an unowned item, or null when it can be bought.
+   kind is 'tool' or 'bag' (string, not a boolean, so a third shop
+   category can slot in without another flag). */
+function lockReason(id, kind) {
+  const catalog = kind === 'tool' ? TOOLS : BAGS;
+  const ownedList = kind === 'tool' ? state.ownedTools : state.ownedBags;
   if (ownedList.includes(id)) return null;
   const prev = prevTierId(catalog, id);
   if (prev && !ownedList.includes(prev)) return 'Own the ' + catalog[prev].name + ' first';
@@ -390,11 +392,11 @@ function ensureShopStyles() {
     'display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;}';
   document.head.appendChild(st);
 }
-function shopChips(item, isTool) {
+function shopChips(item, kind) {
   const chip = (label, value, color) =>
     '<span class="ds-chip"><span class="ds-cl">' + label + '</span>' +
     '<span style="color:' + color + '">' + value + '</span></span>';
-  if (isTool) {
+  if (kind === 'tool') {
     let html = chip('SCOOP', item.rate + ' kg/s', '#fccc24') +
       chip('RADIUS', item.radius + ' m', '#4ade80') +
       chip('REACH', item.reach + ' m', '#4ade80');
@@ -434,23 +436,24 @@ function renderShop() {
   list.className = 'ds-list';
   wrap.appendChild(list);
 
-  // [item, isTool, tier] rows for the active tab. Starters are listed so
-  // the equipped spoon/spoonful shows its IN HAND state like any row.
+  // [item, kind, tier] rows for the active tab; kind is 'tool' or 'bag'.
+  // Starters are listed so the equipped spoon/spoonful shows its
+  // IN HAND state like any row.
   let rows = [];
-  if (shopTab === 'tools') rows = Object.values(TOOLS).map((t, i) => [t, true, i]);
-  else if (shopTab === 'bags') rows = Object.values(BAGS).map((b, i) => [b, false, i]);
-  else rows = Object.values(TOOLS).map((t, i) => [t, true, i])
-    .concat(Object.values(BAGS).map((b, i) => [b, false, i]))
-    .filter(([item, isTool]) =>
-      (isTool ? state.ownedTools : state.ownedBags).includes(item.id));
+  if (shopTab === 'tools') rows = Object.values(TOOLS).map((t, i) => [t, 'tool', i]);
+  else if (shopTab === 'bags') rows = Object.values(BAGS).map((b, i) => [b, 'bag', i]);
+  else rows = Object.values(TOOLS).map((t, i) => [t, 'tool', i])
+    .concat(Object.values(BAGS).map((b, i) => [b, 'bag', i]))
+    .filter(([item, kind]) =>
+      (kind === 'tool' ? state.ownedTools : state.ownedBags).includes(item.id));
 
-  rows.forEach(([item, isTool, tier]) => {
-    const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
-    const equipped = isTool ? state.tool === item.id : state.bag === item.id;
-    const lock = lockReason(item.id, isTool);
-    const cur = isTool ? TOOLS[state.tool] : BAGS[state.bag];
+  rows.forEach(([item, kind, tier]) => {
+    const owned = kind === 'tool' ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
+    const equipped = kind === 'tool' ? state.tool === item.id : state.bag === item.id;
+    const lock = lockReason(item.id, kind);
+    const cur = kind === 'tool' ? TOOLS[state.tool] : BAGS[state.bag];
     const compare = equipped ? 'In your hand right now'
-      : isTool ? cur.rate + ' -> ' + item.rate + ' kg/s · radius ' + cur.radius + ' -> ' + item.radius + ' m · reach ' + cur.reach + ' -> ' + item.reach + ' m'
+      : kind === 'tool' ? cur.rate + ' -> ' + item.rate + ' kg/s · radius ' + cur.radius + ' -> ' + item.radius + ' m · reach ' + cur.reach + ' -> ' + item.reach + ' m'
       : cur.capacity + ' -> ' + item.capacity + ' kg capacity';
     const tierColor = TIER_COLORS[Math.min(tier, TIER_COLORS.length - 1)];
     const row = document.createElement('div');
@@ -461,7 +464,7 @@ function renderShop() {
         '<span class="ds-badge" style="background:' + tierColor + '">' + tier + '</span></div>' +
       '<div class="ds-info"><b>' + item.name + '</b>' +
         '<div class="ds-sub">' + item.desc + '</div>' +
-        '<div class="ds-chips">' + shopChips(item, isTool) + '</div>' +
+        '<div class="ds-chips">' + shopChips(item, kind) + '</div>' +
         '<div class="ds-compare">' + compare + (lock ? ' · Locked: ' + lock : '') + '</div></div>';
     const btn = document.createElement('button');
     // Five price states (section 4.11), each distinct at a glance.
@@ -469,13 +472,13 @@ function renderShop() {
       btn.className = 'ds-btn ds-inhand'; btn.textContent = 'IN HAND'; btn.disabled = true;
     } else if (owned) {
       btn.className = 'ds-btn ds-equip'; btn.textContent = 'EQUIP';
-      btn.onclick = () => equip(item.id, isTool);
+      btn.onclick = () => equip(item.id, kind);
     } else if (lock) {
       btn.className = 'ds-btn ds-lockbtn'; btn.textContent = 'LOCKED';
       btn.disabled = true; btn.title = lock;
     } else if (state.money >= item.price) {
       btn.className = 'ds-btn ds-afford'; btn.textContent = '$' + item.price;
-      btn.onclick = () => buyItem(item.id, isTool);
+      btn.onclick = () => buyItem(item.id, kind);
     } else {
       btn.className = 'ds-btn ds-pricey'; btn.disabled = true;
       btn.innerHTML = '$' + item.price +
@@ -490,16 +493,16 @@ function renderShop() {
   foot.textContent = 'E or Esc closes the terminal · skill points are spent in the skill tree (K)';
   wrap.appendChild(foot);
 }
-function buyItem(id, isTool) {
-  const item = isTool ? TOOLS[id] : BAGS[id];
+function buyItem(id, kind) {
+  const item = kind === 'tool' ? TOOLS[id] : BAGS[id];
   if (!item) { sfx.denied(); return false; }
-  const ownedList = isTool ? state.ownedTools : state.ownedBags;
+  const ownedList = kind === 'tool' ? state.ownedTools : state.ownedBags;
   if (ownedList.includes(id)) { sfx.denied(); toast('Already owned!'); return false; }
-  const lock = lockReason(id, isTool);
+  const lock = lockReason(id, kind);
   if (lock) { sfx.denied(); toast('Locked: ' + lock); return false; }
   if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return false; }
   state.money -= item.price;
-  if (isTool) {
+  if (kind === 'tool') {
     state.ownedTools.push(id);
     state.tool = id;
   } else {
@@ -507,11 +510,11 @@ function buyItem(id, isTool) {
     equipBag(id);
   }
   sfx.buy();
-  setTimeout(() => { if (isTool) sfx.equipTool(); else sfx.equipBag(); }, 190);
+  setTimeout(() => { if (kind === 'tool') sfx.equipTool(); else sfx.equipBag(); }, 190);
   toast('Bought ' + item.name + '!');
   buildHandTool(); applyToolModelScale();
   renderShop(); updateHUD();
-  saveSoon();
+  saveGame(); // money spent + item owned: persist now, not after a delay
   return true;
 }
 /* Equipping a smaller bag never deletes sand silently: the excess is
@@ -529,18 +532,18 @@ function equipBag(id) {
   state.bag = id;
   state.loadKg = Math.min(state.loadKg, cap);
 }
-function equip(id, isTool) {
-  if (isTool) {
+function equip(id, kind) {
+  if (kind === 'tool') {
     if (!state.ownedTools.includes(id)) { sfx.denied(); return; }
     state.tool = id;
   } else {
     if (!state.ownedBags.includes(id)) { sfx.denied(); return; }
     equipBag(id);
   }
-  if (isTool) sfx.equipTool(); else sfx.equipBag();
+  if (kind === 'tool') sfx.equipTool(); else sfx.equipBag();
   buildHandTool(); applyToolModelScale();
   renderShop(); updateHUD();
-  saveSoon();
+  saveGame(); // equipBag may auto-sell excess sand: persist cash/XP now
 }
 function openShop() {
   shopOpen = true;
