@@ -327,37 +327,57 @@ function normalTextureFromHeight(size, heightFn, strength) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
-/* Wind-ripple sand colour: warm base, wavy ripple bands, mottling, glints. */
+/* Wind-ripple sand colour: warm base, wavy ripple bands, mottling, glints.
+   Seamless tile: every frequency is a whole number of periods per tile
+   and blobs/grains wrap-draw at all 9 offsets (like looseTexture). The
+   old bands (0.55 rad/px = 22.41 periods per tile, wobble 4.48/1.26)
+   flipped dark->light at every repeat edge: sampled at wuv * 0.22 that
+   is a straight seam line every 4.55 m across the terrain, most visible
+   where a tile boundary crosses a mound face (e.g. z ~ -13.6). */
 function rippleTexture() {
   return canvasTexture(256, (g, s) => {
+    const TAU = Math.PI * 2;
     g.fillStyle = '#e6c07e'; g.fillRect(0, 0, s, s);
     for (let y = 0; y < s; y++) {
-      const wob = Math.sin(y * 0.11) * 6 + Math.sin(y * 0.031 + 2) * 10;
+      const wob = Math.sin(y * TAU * 4 / s) * 6 + Math.sin(y * TAU / s + 2) * 10;
       for (let x = 0; x < s; x += 2) {
-        const v = Math.sin((x + wob) * 0.55) * 0.5 + 0.5;
+        const v = Math.sin((x + wob) * TAU * 22 / s) * 0.5 + 0.5;
         const a = 0.10 + v * 0.14;
         g.fillStyle = v > 0.5 ? 'rgba(255,232,170,' + a + ')' : 'rgba(190,148,78,' + a + ')';
         g.fillRect(x, y, 2, 1);
       }
     }
+    const wrapped = (draw) => {
+      for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) draw(ox, oy);
+    };
     for (let i = 0; i < 40; i++) {
       const r = 12 + Math.random() * 30, x = Math.random() * s, y = Math.random() * s;
-      const grad = g.createRadialGradient(x, y, 0, x, y, r);
       const col = Math.random() < .5 ? 'rgba(214,164,72,0.28)' : 'rgba(255,226,150,0.28)';
-      grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(255,226,150,0)');
-      g.fillStyle = grad;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      wrapped((ox, oy) => {
+        const grad = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(255,226,150,0)');
+        g.fillStyle = grad;
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+      });
     }
     for (let i = 0; i < 260; i++) {
+      const x = Math.random() * s, y = Math.random() * s, r = Math.random() * 1.2 + 0.4;
       g.fillStyle = 'rgba(255,255,255,' + (0.5 + Math.random() * 0.5) + ')';
-      g.beginPath(); g.arc(Math.random() * s, Math.random() * s, Math.random() * 1.2 + 0.4, 0, Math.PI * 2); g.fill();
+      wrapped((ox, oy) => {
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+      });
     }
   });
 }
 function rippleNormalTexture() {
+  // Whole periods per tile in both axes (was 5.49 u-periods, 3.09
+  // v-periods, wobble 1.10/0.30): the height function is now periodic
+  // with period 1, so the normal map repeats with no edge jump on the
+  // same 4.55 m tile boundary as the colour map.
   return normalTextureFromHeight(256, (u, v) => {
-    const wob = Math.sin(v * 6.9) * 0.12 + Math.sin(v * 1.9 + 2) * 0.2;
-    return Math.sin((u + wob) * 34.5) * 0.5 + Math.sin(v * 19.4) * 0.22;
+    const TAU = Math.PI * 2;
+    const wob = Math.sin(v * TAU) * 0.12 + Math.sin(v * TAU + 2) * 0.2;
+    return Math.sin((u + wob) * TAU * 5) * 0.5 + Math.sin(v * TAU * 3) * 0.22;
   }, 2.2);
 }
 /* Loose dug sand: lumpier, damper, darker. */
@@ -403,7 +423,10 @@ function looseNormalTexture() {
   return normalTextureFromHeight(256, (u, v) => {
     let h = 0;
     for (const b of blobs) {
-      const dx = u - b[0], dy = v - b[1];
+      // Periodic distance: blobs near an edge wrap to the opposite
+      // edge, so the dug-sand normal map tiles with no seam either.
+      let dx = Math.abs(u - b[0]); dx = Math.min(dx, 1 - dx);
+      let dy = Math.abs(v - b[1]); dy = Math.min(dy, 1 - dy);
       const d2 = dx * dx + dy * dy;
       h += b[3] * Math.exp(-d2 / (b[2] * b[2]));
     }
