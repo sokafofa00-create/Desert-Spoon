@@ -14,7 +14,8 @@ const ICONS = {
   sack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 3 h6 l1 4 c3 2 4 5 4 8 a8 6 0 0 1-16 0 c0-3 1-6 4-8 Z" fill="currentColor" stroke="none"/></svg>',
   pack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="3" fill="currentColor" stroke="none"/><path d="M9 5 V3 h6 v2 M9 12 h6"/></svg>',
   cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5 h3 l2 11 h11 l2-8 H7"/><circle cx="9" cy="20" r="1.8" fill="currentColor"/><circle cx="17" cy="20" r="1.8" fill="currentColor"/></svg>',
-  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 8 h14 l-1.5 12 h-11 Z" fill="currentColor" stroke="none"/><path d="M9 8 V6 a3 3 0 0 1 6 0 v2"/></svg>'
+  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 8 h14 l-1.5 12 h-11 Z" fill="currentColor" stroke="none"/><path d="M9 8 V6 a3 3 0 0 1 6 0 v2"/></svg>',
+  sifter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5 h18 l-6.5 7.5 V20 l-5 2 v-9.5 Z" fill="currentColor" stroke="none"/><path d="M6 5 l3 3 M12 5 v3.5 M18 5 l-3 3" stroke="#243853"/></svg>'
 };
 
 /* ---------------- Catalog: tools & bags (own names/art) ---------------- */
@@ -69,6 +70,110 @@ function applyToolModelScale() {
 /* Sell price ($/kg) and total finite sand (game kg) are per-stage data —
    see STAGES below. sellPrice() reads the active stage. */
 function sellPrice() { return currentStage ? currentStage.sellPrice : 1.00; }
+
+/* ---------------- Helpers (Option A: first automation) ----------------
+   One purchasable helper for now: the Dune Sifter. It sifts sand into
+   the bag at a fixed rate while the game is actually being played, so
+   income keeps trickling in between digs. Ownership persists under its
+   own SaveStore key ('helper.v1', same pattern as skills.v1) because
+   validateSave() rebuilds state from DEFAULT_STATE and would drop it;
+   a wiped save clears it too (wipeSaveAndReset is wrapped below).
+   Helper sand is NOT dug sand: it never raises state.totalRemoved, so
+   contracts / daily challenges that measure digging cannot be advanced
+   by standing still. It also grants no XP. */
+const HELPERS = {
+  duneSifter: { id: 'duneSifter', name: 'Dune Sifter', icon: 'sifter', price: 180,
+    rateKgPerSec: 0.25, special: 'automation',
+    desc: 'Helper: sifts +0.25 kg/s into your bag while you play. Stops at a full bag.' }
+};
+let helperOwned = false;   // persisted under 'helper.v1'
+let helperLoaded = false;  // load attempted (SaveStore loads after shop.js)
+function saveHelper() {
+  try {
+    if (typeof SaveStore !== 'undefined') {
+      SaveStore.set('helper.v1', JSON.stringify({ id: 'duneSifter', owned: helperOwned }));
+    }
+  } catch (e) {}
+}
+/* Strict sanitize: only an explicit owned:true for the known helper id
+   counts, so a hand-edited or outdated payload grants nothing. */
+function sanitizeHelper(raw) {
+  return !!(raw && typeof raw === 'object' && !Array.isArray(raw) &&
+    raw.id === 'duneSifter' && raw.owned === true);
+}
+async function loadHelper() {
+  if (helperLoaded) return helperOwned;
+  helperLoaded = true;
+  try {
+    if (typeof SaveStore !== 'undefined') {
+      const raw = await SaveStore.get('helper.v1');
+      if (raw) helperOwned = sanitizeHelper(JSON.parse(raw));
+    }
+  } catch (e) { helperOwned = false; }
+  return helperOwned;
+}
+function buyHelper() {
+  const item = HELPERS.duneSifter;
+  if (!helperLoaded) { // never charge before the saved ownership is known
+    loadHelper().then(() => { if (helperOwned) renderShop(); else buyHelper(); });
+    return false;
+  }
+  if (helperOwned) { sfx.denied(); toast('Already owned!'); return false; }
+  if (state.money < item.price) { sfx.denied(); toast('Not enough money yet!'); return false; }
+  state.money -= item.price; // charged exactly once: helperOwned guards re-entry
+  helperOwned = true;
+  saveHelper();
+  sfx.buy();
+  toast('Bought ' + item.name + '! It sifts +0.25 kg/s into your bag.');
+  renderShop(); updateHUD();
+  saveSoon();
+  return true;
+}
+/* One accrual step. Returns kg added. Runs only during real play:
+   not before start, not while paused, not with the shop open, not in a
+   hidden tab, and never past the bag's (skill-adjusted) capacity. */
+function helperTick(dt) {
+  if (!helperOwned || !started || paused || shopOpen) return 0;
+  if (typeof document !== 'undefined' && document.hidden) return 0;
+  if (!(dt > 0) || !Number.isFinite(dt)) return 0;
+  const roomKg = BAGS[state.bag].capacity - state.loadKg;
+  if (roomKg <= 0) return 0;
+  const gained = Math.min(HELPERS.duneSifter.rateKgPerSec * dt, roomKg);
+  state.loadKg += gained; // bag only — totalRemoved/XP untouched on purpose
+  return gained;
+}
+function helperState() {
+  return { owned: helperOwned, loaded: helperLoaded,
+    rateKgPerSec: HELPERS.duneSifter.rateKgPerSec, price: HELPERS.duneSifter.price };
+}
+/* Drive accrual from here (shop.js owns the helper; core's animate loop
+   is another file). 250 ms steps keep the bag counter visibly ticking
+   without per-frame HUD work; dt is capped so a stalled tab can never
+   grant a lump sum. HUD refreshes only when sand actually arrived, and
+   the main save is nudged every ~5 s of accrual so helper sand in the
+   bag survives a reload. */
+let helperLastTs = 0, helperSaveAcc = 0;
+setInterval(() => {
+  const now = Date.now();
+  const dt = helperLastTs ? Math.min((now - helperLastTs) / 1000, 0.5) : 0;
+  helperLastTs = now;
+  if (!helperLoaded) { loadHelper(); return; }
+  const gained = helperTick(dt);
+  if (gained > 0) {
+    updateHUD();
+    helperSaveAcc += dt;
+    if (helperSaveAcc >= 5) { helperSaveAcc = 0; saveSoon(); }
+  }
+}, 250);
+/* A wiped save must not keep the helper: wrap core's reset (skills.js
+   wraps again after this file loads, so the chain keeps both). */
+const baseWipeSaveAndResetForHelper = wipeSaveAndReset;
+wipeSaveAndReset = async function () {
+  await baseWipeSaveAndResetForHelper();
+  helperOwned = false;
+  helperLoaded = true;
+  try { await SaveStore.remove('helper.v1'); } catch (e) {}
+};
 
 
 /* ---------------- Audio ----------------
@@ -345,7 +450,7 @@ const sfx = {
    Card chrome stays in index.html; everything below renders inside
    #shop-items / #shop-money so this file is the only one touched. */
 const TIER_COLORS = ['#6b7280', '#22c55e', '#44dcf4', '#3b82f6', '#fc4c34', '#8b5cf6', '#f59e0b', '#475569'];
-let shopTab = 'tools'; // 'tools' | 'bags' | 'owned'
+let shopTab = 'tools'; // 'tools' | 'bags' | 'helpers' | 'owned'
 function ensureShopStyles() {
   if (document.getElementById('ds-shop-style')) return;
   const st = document.createElement('style');
@@ -390,11 +495,15 @@ function ensureShopStyles() {
     'display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;}';
   document.head.appendChild(st);
 }
-function shopChips(item, isTool) {
+function shopChips(item, kind) {
   const chip = (label, value, color) =>
     '<span class="ds-chip"><span class="ds-cl">' + label + '</span>' +
     '<span style="color:' + color + '">' + value + '</span></span>';
-  if (isTool) {
+  if (kind === 'helper') {
+    return chip('SIFTS', '+' + item.rateKgPerSec + ' kg/s', '#fccc24') +
+      chip('', 'AUTO · WHILE YOU PLAY', '#4ade80');
+  }
+  if (kind === 'tool') {
     let html = chip('SCOOP', item.rate + ' kg/s', '#fccc24') +
       chip('RADIUS', item.radius + ' m', '#4ade80') +
       chip('REACH', item.reach + ' m', '#4ade80');
@@ -416,12 +525,12 @@ function renderShop() {
 
   const sub = document.createElement('div');
   sub.className = 'ds-subtitle';
-  sub.textContent = 'Tools and bags for the yard, priced in plain dollars.';
+  sub.textContent = 'Tools, bags and helpers for the yard, priced in plain dollars.';
   wrap.appendChild(sub);
 
   const tabs = document.createElement('div');
   tabs.className = 'ds-tabs';
-  [['tools', 'TOOLS'], ['bags', 'BAGS'], ['owned', 'OWNED']].forEach(([id, label]) => {
+  [['tools', 'TOOLS'], ['bags', 'BAGS'], ['helpers', 'HELPERS'], ['owned', 'OWNED']].forEach(([id, label]) => {
     const t = document.createElement('button');
     t.className = 'ds-tab' + (shopTab === id ? ' ds-on' : '');
     t.textContent = label;
@@ -434,22 +543,30 @@ function renderShop() {
   list.className = 'ds-list';
   wrap.appendChild(list);
 
-  // [item, isTool, tier] rows for the active tab. Starters are listed so
+  // [item, kind, tier] rows for the active tab. Starters are listed so
   // the equipped spoon/spoonful shows its IN HAND state like any row.
   let rows = [];
-  if (shopTab === 'tools') rows = Object.values(TOOLS).map((t, i) => [t, true, i]);
-  else if (shopTab === 'bags') rows = Object.values(BAGS).map((b, i) => [b, false, i]);
-  else rows = Object.values(TOOLS).map((t, i) => [t, true, i])
-    .concat(Object.values(BAGS).map((b, i) => [b, false, i]))
-    .filter(([item, isTool]) =>
-      (isTool ? state.ownedTools : state.ownedBags).includes(item.id));
+  if (shopTab === 'tools') rows = Object.values(TOOLS).map((t, i) => [t, 'tool', i]);
+  else if (shopTab === 'bags') rows = Object.values(BAGS).map((b, i) => [b, 'bag', i]);
+  else if (shopTab === 'helpers') rows = Object.values(HELPERS).map((h, i) => [h, 'helper', i]);
+  else rows = Object.values(TOOLS).map((t, i) => [t, 'tool', i])
+    .concat(Object.values(BAGS).map((b, i) => [b, 'bag', i]))
+    .concat(Object.values(HELPERS).map((h, i) => [h, 'helper', i]))
+    .filter(([item, kind]) => kind === 'helper' ? helperOwned
+      : (kind === 'tool' ? state.ownedTools : state.ownedBags).includes(item.id));
 
-  rows.forEach(([item, isTool, tier]) => {
-    const owned = isTool ? state.ownedTools.includes(item.id) : state.ownedBags.includes(item.id);
-    const equipped = isTool ? state.tool === item.id : state.bag === item.id;
-    const lock = lockReason(item.id, isTool);
+  rows.forEach(([item, kind, tier]) => {
+    const isTool = kind === 'tool';
+    const owned = kind === 'helper' ? helperOwned
+      : (isTool ? state.ownedTools : state.ownedBags).includes(item.id);
+    const equipped = kind === 'helper' ? false
+      : isTool ? state.tool === item.id : state.bag === item.id;
+    const lock = kind === 'helper' ? null : lockReason(item.id, isTool);
     const cur = isTool ? TOOLS[state.tool] : BAGS[state.bag];
-    const compare = equipped ? 'In your hand right now'
+    const compare = kind === 'helper'
+      ? (owned ? 'Owned and active: sifting into your bag while you play'
+               : 'Works on its own while you play; no digging needed')
+      : equipped ? 'In your hand right now'
       : isTool ? cur.rate + ' -> ' + item.rate + ' kg/s · radius ' + cur.radius + ' -> ' + item.radius + ' m · reach ' + cur.reach + ' -> ' + item.reach + ' m'
       : cur.capacity + ' -> ' + item.capacity + ' kg capacity';
     const tierColor = TIER_COLORS[Math.min(tier, TIER_COLORS.length - 1)];
@@ -461,11 +578,13 @@ function renderShop() {
         '<span class="ds-badge" style="background:' + tierColor + '">' + tier + '</span></div>' +
       '<div class="ds-info"><b>' + item.name + '</b>' +
         '<div class="ds-sub">' + item.desc + '</div>' +
-        '<div class="ds-chips">' + shopChips(item, isTool) + '</div>' +
+        '<div class="ds-chips">' + shopChips(item, kind) + '</div>' +
         '<div class="ds-compare">' + compare + (lock ? ' · Locked: ' + lock : '') + '</div></div>';
     const btn = document.createElement('button');
     // Five price states (section 4.11), each distinct at a glance.
-    if (equipped) {
+    if (kind === 'helper' && owned) {
+      btn.className = 'ds-btn ds-inhand'; btn.textContent = 'OWNED · ACTIVE'; btn.disabled = true;
+    } else if (equipped) {
       btn.className = 'ds-btn ds-inhand'; btn.textContent = 'IN HAND'; btn.disabled = true;
     } else if (owned) {
       btn.className = 'ds-btn ds-equip'; btn.textContent = 'EQUIP';
@@ -475,7 +594,7 @@ function renderShop() {
       btn.disabled = true; btn.title = lock;
     } else if (state.money >= item.price) {
       btn.className = 'ds-btn ds-afford'; btn.textContent = '$' + item.price;
-      btn.onclick = () => buyItem(item.id, isTool);
+      btn.onclick = () => { if (kind === 'helper') buyHelper(); else buyItem(item.id, isTool); };
     } else {
       btn.className = 'ds-btn ds-pricey'; btn.disabled = true;
       btn.innerHTML = '$' + item.price +
