@@ -465,7 +465,7 @@ function drawScale(kg, cash) {
   g.strokeStyle = '#facc15'; g.lineWidth = 6; g.strokeRect(4, 4, 248, 120);
   g.fillStyle = '#4ade80'; g.textAlign = 'center';
   g.font = '900 44px Trebuchet MS, sans-serif';
-  g.fillText(kg.toFixed(1) + ' kg', 128, 54);
+  g.fillText(kg.toFixed(2) + ' kg', 128, 54);
   g.fillStyle = '#facc15';
   g.fillText('$' + cash.toFixed(2), 128, 106);
   hubState.scaleTex.needsUpdate = true;
@@ -1022,7 +1022,7 @@ function updateHub() {
   if (!hubState.scaleCtx) return;
   const kg = Math.max(0, state.loadKg);
   const cash = kg * sellPrice();
-  const text = kg.toFixed(1) + '|' + cash.toFixed(2);
+  const text = kg.toFixed(2) + '|' + cash.toFixed(2);
   if (text !== hubState.scaleText) {
     hubState.scaleText = text;
     drawScale(kg, cash);
