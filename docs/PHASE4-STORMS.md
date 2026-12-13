@@ -106,7 +106,7 @@ phases can add "after N sales" or "on stage entry"; the clock already exposes th
 - `watch`: sky and fog colour lerp 12 percent toward `#c9a071`; sun intensity 2.5 to 2.35;
   bloom threshold unchanged.
 - `wall`: fog near 65 to 40, far 190 to 110; sky and fog colour 45 percent toward `#c39a6a`;
-  sun 2.5 to 1.9; hemisphere 0.6 to 0.52.
+  sun 2.5 to 1.9; hemisphere 1.4 to 0.52.
 - `pass`: fog near 65 to 30, far 190 to 85; colour 70 percent toward `#b98f60`; sun 2.5 to 1.4.
   **Hard floor: `fog.far` never goes below 85 and `fog.near` never above 30.** With the camera
   at 1.7 m that keeps ground detail readable to about 12 m.
