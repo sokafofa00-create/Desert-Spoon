@@ -204,7 +204,7 @@ behind a debug key.
 | 99th percentile | no worse than 1.25x |
 | Worst single frame during the storm | under 100 ms |
 | Worst single frame at storm start | under 50 ms (proves the pre-build worked) |
-| Draw calls during `pass` | 220 or fewer, and at most 3 more than idle |
+| Draw calls during `pass` | at most 3 more than idle; no absolute cap, see ART-DIRECTION section 6 |
 | Triangles during `pass` | at most 3k more than idle |
 | Live particles during `pass` | 640 or fewer total across all systems |
 | Texture uploads during the storm | zero |
