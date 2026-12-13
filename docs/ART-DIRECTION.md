@@ -479,7 +479,7 @@ Android target the plan already names.
 | Longest single frame | 100 ms (loading and the first storm only) |
 | Draw calls | no regression against the main that preceded the change, and at most 10 percent more when it buys something visible |
 | Triangles | same rule as draw calls: no regression, and at most 10 percent more |
-| Live particles | 400 or fewer across both systems |
+| Live particles | 480 at rest across both systems, 640 or fewer during a storm pass (see docs/PHASE4-STORMS.md section 6) |
 | Canvas textures | 512 square maximum, 24 or fewer, each drawn once at boot |
 | Texture memory | 40 MB or less |
 | Transparent meshes | 8 or fewer |
