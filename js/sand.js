@@ -952,7 +952,7 @@ function makeParticleSystem(color, size) {
 }
 let sandParticles = null, goldParticles = null;
 function initParticles() {
-  sandParticles = makeParticleSystem(0xf2cf7e, 0.14);
+  sandParticles = makeParticleSystem(0xecac4c, 0.14);
   goldParticles = makeParticleSystem(0xffd94d, 0.2);
   initStormDust(); // built at load, hidden at rest (PHASE4-STORMS s.5)
 }

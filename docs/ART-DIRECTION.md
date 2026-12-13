@@ -219,8 +219,8 @@ soft cloth shape on it.
   letters, no emoji.
 - Interior: two shelves with the miniature tool and bag models already built by `miniTool()`
   and `miniBag()`. Keep them; they are what makes the stall read as a shop.
-- One small screen on the counter, `#0f172a` with a 3 px `#4ade80` line, so the kiosk looks
-  powered.
+- One small screen on the counter, `#0f172a` with two 3 px `#4ade80` bars, 104 px and
+  64 px wide, so the kiosk looks powered.
 
 **Owner.** Hero.
 
