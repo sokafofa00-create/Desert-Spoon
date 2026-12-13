@@ -357,7 +357,7 @@ function addXp(amount) {
 
 $('play-btn').addEventListener('click', () => {
   sfx.click();
-  if (rawSaveExists) {
+  if (rawSaveExists && saveHasProgress()) {
     showConfirm('Start a new game?',
       'Your saved progress will be erased and the desert will be restored.',
       async () => { await wipeSaveAndReset(); startGame(); });

@@ -1676,7 +1676,8 @@ function buildContractsUI() {
     'Progress counts sand removed after you accept.</div>' +
     '<div id="ds-contracts-list"></div>' +
     '<div style="font-size:11px;color:#93a4bd;margin-top:12px;text-align:center;">' +
-    'E or Esc closes the contracts board</div></div>';
+    (isTouch ? 'Tap × or outside the board to close' : 'E or Esc closes the contracts board') +
+    '</div></div>';
   contractPanel.addEventListener('click', e => {
     if (e.target === contractPanel) closeContracts();
   });
