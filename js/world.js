@@ -461,26 +461,59 @@ function miniBag(scale) {
   g.scale.setScalar(scale || 1);
   return g;
 }
-/* Price board canvas: the real catalog, so prices can never drift. */
+/* Price board canvas: the real catalog, so prices can never drift.
+   One board, one mesh, one draw call. The row pitch is derived from the
+   item count, so every priced item fits however the catalog grows, and
+   each name is measured against its own price: the name font shrinks
+   (then truncates with an ellipsis) before it can ever touch the price
+   or the board edge. Same 4:5 aspect as the board mesh, at 1.5x the old
+   resolution so all 13 rows stay legible. */
 function priceBoardTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+  const W = 384, H = 480;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.fillStyle = '#1e293b'; g.fillRect(0, 0, 256, 320);
-  g.strokeStyle = '#facc15'; g.lineWidth = 6; g.strokeRect(4, 4, 248, 312);
+  g.fillStyle = '#1e293b'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#facc15'; g.lineWidth = 8; g.strokeRect(6, 6, W - 12, H - 12);
   g.fillStyle = '#facc15'; g.textAlign = 'center';
-  g.font = '900 30px Trebuchet MS, sans-serif';
-  g.fillText('PRICES', 128, 42);
-  g.font = '700 21px Trebuchet MS, sans-serif'; g.textAlign = 'left';
+  g.font = '900 44px Trebuchet MS, sans-serif';
+  g.fillText('PRICES', W / 2, 60);
+  g.strokeStyle = 'rgba(250,204,21,0.45)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(28, 80); g.lineTo(W - 28, 80); g.stroke();
   const items = [...Object.values(TOOLS), ...Object.values(BAGS)].filter(i => i.price > 0);
+  const left = 28, right = W - 28, gap = 18;
+  const rowsTop = 94, rowsBottom = H - 24;
+  const rowH = (rowsBottom - rowsTop) / Math.max(1, items.length);
+  const baseFont = Math.min(27, Math.floor(rowH * 0.72));
   items.forEach((it, i) => {
-    const y = 86 + i * 42;
-    g.fillStyle = '#f1f5f9'; g.fillText(it.name, 18, y);
+    const rowTop = rowsTop + i * rowH;
+    const y = rowTop + rowH * 0.74;
+    if (i % 2 === 0) {
+      g.fillStyle = 'rgba(241,245,249,0.06)';
+      g.fillRect(16, rowTop + 2, W - 32, rowH - 4);
+    }
+    const price = '$' + it.price;
+    g.font = '700 ' + baseFont + 'px Trebuchet MS, sans-serif';
+    const nameMaxW = right - left - g.measureText(price).width - gap;
+    let nameFont = baseFont;
+    g.font = '700 ' + nameFont + 'px Trebuchet MS, sans-serif';
+    while (nameFont > 13 && g.measureText(it.name).width > nameMaxW) {
+      nameFont -= 1;
+      g.font = '700 ' + nameFont + 'px Trebuchet MS, sans-serif';
+    }
+    let name = it.name;
+    while (name.length > 1 && g.measureText(name).width > nameMaxW) {
+      name = name.slice(0, -2).trimEnd() + '…';
+    }
+    g.fillStyle = '#f1f5f9'; g.textAlign = 'left';
+    g.fillText(name, left, y);
+    g.font = '700 ' + baseFont + 'px Trebuchet MS, sans-serif';
     g.fillStyle = '#4ade80'; g.textAlign = 'right';
-    g.fillText('$' + it.price, 238, y);
-    g.textAlign = 'left';
+    g.fillText(price, right, y);
   });
   const tex = new THREE.CanvasTexture(c);
   tex.encoding = THREE.sRGBEncoding;
+  // Upload at load, like the dust and the storm wall, not on first view.
+  if (renderer && renderer.initTexture) renderer.initTexture(tex);
   return tex;
 }
 
