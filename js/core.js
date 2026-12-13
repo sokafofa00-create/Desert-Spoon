@@ -1,6 +1,261 @@
 /* Desert Spoon — core: state, stages data, player, interaction, stage flow, game loop, boot definition. Step zero split of js/game.js (no behavior change). Loaded first; boot() is invoked at the end of js/skills.js after every file has loaded. */
 'use strict';
 
+/* ---------------- Phase 4 storm clock (Dave, docs/PHASE4-STORMS.md s.8) ----
+   The spine only: timing, phase state, fog/sky/sun/hemisphere lerps, wind
+   audio and the safety net. Geometry (Hero, world.js/sand.js) reads
+   stormState {phase, t, phaseT, intensity}; HUD bits come in a later PR.
+   Session memory only: nothing here writes state, the save or localStorage,
+   and no economy/terrain number is touched. STORM_ENABLED=false (or
+   ?storm=off) is the one-line rollback: no clock, no lerps, no audio. */
+const STORM_ENABLED = true;
+const stormParams = new URLSearchParams(window.location.search);
+const stormDebug = stormParams.get('debug') === '1';
+/* ?storm=fast (4x) and ?stormseed=N are debug-only, behind ?debug=1 (s.5). */
+const stormScale = (stormDebug && stormParams.get('storm') === 'fast') ? 0.25 : 1;
+function stormDur(sec) { return sec * stormScale; }
+const stormState = {
+  enabled: STORM_ENABLED && stormParams.get('storm') !== 'off',
+  phase: 'calm', t: 0, phaseT: 0, intensity: 0,
+  clock: 0, playTime: 0, nextAt: stormDur(300), /* first storm: >=5 min */
+  seed: (stormDebug && stormParams.get('stormseed') !== null)
+    ? (parseInt(stormParams.get('stormseed'), 10) >>> 0)
+    : ((Math.random() * 4294967296) >>> 0),
+  windBase: 0.22,
+  fogFrom: { near: 65, far: 190 }, fogTo: { near: 65, far: 190 },
+  durations: { watch: 20, wall: 25, pass: 20, clear: 15 },
+  sales: 0, storms: 0, lastStartAt: null, suppressLeft: 0,
+  thudWatch: false, thudWall: false, hemi: null, debugEl: null, debugSecond: -1,
+  baseColor: new THREE.Color('#bfe3f0'), dustColor: new THREE.Color('#c9a071'),
+  fromDust: new THREE.Color('#c9a071'), toDust: new THREE.Color('#c9a071'),
+  skyColor: new THREE.Color('#bfe3f0'),
+  cur: { near: 65, far: 190, mix: 0, sun: 2.5, hemi: 0.6, windVol: 0.22, windRate: 1 }
+};
+/* Seeded RNG (mulberry32) so ?stormseed=N reproduces the same schedule. */
+let stormRngState = stormState.seed >>> 0;
+function stormRand() {
+  stormRngState = (stormRngState + 0x6D2B79F5) >>> 0;
+  let z = stormRngState;
+  z = Math.imul(z ^ (z >>> 15), z | 1);
+  z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+  return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
+}
+function stormRange(lo, hi) { return stormDur(lo + stormRand() * (hi - lo)); }
+/* Phase endpoints (s.3.2 + s.4). Each phase lerps from the previous key. */
+const STORM_KEYS = {
+  calm:  { near: 65, far: 190, mix: 0,    dust: '#c9a071', sun: 2.5,  hemi: 0.6,  windVol: 0.22, windRate: 1 },
+  watch: { near: 65, far: 190, mix: 0.12, dust: '#c9a071', sun: 2.35, hemi: 0.6,  windVol: 0.34, windRate: 0.92 },
+  wall:  { near: 40, far: 110, mix: 0.45, dust: '#c39a6a', sun: 1.9,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 },
+  pass:  { near: 30, far: 85,  mix: 0.7,  dust: '#b98f60', sun: 1.4,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 }
+};
+const STORM_FROM = { watch: 'calm', wall: 'watch', pass: 'wall', clear: 'pass' };
+const STORM_TO = { watch: 'watch', wall: 'wall', pass: 'pass', clear: 'calm' };
+function stormEase(p) { return 1 - Math.pow(1 - p, 3); }
+function stormLerp(a, b, p) { return a + (b - a) * p; }
+function stormScheduleNext() {
+  /* 8-12 min between storms, and never under the 5-minute minimum gap. */
+  stormState.nextAt = stormState.clock + Math.max(stormDur(300), stormRange(480, 720));
+}
+function stormCaptureBase() {
+  stormState.baseColor.set(currentStage ? currentStage.palette.sky : '#bfe3f0');
+  stormState.fogFrom.near = 65; stormState.fogFrom.far = 190;
+  stormState.windBase = 0.22;
+}
+function stormStart() {
+  stormCaptureBase();
+  stormState.durations = {
+    watch: stormRange(18, 22), wall: stormRange(22, 28),
+    pass: stormRange(18, 22), clear: stormRange(12, 18)
+  };
+  stormState.phase = 'watch'; stormState.t = 0; stormState.phaseT = 0;
+  stormState.lastStartAt = stormState.clock; stormState.storms++;
+  stormState.thudWatch = false; stormState.thudWall = false;
+  stormThud(0.25, 0.9); stormState.thudWatch = true; /* distant gust (s.4) */
+}
+function stormThud(vol, rate) {
+  if (typeof AudioSys === 'undefined' || state.muted) return;
+  const list = AudioSys.useHowler && AudioSys.howls.thud;
+  if (list && list[0]) {
+    try {
+      const id = list[0].play();
+      list[0].rate(rate, id);
+      list[0].volume(Math.min(0.3, vol), id); /* clamped: never clips (s.4) */
+      return;
+    } catch (e) { /* fall through to the synth blip */ }
+  }
+  AudioSys.play('thud', Math.min(0.3, vol), { semitones: 12 * Math.log2(rate) });
+}
+function stormApplyWind(vol, rate) {
+  if (typeof AudioSys === 'undefined' || !AudioSys.useHowler) return;
+  const list = AudioSys.howls.wind; /* the one existing loop, never a second */
+  if (!list || !list[0] || !AudioSys.windStarted) return;
+  try {
+    list[0].volume(Math.max(0, Math.min(0.5, vol)));
+    list[0].rate(rate);
+  } catch (e) { /* audio must never break the frame */ }
+}
+/* Write the lerped values for the current phase/phaseT to scene + audio. */
+function stormApply() {
+  const from = STORM_KEYS[STORM_FROM[stormState.phase] || 'calm'];
+  const to = STORM_KEYS[STORM_TO[stormState.phase] || 'calm'];
+  const p = stormEase(Math.max(0, Math.min(1, stormState.phaseT)));
+  const cur = stormState.cur;
+  cur.near = stormLerp(from.near, to.near, p);
+  cur.far = Math.max(85, stormLerp(from.far, to.far, p)); /* hard floor (s.3.2) */
+  if (stormState.phase === 'pass') cur.near = Math.min(30, cur.near);
+  cur.mix = stormLerp(from.mix, to.mix, p);
+  cur.sun = stormLerp(from.sun, to.sun, p);
+  cur.hemi = stormLerp(from.hemi, to.hemi, p);
+  cur.windVol = stormLerp(from.windVol, to.windVol, p);
+  cur.windRate = stormLerp(from.windRate, to.windRate, p);
+  stormState.fogTo.near = cur.near; stormState.fogTo.far = cur.far;
+  stormState.intensity = Math.max(0, Math.min(1, cur.mix / 0.7));
+  stormState.fromDust.set(from.dust); stormState.toDust.set(to.dust);
+  stormState.dustColor.lerpColors(stormState.fromDust, stormState.toDust, p);
+  stormState.skyColor.lerpColors(stormState.baseColor, stormState.dustColor, cur.mix);
+  if (typeof scene !== 'undefined' && scene) {
+    if (scene.background && scene.background.copy) scene.background.copy(stormState.skyColor);
+    if (scene.fog) { /* sky and fog colour always move in the same frame */
+      scene.fog.color.copy(stormState.skyColor);
+      scene.fog.near = cur.near; scene.fog.far = cur.far;
+    }
+    if (!stormState.hemi && scene.children) {
+      stormState.hemi = scene.children.find(c => c.isHemisphereLight) || null;
+    }
+    if (stormState.hemi) stormState.hemi.intensity = cur.hemi;
+  }
+  if (typeof sun !== 'undefined' && sun) sun.intensity = cur.sun;
+  stormApplyWind(cur.windVol, cur.windRate);
+}
+/* Restore absolute idle values and end any storm (s.5). Safe before the
+   scene exists and when the storm is disabled. */
+function forceCalm() {
+  const wasActive = stormState.phase !== 'calm';
+  stormState.phase = 'calm'; stormState.t = 0; stormState.phaseT = 0;
+  stormState.intensity = 0;
+  stormCaptureBase();
+  const idle = STORM_KEYS.calm;
+  stormState.cur.near = idle.near; stormState.cur.far = idle.far;
+  stormState.cur.mix = 0; stormState.cur.sun = idle.sun;
+  stormState.cur.hemi = idle.hemi; stormState.cur.windVol = idle.windVol;
+  stormState.cur.windRate = idle.windRate;
+  stormState.fogTo.near = idle.near; stormState.fogTo.far = idle.far;
+  if (typeof scene !== 'undefined' && scene) {
+    if (scene.background && scene.background.copy) scene.background.copy(stormState.baseColor);
+    if (scene.fog) {
+      scene.fog.color.copy(stormState.baseColor);
+      scene.fog.near = idle.near; scene.fog.far = idle.far;
+    }
+    if (!stormState.hemi && scene.children) {
+      stormState.hemi = scene.children.find(c => c.isHemisphereLight) || null;
+    }
+    if (stormState.hemi) stormState.hemi.intensity = idle.hemi;
+  }
+  if (typeof sun !== 'undefined' && sun) sun.intensity = idle.sun;
+  stormApplyWind(stormState.windBase, 1);
+  if (wasActive) stormScheduleNext(); /* an interrupted storm never re-fires at once */
+}
+function stormReset() { /* fresh save wipe: the session clock starts over */
+  forceCalm();
+  stormState.clock = 0; stormState.playTime = 0; stormState.sales = 0;
+  stormState.storms = 0; stormState.lastStartAt = null;
+  stormState.nextAt = stormDur(300); stormState.suppressLeft = 0;
+}
+function stormDebugOverlay() {
+  if (!stormDebug) return;
+  if (!stormState.debugEl) {
+    const el = document.createElement('div');
+    el.id = 'storm-debug';
+    el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:60;color:#fff;' +
+      'background:rgba(0,0,0,.55);font:12px monospace;padding:4px 8px;pointer-events:none';
+    document.body.appendChild(el);
+    stormState.debugEl = el;
+  }
+  const sec = Math.floor(stormState.clock);
+  if (sec === stormState.debugSecond) return; /* write only when it changes */
+  stormState.debugSecond = sec;
+  const next = stormState.phase === 'calm'
+    ? Math.max(0, Math.ceil(stormState.nextAt - stormState.clock)) + 's'
+    : '-';
+  stormState.debugEl.textContent = 'storm: ' + stormState.phase +
+    ' t=' + stormState.t.toFixed(1) + ' next=' + next;
+}
+/* One call per frame from animate(), before the camera write. The calm
+   clock pauses under menus/stage cards/confirm and for 90 s after
+   loadStage(); a storm already running keeps running behind a menu, so
+   the shop never becomes a shelter (s.2). */
+function updateStorm(dt) {
+  if (!stormState.enabled || !started) return;
+  const menuUp = shopOpen || paused || overlayOpen();
+  if (!menuUp) stormState.playTime += dt;
+  if (stormState.phase === 'calm') {
+    if (menuUp) { stormDebugOverlay(); return; }
+    if (stormState.suppressLeft > 0) {
+      stormState.suppressLeft = Math.max(0, stormState.suppressLeft - dt);
+      stormDebugOverlay(); return;
+    }
+    stormState.clock += dt;
+    if (stormState.clock >= stormState.nextAt) {
+      /* First storm gate (coordinator decision): 5 min of play, one sale
+         done, and the player in the yard, so the wall is seen against
+         the sand. Later storms need only the schedule. */
+      const firstGate = stormState.storms > 0 ||
+        (stormState.playTime >= stormDur(300) && stormState.sales >= 1 &&
+         onLot(player.pos.x, player.pos.z));
+      if (firstGate) { stormStart(); stormApply(); }
+    }
+    stormDebugOverlay(); return;
+  }
+  stormState.clock += dt;
+  stormState.t += dt;
+  let guard = 0;
+  while (stormState.phase !== 'calm' &&
+         stormState.t >= stormState.durations[stormState.phase] && guard++ < 5) {
+    stormState.t -= stormState.durations[stormState.phase];
+    if (stormState.phase === 'watch') stormState.phase = 'wall';
+    else if (stormState.phase === 'wall') stormState.phase = 'pass';
+    else if (stormState.phase === 'pass') stormState.phase = 'clear';
+    else { /* clear finished: back to calm, cooldown restarts */
+      stormState.phase = 'calm'; stormState.t = 0; stormState.phaseT = 0;
+      stormState.intensity = 0; stormScheduleNext(); forceCalmKeepSchedule();
+      stormDebugOverlay(); return;
+    }
+  }
+  stormState.phaseT = Math.max(0, Math.min(1,
+    stormState.t / stormState.durations[stormState.phase]));
+  /* Second thud as the wall reaches the play-area edge (s.4); until Hero's
+     geometry lands, 75% through `wall` is that moment. */
+  if (stormState.phase === 'wall' && !stormState.thudWall && stormState.phaseT >= 0.75) {
+    stormState.thudWall = true; stormThud(0.3, 0.9);
+  }
+  stormApply();
+  stormDebugOverlay();
+}
+/* forceCalm() without rescheduling: used when `clear` ends naturally, so
+   the 8-12 min gap just scheduled is kept. */
+function forceCalmKeepSchedule() {
+  const nextAt = stormState.nextAt;
+  stormState.phase = 'clear'; /* so forceCalm sees an active storm end */
+  forceCalm();
+  stormState.nextAt = nextAt;
+}
+/* Reviewer hook (__DS.storm, debug only): jump to a phase. Starting a new
+   storm still respects the 5-minute minimum gap (s.2). */
+function stormForce(name) {
+  if (!stormState.enabled) return false;
+  if (name === 'calm') { forceCalm(); return true; }
+  if (!STORM_FROM[name]) return false;
+  if (stormState.phase === 'calm') {
+    if (stormState.lastStartAt !== null &&
+        stormState.clock - stormState.lastStartAt < stormDur(300)) return false;
+    stormStart();
+  }
+  stormState.phase = name; stormState.t = 0; stormState.phaseT = 0;
+  if (name === 'wall' || name === 'pass') stormState.thudWall = name === 'pass';
+  stormApply();
+  return true;
+}
+
 /* ============================================================================
    DESERT SPOON — v0.4 (Phase 0 — CrazyGames publishing fixes)
    First-person 3D desert digging incremental · HTML5 + Three.js r149 (WebGL)
@@ -486,6 +741,7 @@ function sellLoad() {
   const cash = kg * sellPrice();
   const startMoney = state.money;
   state.money += cash;
+  stormState.sales++; /* first-storm gate: one sale done (Phase 4) */
   state.loadKg = 0;
   addXp(kg * XP_PER_KG);
   const fillFrac = Math.min(1, kg / bagCapacity());
@@ -597,6 +853,8 @@ function loadStage(stage, opts) {
   finalShown = false;
   player.pos.set(stage.spawn.x, 0, stage.spawn.z);
   player.yaw = 0; player.pitch = 0;
+  forceCalm(); /* a stage change never inherits a half-finished storm */
+  stormState.suppressLeft = stormDur(90);
   refreshProgress();
   updateHUD();
 }
@@ -664,6 +922,7 @@ let fpsAcc = 0, fpsFrames = 0, fpsAvg = 60, lastFpsCheck = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
+  try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
   if (!started || paused || shopOpen) {
     if (postFX) postFX.render(scene, camera);
     else renderer.render(scene, camera);
@@ -906,6 +1165,7 @@ async function wipeSaveAndReset() {
   loadNote = '';
   displayedMoney = 0;
   scoopAcc = 0; swing = 1; shakeT = 0; sellAnim = null;
+  stormReset();
   refreshProgress();
   updateHUD();
 }
@@ -1010,7 +1270,15 @@ async function boot() {
       gotoStage: id => { const s = stageById(id); state.stageComplete = false; loadStage(s); saveGame(); },
       wipeSave: wipeSaveAndReset,
       get saveExists() { return rawSaveExists; },
-      get loadNote() { return loadNote; }
+      get loadNote() { return loadNote; },
+      storm: {
+        get phase() { return stormState.phase; },
+        get t() { return stormState.t; },
+        get phaseT() { return stormState.phaseT; },
+        get intensity() { return stormState.intensity; },
+        get timeToNext() { return stormState.phase === 'calm' ? Math.max(0, stormState.nextAt - stormState.clock) : 0; },
+        force: name => stormForce(name)
+      }
     };
     }
   } catch (err) {
