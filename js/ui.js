@@ -73,6 +73,7 @@ function updateHUD() {
   }
   const ng = $('next-goal');
   if (ng) ng.textContent = nextGoalText();
+  updateDailyChallenge();
 }
 function setPrompt(html) {
   /* The E key renders as a square key chip (index.html .key-chip), the
@@ -117,4 +118,127 @@ function updateStormHint() {
   if (phase === 'watch' && prev !== 'watch' && typeof started !== 'undefined' && started) {
     toast('DUST WALL FROM THE NORTH', 4000);
   }
+}
+
+/* ---- Daily challenge (Option A wave, Dave) ----
+   Dig DAILY_GOAL_KG in one local calendar day for a one-off $40.
+   State lives under its own SaveStore key ('daily.v1', same pattern as
+   skills.v1): { date: 'YYYY-MM-DD' (local), baseline, claimed }, where
+   baseline is state.totalRemoved the first time that date is seen, so
+   progress is totalRemoved - baseline and survives a reload. The reward
+   is claimed automatically, exactly once: claimed is set and persisted
+   before the money is granted, so a reload or a re-entrant HUD tick can
+   never pay twice. A date change during play starts a fresh challenge
+   from the then-current totalRemoved; a wiped save clears the record
+   (wipeSaveAndReset is wrapped below, same pattern as skills.js).
+   ui.js loads before save.js, so SaveStore is only touched from inside
+   functions that run after every script has loaded, and the record is
+   loaded lazily on the first HUD tick (boot calls updateHUD only after
+   loadGame, so totalRemoved already reflects the restored save).
+   updateHUD runs per frame, so the indicator text is written only when
+   it actually changes, and there is no extra timer. */
+const DAILY_GOAL_KG = 30;
+const DAILY_REWARD = 40;
+let daily = null; // { date, baseline, claimed } once loaded or created
+let dailyLoaded = false;
+let dailyLoadStarted = false;
+let dailyLoadGen = 0; // bumped on wipe so an in-flight load is discarded
+let dailyEl = null;
+let dailyShownText = null;
+function dailyTodayKey() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + m + '-' + day;
+}
+function dailySanitize(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (typeof raw.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) return null;
+  if (typeof raw.baseline !== 'number' || !Number.isFinite(raw.baseline)) return null;
+  return {
+    date: raw.date,
+    baseline: Math.min(1e12, Math.max(0, raw.baseline)),
+    claimed: raw.claimed === true
+  };
+}
+function saveDaily() {
+  if (!daily || typeof SaveStore === 'undefined') return;
+  try { SaveStore.set('daily.v1', JSON.stringify(daily)); } catch (e) {}
+}
+function startDaily(today) {
+  daily = { date: today, baseline: Math.max(0, state.totalRemoved || 0), claimed: false };
+  saveDaily();
+}
+async function loadDaily() {
+  const gen = dailyLoadGen;
+  /* totalRemoved at first sight of today: the baseline if there is no
+     saved record for today, captured before the async read. */
+  const seenAt = Math.max(0, state.totalRemoved || 0);
+  let saved = null;
+  try {
+    if (typeof SaveStore !== 'undefined') {
+      const raw = await SaveStore.get('daily.v1');
+      if (raw) saved = dailySanitize(JSON.parse(raw));
+    }
+  } catch (e) { saved = null; }
+  if (gen !== dailyLoadGen) return; // wiped while loading: keep the wipe
+  dailyLoaded = true;
+  const today = dailyTodayKey();
+  if (saved && saved.date === today) daily = saved;
+  else { daily = { date: today, baseline: seenAt, claimed: false }; saveDaily(); }
+}
+function dailyElement() {
+  if (dailyEl) return dailyEl;
+  const host = $('hud-tl');
+  if (!host) return null;
+  /* In flow under #next-goal inside the existing panel, so it can never
+     cover another HUD element; styled like #next-goal. */
+  dailyEl = document.createElement('div');
+  dailyEl.id = 'daily-challenge';
+  dailyEl.style.cssText = 'font-size:12px;color:#fde68a;margin-top:3px;font-weight:700;';
+  host.appendChild(dailyEl);
+  return dailyEl;
+}
+function updateDailyChallenge() {
+  const el = dailyElement();
+  if (!dailyLoaded) {
+    if (!dailyLoadStarted) { dailyLoadStarted = true; loadDaily(); }
+    const loading = 'Daily: dig 0.0 / ' + DAILY_GOAL_KG + ' kg \u00b7 $' + DAILY_REWARD;
+    if (el && dailyShownText !== loading) { dailyShownText = loading; el.textContent = loading; }
+    return;
+  }
+  const today = dailyTodayKey();
+  if (!daily || daily.date !== today) startDaily(today); // new local day
+  const progress = Math.max(0, Math.min(DAILY_GOAL_KG, (state.totalRemoved || 0) - daily.baseline));
+  if (!daily.claimed && progress >= DAILY_GOAL_KG - 1e-9) {
+    daily.claimed = true; // guard first, persisted before paying
+    saveDaily();
+    state.money += DAILY_REWARD;
+    if (typeof saveSoon === 'function') saveSoon(); // persist the reward
+    toast('Daily challenge complete \u00b7 +$' + DAILY_REWARD, 3600);
+  }
+  /* Floor to a tenth so the indicator never reads 30.0 before the claim. */
+  const shown = (Math.floor(progress * 10) / 10).toFixed(1);
+  const text = daily.claimed
+    ? 'Daily complete \u00b7 +$' + DAILY_REWARD + ' claimed'
+    : 'Daily: dig ' + shown + ' / ' + DAILY_GOAL_KG + ' kg \u00b7 $' + DAILY_REWARD;
+  if (el && text !== dailyShownText) { dailyShownText = text; el.textContent = text; }
+}
+/* A wiped save must not keep the old challenge: wrap core's reset the
+   same way skills.js does (skills loads after ui, so its wrapper chains
+   onto this one). The next HUD tick starts a fresh challenge for the
+   new game from the post-wipe totalRemoved. */
+if (typeof wipeSaveAndReset === 'function') {
+  const dailyBaseWipeSaveAndReset = wipeSaveAndReset;
+  wipeSaveAndReset = async function () {
+    dailyLoadGen++;
+    await dailyBaseWipeSaveAndReset();
+    daily = null;
+    dailyLoaded = true;
+    dailyLoadStarted = true;
+    dailyShownText = null;
+    try {
+      if (typeof SaveStore !== 'undefined') await SaveStore.remove('daily.v1');
+    } catch (e) {}
+  };
 }
