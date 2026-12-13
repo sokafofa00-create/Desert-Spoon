@@ -179,12 +179,15 @@
   #volume-wrap { right:calc(12px + var(--safe-right)) !important; bottom:calc(58px + var(--safe-bottom)) !important; }
   #skills-btn { left:calc(12px + var(--safe-left)) !important; bottom:calc(12px + var(--safe-bottom)) !important; }
   /* Touch: sound controls leave the bottom-right corner (SELL/DIG live
-     there) for the top right, under the stage panel (#hud-tr ends
-     ~86px down). Volume first, SOUND below it; both stay reachable. */
-  body.touch #volume-wrap { top:calc(96px + var(--safe-top)) !important;
-    right:calc(12px + var(--safe-right)) !important; bottom:auto !important; left:auto !important; }
-  body.touch #mute-btn { top:calc(136px + var(--safe-top));
-    right:calc(12px + var(--safe-right)); bottom:auto; }
+     there) and the top right (SHOP rises into them on short screens
+     with a top inset) for the empty strip at the top centre, between
+     the two HUD panels. Volume first, SOUND below it, both centred;
+     the toast stack starts at 88px, below both. */
+  body.touch #volume-wrap { top:calc(12px + var(--safe-top)) !important;
+    left:50% !important; right:auto !important; bottom:auto !important;
+    transform:translateX(-50%); }
+  body.touch #mute-btn { top:calc(56px + var(--safe-top));
+    left:50%; right:auto; bottom:auto; transform:translateX(-50%); }
 
   /* Full-screen panels built in JS (skills.js / world.js contracts):
      safe-area padding only, so their cards stay clear of a notch. */
@@ -219,12 +222,12 @@
     #volume-wrap { right:calc(8px + var(--safe-right)) !important; bottom:calc(78px + var(--safe-bottom)) !important; }
     #volume-slider { width:72px !important; }
     #skills-btn { left:calc(8px + var(--safe-left)) !important; bottom:calc(78px + var(--safe-bottom)) !important; }
-    /* Touch on a small screen: stage panel ends ~71px down, so the
-       sound controls sit higher than on a wide touch screen. */
-    body.touch #volume-wrap { top:calc(80px + var(--safe-top)) !important;
-      right:calc(8px + var(--safe-right)) !important; bottom:auto !important; }
-    body.touch #mute-btn { top:calc(120px + var(--safe-top));
-      right:calc(8px + var(--safe-right)); bottom:auto; }
+    /* Touch on a small screen: the top-centre strip is too narrow for
+       the slider between the two half-width panels, so hide it and
+       leave SOUND alone centred, below the panels (~119px) and above
+       the toast stack (158px). */
+    body.touch #volume-wrap { display:none !important; }
+    body.touch #mute-btn { top:calc(124px + var(--safe-top)); }
   }
 </style>
 </head>
