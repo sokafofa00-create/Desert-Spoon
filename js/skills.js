@@ -133,7 +133,7 @@ function buySkill(id) {
   skillRanks[id] = skillRank(id) + 1;
   applySkillEffects();
   saveSkills();
-  sfx.buy();
+  if (sfx.skillUnlock) sfx.skillUnlock(); else sfx.buy();
   toast(SKILLS[id].name + ' rank ' + skillRanks[id] + '/' + SKILLS[id].max);
   renderSkillTree();
   return true;
@@ -340,6 +340,9 @@ function addXp(amount) {
     const bonus = Math.round(10 * state.level * skillEffects().levelBonusMult);
     state.money += bonus;
     sfx.level();
+    // +1 skill point lands with the level: chime just after the fanfare
+    // so the two events read separately (sound exposed in shop.js).
+    if (sfx.skillPoint) setTimeout(() => sfx.skillPoint(), 350);
     spawnGold(new THREE.Vector3(player.pos.x, eyeY() - 0.5, player.pos.z), 30);
     shakeT = Math.max(shakeT, 0.8);
     toast('LEVEL ' + state.level + '! Bonus $' + bonus + ' · +1 skill point [K]');
