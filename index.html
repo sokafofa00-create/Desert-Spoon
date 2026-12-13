@@ -105,10 +105,15 @@
   #shop { position:fixed; inset:0; z-index:30; display:none; align-items:center; justify-content:center;
     background:rgba(5,8,16,.72); padding:16px; }
   #shop.on { display:flex; }
-  #shop-card { width:min(560px,94vw); max-height:88vh; overflow:auto; background:#1e293b; color:#fff;
+  /* position:relative + overflow:visible so the close button can overlap
+     the card corner; the item list scrolls itself (.ds-list in shop.js). */
+  #shop-card { position:relative; width:min(760px,94vw); max-height:88vh; overflow:visible; background:#18263d; color:#fff;
     border-radius:18px; border:1px solid rgba(255,255,255,.15); padding:20px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
-  #shop-card h2 { font-size:24px; color:#ffd94d; letter-spacing:1px; }
-  #shop-money { font-size:17px; font-weight:900; color:#4ade80; margin:6px 0 14px; }
+  /* padding-right keeps the balance where it was before the close button
+     left the header flow (26px button + 14px gap). */
+  #shop-head { display:flex; align-items:center; gap:14px; margin-bottom:6px; padding-right:40px; }
+  #shop-card h2 { flex:1; font-size:24px; color:#ffd94d; letter-spacing:1px; }
+  #shop-money { font-size:17px; font-weight:900; color:#4ade80; margin:0; white-space:nowrap; }
   .shop-item { display:flex; align-items:center; gap:12px; background:rgba(255,255,255,.06);
     border:1px solid rgba(255,255,255,.1); border-radius:12px; padding:12px; margin-bottom:10px; }
   .shop-icon { width:46px; height:46px; flex:0 0 auto; display:flex; align-items:center; justify-content:center;
@@ -121,9 +126,13 @@
     border-bottom:3px solid #14532d; border-radius:10px; font-weight:900; font-size:15px;
     padding:10px 16px; cursor:pointer; font-family:inherit; white-space:nowrap; }
   .shop-buy:disabled { background:#374151; border-bottom-color:#1f2937; color:#9ca3af; cursor:default; }
-  #shop-close { pointer-events:auto; width:100%; margin-top:6px; background:#374151; color:#fff; border:0;
-    border-bottom:3px solid #111827; border-radius:10px; font-weight:800; font-size:16px;
-    padding:11px; cursor:pointer; font-family:inherit; }
+  #shop-close { pointer-events:auto; position:absolute; top:-8px; right:-8px; z-index:1;
+    width:26px; height:26px; background:#fc7464; color:#fff;
+    border:0; border-radius:6px; font-weight:900; font-size:16px; line-height:1;
+    padding:0; cursor:pointer; font-family:inherit; }
+  /* ?debug=1 perf overlay (created in js/world.js with inline top/left):
+     sit below the top-left HUD money panel instead of covering it. */
+  #debug-perf { top:172px !important; left:12px !important; }
 
   /* ---------- Mobile controls (touch devices only — see game.js) ---------- */
   #touch-ui { position:fixed; inset:0; z-index:15; pointer-events:none; display:none; }
@@ -215,10 +224,12 @@
 <!-- Shop -->
 <div id="shop">
   <div id="shop-card">
-    <h2>SUPPLY TERMINAL</h2>
-    <div id="shop-money">Your money: $0.00</div>
+    <div id="shop-head">
+      <h2>SUPPLY TERMINAL</h2>
+      <div id="shop-money">Your money: $0.00</div>
+      <button id="shop-close" aria-label="Close shop" title="Close [E / Esc]">&times;</button>
+    </div>
     <div id="shop-items"></div>
-    <button id="shop-close">CLOSE [E / Esc]</button>
   </div>
 </div>
 
