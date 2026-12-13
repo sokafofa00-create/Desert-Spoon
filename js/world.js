@@ -1546,7 +1546,7 @@ let contractState = { activeId: null, baseline: 0, completed: 0 };
 let contractsLoaded = false;
 let contractsOpen = false;
 let contractClaiming = false;
-let contractPanel = null, contractPromptEl = null, contractPromptText = '';
+let contractPanel = null;
 
 function contractById(id) { return CONTRACTS.find(c => c.id === id) || null; }
 function contractActive() { return contractById(contractState.activeId); }
@@ -1620,16 +1620,22 @@ function claimContract() {
      any reward is paid, makes a double click / double E pay once only. */
   if (!contractsLoaded || contractClaiming || !c || !contractReady()) return false;
   contractClaiming = true;
-  contractState.activeId = null;
-  contractState.baseline = 0;
-  contractState.completed = Math.min(CONTRACTS.length, contractState.completed + 1);
-  state.money += c.reward;
-  saveContracts();
-  if (typeof saveSoon === 'function') saveSoon(); // persist the reward in the main save
-  if (typeof updateHUD === 'function') updateHUD();
-  sfx.buy();
-  toast('Contract complete: +$' + c.reward);
-  contractClaiming = false;
+  try {
+    contractState.activeId = null;
+    contractState.baseline = 0;
+    contractState.completed = Math.min(CONTRACTS.length, contractState.completed + 1);
+    state.money += c.reward;
+    saveContracts();
+    /* Persist the reward in the main save immediately, not via the
+       400 ms saveSoon debounce: closing the tab in that window would
+       lose the money. saveGame snapshots state synchronously on call. */
+    if (typeof saveGame === 'function') saveGame();
+    if (typeof updateHUD === 'function') updateHUD();
+    sfx.buy();
+    toast('Contract complete: +$' + c.reward);
+  } finally {
+    contractClaiming = false; // never leave the guard stuck on a throw
+  }
   renderContracts();
   return true;
 }
@@ -1644,22 +1650,12 @@ wipeSaveAndReset = async function () {
   if (contractsOpen) renderContracts();
 };
 
-/* ---- Contracts panel + prompt (DOM built here so index.html and
-   ui.js stay untouched, same pattern as the skill tree panel) ---- */
+/* ---- Contracts panel (DOM built here so index.html stays untouched,
+   same pattern as the skill tree panel). The proximity prompt goes
+   through ui.js setPrompt from core's animate loop, like every other
+   context prompt — no hand-rolled pill, no second rAF loop. ---- */
 function buildContractsUI() {
   if (contractPanel) return;
-  contractPromptEl = document.createElement('div');
-  contractPromptEl.id = 'ds-contracts-prompt';
-  contractPromptEl.style.cssText = 'position:absolute;left:50%;bottom:152px;' +
-    'transform:translateX(-50%);z-index:41;display:none;pointer-events:auto;' +
-    'cursor:pointer;background:rgba(17,24,39,.88);border:1px solid rgba(250,204,21,.65);' +
-    'border-radius:999px;padding:8px 16px;color:#fde68a;' +
-    'font:700 14px system-ui,sans-serif;white-space:nowrap;max-width:92vw;';
-  contractPromptEl.addEventListener('click', () => {
-    if (!contractsOpen) openContracts();
-  });
-  document.body.appendChild(contractPromptEl);
-
   contractPanel = document.createElement('div');
   contractPanel.id = 'ds-contracts-panel';
   contractPanel.style.cssText = 'position:fixed;inset:0;z-index:60;display:none;' +
@@ -1750,6 +1746,7 @@ function openContracts() {
   buildContractsUI();
   contractsOpen = true;
   paused = true; // freeze the world while choosing, like the skill tree
+  if (typeof setPrompt === 'function') setPrompt('');
   contractPanel.style.display = 'flex';
   if (document.pointerLockElement) document.exitPointerLock();
   sfx.click();
@@ -1767,10 +1764,9 @@ function closeContracts() {
 document.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (contractsOpen) {
-    /* Keep the skill tree (K, registered later in skills.js) from
-       opening over this panel; E/Esc close, like the shop. */
-    if (e.key === 'k' || e.key === 'K') e.stopImmediatePropagation();
-    else if (e.key === 'e' || e.key === 'E' || e.key === 'Escape') closeContracts();
+    /* E/Esc close, like the shop. K cannot open the skill tree over
+       this panel: openSkillTree in skills.js refuses while paused. */
+    if (e.key === 'e' || e.key === 'E' || e.key === 'Escape') closeContracts();
     return;
   }
   if ((e.key === 'e' || e.key === 'E') && started && !paused && !shopOpen &&
@@ -1778,38 +1774,32 @@ document.addEventListener('keydown', e => {
     openContracts(); // no-op if hubTarget() resolves to hopper/terminal
   }
 });
-/* Proximity prompt: checked on a throttled rAF tick (no setInterval),
-   and the DOM is written only when the text or visibility changes. */
-let contractPromptLastCheck = 0;
-function updateContractsPrompt(now) {
-  requestAnimationFrame(updateContractsPrompt);
-  if (now - contractPromptLastCheck < 150) return;
-  contractPromptLastCheck = now;
-  buildContractsUI();
-  let text = '';
-  if (started && !paused && !shopOpen && !contractsOpen && nearContractsBoard() &&
-      !(typeof hubTarget === 'function' && hubTarget())) {
-    if (contractReady()) {
-      text = (isTouch ? 'Tap' : 'Press E') + ' — contract ready: claim $' +
-        contractActive().reward + ' at the CONTRACTS board';
-    } else if (contractActive()) {
-      text = 'Contract: ' + Math.min(contractProgressKg(), contractActive().goalKg)
-        .toFixed(1) + ' / ' + contractActive().goalKg + ' kg · ' +
-        (isTouch ? 'tap' : 'E') + ' for the CONTRACTS board';
-    } else if (contractNext()) {
-      text = (isTouch ? 'Tap' : 'Press E') + ' — CONTRACTS board: remove ' +
-        contractNext().goalKg + ' kg for $' + contractNext().reward;
-    } else {
-      text = (isTouch ? 'Tap' : 'Press E') + ' — CONTRACTS board: all contracts done';
-    }
+/* Proximity prompt HTML for core's animate loop, which feeds it to
+   ui.js setPrompt in the same priority chain as the hopper/terminal
+   prompts (those win: hubTarget() non-null returns ''). No own rAF
+   loop and no own pill, so the board prompt looks like the rest of
+   the game. Touch opens the board via the CONTRACTS action button
+   core shows while this returns non-empty. */
+function contractsPromptHtml() {
+  if (!started || paused || shopOpen || contractsOpen || !nearContractsBoard() ||
+      (typeof hubTarget === 'function' && hubTarget())) return '';
+  const open = isTouch ? 'Tap <b>CONTRACTS</b>' : 'Press <b>E</b>';
+  if (contractReady()) {
+    return open + ' — contract ready: claim <b>$' +
+      contractActive().reward + '</b> at the <b>CONTRACTS</b> board';
   }
-  if (text !== contractPromptText) {
-    contractPromptText = text;
-    contractPromptEl.textContent = text;
-    contractPromptEl.style.display = text ? 'block' : 'none';
+  if (contractActive()) {
+    return 'Contract: ' +
+      Math.min(contractProgressKg(), contractActive().goalKg).toFixed(1) +
+      ' / ' + contractActive().goalKg + ' kg · ' + open +
+      ' for the <b>CONTRACTS</b> board';
   }
+  if (contractNext()) {
+    return open + ' — <b>CONTRACTS</b> board: remove ' +
+      contractNext().goalKg + ' kg for <b>$' + contractNext().reward + '</b>';
+  }
+  return open + ' — <b>CONTRACTS</b> board: all contracts done';
 }
-requestAnimationFrame(updateContractsPrompt);
 /* SaveStore is defined in save.js, which loads after world.js, so the
    first load waits until every script has run. */
 if (document.readyState === 'loading') {
@@ -1827,6 +1817,7 @@ window.Contracts = {
   claim: claimContract,
   open: openContracts,
   close: closeContracts,
+  promptHtml: contractsPromptHtml,
   get loaded() { return contractsLoaded; },
   get open_() { return contractsOpen; }
 };

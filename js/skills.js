@@ -288,7 +288,11 @@ function renderSkillTree() {
   }
 }
 function openSkillTree() {
-  if (!started || shopOpen) return;
+  /* paused guard: K must not open the tree over another panel that
+     froze the world (contracts board, pause, stage screens) — this
+     must not depend on keydown listener registration order. Closing
+     is unaffected: the K handler routes to closeSkillTree while open. */
+  if (!started || paused || shopOpen) return;
   if (!$('pause-screen').classList.contains('hidden')) return;
   buildSkillUI();
   skillsOpen = true;
