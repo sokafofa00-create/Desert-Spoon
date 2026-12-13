@@ -189,7 +189,6 @@ let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data 
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, duneMat = null, decorGroup = null;
 let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
-const palmGroups = []; // {g, phase} for storm palm sway (rebuilt with decor)
 let handTool = null, sandMound = null;
 let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
 const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
@@ -246,10 +245,46 @@ function makeEnvironment() {
    base. Like the fence (PR #64), makePalm only collects transformed
    geometries; buildMergedPalms() merges every palm into one mesh per
    material (4 draw calls total, was 10 meshes per palm), all sharing
-   one texture and four materials. Palms are static once merged, so
-   palmGroups stays empty and the storm sway loop is a no-op. */
+   one texture and four materials. Sway survives the merge: every
+   vertex carries aPalm = (base x, 0, base z, phase), and the vertex
+   shader rotates it around its own palm's base by
+   amp * sin(time + phase) -- amp 0.03 rad in a storm, a fifth of
+   that (0.006) as calm breeze, exactly the pre-merge group sway.
+   The shadow depth materials get the same displacement, so shadows
+   sway with the palms. Still 4 draw calls. */
 let palmAssets = null;
 const palmGeos = { trunk: [], leafLight: [], leafDark: [], nut: [] };
+/* Shared sway uniforms: updateStormWall writes time/amp here once per
+   frame and every palm material (colour + depth) reads the same
+   objects, so the four merged meshes stay in step. */
+const palmSway = { uPalmTime: { value: 0 }, uPalmAmp: { value: 0.006 } };
+function palmSwayGLSL(vec, base) {
+  return 'float palmAz = uPalmAmp * sin(uPalmTime * 1.3 + aPalm.w);\n' +
+    'float palmAx = uPalmAmp * 0.5 * sin(uPalmTime * 0.9 + aPalm.w * 1.7);\n' +
+    'vec3 palmP = ' + vec + (base ? ' - aPalm.xyz' : '') + ';\n' +
+    'float palmCz = cos(palmAz), palmSz = sin(palmAz);\n' +
+    'palmP = vec3(palmP.x * palmCz - palmP.y * palmSz,\n' +
+    '  palmP.x * palmSz + palmP.y * palmCz, palmP.z);\n' +
+    'float palmCx = cos(palmAx), palmSx = sin(palmAx);\n' +
+    'palmP = vec3(palmP.x, palmP.y * palmCx - palmP.z * palmSx,\n' +
+    '  palmP.y * palmSx + palmP.z * palmCx);\n' +
+    vec + ' = palmP' + (base ? ' + aPalm.xyz' : '') + ';';
+}
+function addPalmSway(mat, key) {
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, palmSway);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>',
+        '#include <common>\nattribute vec4 aPalm;\n' +
+        'uniform float uPalmTime;\nuniform float uPalmAmp;')
+      .replace('#include <beginnormal_vertex>',
+        '#include <beginnormal_vertex>\n' + palmSwayGLSL('objectNormal', false))
+      .replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n' + palmSwayGLSL('transformed', true));
+  };
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
 function palmFrondTexture() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const g = c.getContext('2d');
@@ -290,10 +325,10 @@ function ensurePalmAssets() {
       - Math.abs(pos.getZ(i)) * 0.3);
   }
   leaf.computeVertexNormals();
-  const leafMat = hex => std({
+  const leafMat = hex => addPalmSway(std({
     color: hex, map: frondTex, alphaTest: 0.4,
     side: THREE.DoubleSide, roughness: 0.9
-  });
+  }), 'palm-sway-v1');
   palmAssets = {
     // 5 trunk segments, radii tapering up with a small bulge at each
     // joint so the stacking reads at distance.
@@ -301,10 +336,18 @@ function ensurePalmAssets() {
       0.27 - 0.026 * (i + 1), 0.29 - 0.026 * i, 0.74, 8)),
     leaf,
     nut: new THREE.SphereGeometry(1, 7, 5),
-    trunkMat: std({ color: 0x8a6b45, roughness: 0.95 }),
+    trunkMat: addPalmSway(std({ color: 0x8a6b45, roughness: 0.95 }),
+      'palm-sway-v1'),
     leafLightMat: leafMat(0x3f8f3a),
     leafDarkMat: leafMat(0x2f7a2e),
-    nutMat: std({ color: 0x6b4a2a, roughness: 0.9 })
+    nutMat: addPalmSway(std({ color: 0x6b4a2a, roughness: 0.9 }),
+      'palm-sway-v1'),
+    // Shadow pass: same sway, fronds keep their alpha-tested shape.
+    depthMat: addPalmSway(new THREE.MeshDepthMaterial(
+      { depthPacking: THREE.RGBADepthPacking }), 'palm-sway-depth-v1'),
+    leafDepthMat: addPalmSway(new THREE.MeshDepthMaterial(
+      { depthPacking: THREE.RGBADepthPacking, map: frondTex,
+        alphaTest: 0.4 }), 'palm-sway-depth-v1')
   };
   return palmAssets;
 }
@@ -320,8 +363,17 @@ function makePalm(x, z, scale) {
   const palmM = new THREE.Matrix4().compose(
     new THREE.Vector3(x, 0, z), new THREE.Quaternion(),
     new THREE.Vector3(s, s, s));
-  const put = (list, geo, localM) =>
-    list.push(geo.clone().applyMatrix4(palmM.clone().multiply(localM)));
+  const swayPhase = palmHash(x, z, 50) * Math.PI * 2;
+  const put = (list, geo, localM) => {
+    const g = geo.clone().applyMatrix4(palmM.clone().multiply(localM));
+    const n = g.attributes.position.count;
+    const palm = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      palm[i * 4] = x; palm[i * 4 + 2] = z; palm[i * 4 + 3] = swayPhase;
+    }
+    g.setAttribute('aPalm', new THREE.BufferAttribute(palm, 4));
+    list.push(g);
+  };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   // Trunk: chain of segments, each leaning 3.5-5 deg further toward a
@@ -371,15 +423,19 @@ function makePalm(x, z, scale) {
 function buildMergedPalms() {
   const a = ensurePalmAssets();
   const parts = [
-    [palmGeos.trunk, a.trunkMat, true],
-    [palmGeos.leafLight, a.leafLightMat, true],
-    [palmGeos.leafDark, a.leafDarkMat, true],
-    [palmGeos.nut, a.nutMat, false]
+    [palmGeos.trunk, a.trunkMat, a.depthMat],
+    [palmGeos.leafLight, a.leafLightMat, a.leafDepthMat],
+    [palmGeos.leafDark, a.leafDarkMat, a.leafDepthMat],
+    [palmGeos.nut, a.nutMat, null]
   ];
-  for (const [geos, mat, shadow] of parts) {
+  for (const [geos, mat, depthMat] of parts) {
     if (!geos.length) continue;
-    const mesh = new THREE.Mesh(mergeGeometries(geos), mat);
-    mesh.castShadow = shadow;
+    const geo = mergeGeometries(geos);
+    geo.computeBoundingSphere();
+    geo.boundingSphere.radius += 0.2; // sway headroom for culling
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = !!depthMat;
+    if (depthMat) mesh.customDepthMaterial = depthMat;
     (decorGroup || scene).add(mesh);
     geos.length = 0;
   }
@@ -1063,19 +1119,22 @@ function fencePanel(x, z, rotY, len, ci) {
   else addBoxCollider(x, z, 0.06, len / 2);
   fencePanelCount++;
 }
-/* Merge already-transformed indexed geometries (position/normal/uv)
-   into one BufferGeometry. No BufferGeometryUtils in the vendored
-   THREE r149 build, and boxes are all we merge, so this stays small. */
+/* Merge already-transformed indexed geometries (position/normal/uv,
+   plus aPalm when the parts carry it) into one BufferGeometry. No
+   BufferGeometryUtils in the vendored THREE r149 build, so this
+   stays small. */
 function mergeGeometries(geos) {
   let vTotal = 0, iTotal = 0;
   for (const g of geos) { vTotal += g.attributes.position.count; iTotal += g.index.count; }
   const pos = new Float32Array(vTotal * 3), nor = new Float32Array(vTotal * 3);
   const uv = new Float32Array(vTotal * 2), idx = new Uint32Array(iTotal);
+  const palm = geos[0].attributes.aPalm ? new Float32Array(vTotal * 4) : null;
   let vOff = 0, iOff = 0;
   for (const g of geos) {
     pos.set(g.attributes.position.array, vOff * 3);
     nor.set(g.attributes.normal.array, vOff * 3);
     uv.set(g.attributes.uv.array, vOff * 2);
+    if (palm) palm.set(g.attributes.aPalm.array, vOff * 4);
     const gi = g.index.array;
     for (let i = 0; i < gi.length; i++) idx[iOff + i] = gi[i] + vOff;
     vOff += g.attributes.position.count; iOff += gi.length;
@@ -1084,6 +1143,7 @@ function mergeGeometries(geos) {
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (palm) out.setAttribute('aPalm', new THREE.BufferAttribute(palm, 4));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   return out;
 }
@@ -1333,7 +1393,6 @@ function buildZoneMarkers(stage) {
    rebuilds per stage (props with gameplay roles arrive in Issue #18). */
 function buildDecorations(stage) {
   if (decorGroup) { scene.remove(decorGroup); }
-  palmGroups.length = 0; // palms are rebuilt below with the decor
   decorGroup = new THREE.Group();
   scene.add(decorGroup);
   for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
@@ -1686,11 +1745,8 @@ function updateStormWall(dt, phase, t) {
   const intensity = Math.max(0, Math.min(1, st.intensity));
   // Palm sway: up to 0.03 rad on a sine, amplitude follows the phase;
   // a fifth of it remains as ordinary breeze in calm (living world).
-  const amp = 0.03 * (0.2 + 0.8 * intensity);
-  for (const palm of palmGroups) {
-    palm.g.rotation.z = Math.sin(st.clock * 1.3 + palm.phase) * amp;
-    palm.g.rotation.x = Math.sin(st.clock * 0.9 + palm.phase * 1.7) * amp * 0.5;
-  }
+  palmSway.uPalmTime.value = st.clock;
+  palmSway.uPalmAmp.value = 0.03 * (0.2 + 0.8 * intensity);
   if (!stormWallGroup) return;
   if (!st.enabled || phase === 'calm' || phase === 'clear') {
     stormWallGroup.visible = false; // clear: wall has passed and faded
