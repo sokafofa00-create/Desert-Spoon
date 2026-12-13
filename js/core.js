@@ -546,7 +546,17 @@ const stick = { active: false, id: null, dx: 0, dy: 0 };
 let lookTouch = { active: false, id: null, lx: 0, ly: 0 };
 function initTouch() {
   if (!isTouch) return;
+  document.body.classList.add('touch'); // index.html moves the sound controls top-right
   $('touch-ui').classList.add('on');
+  // Start screen speaks touch on touch devices: no mouse/keyboard lines.
+  const howto = $('start-howto'), note = $('start-note');
+  if (howto) howto.innerHTML =
+    '<div><span class="k">DIG</span> Hold <b>DIG</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>joystick</b> to move</div>' +
+    '<div><span class="k">SELL</span> Walk to the yellow <b>Hopper</b> and tap <b>SELL</b> to sell sand by the kilo</div>' +
+    '<div><span class="k">SHOP</span> At the blue <b>Supply Terminal</b> tap <b>SHOP</b> to buy better tools &amp; bags</div>' +
+    '<div><span class="k">LOOK</span> <b>Drag</b> on the screen to look around</div>';
+  if (note) note.innerHTML =
+    'Touch controls ready &middot; Progress saves automatically &middot; v0.6 &mdash; Phase 2';
   const zone = $('stick-zone'), knob = $('stick-knob');
   zone.addEventListener('touchstart', e => {
     e.preventDefault();
