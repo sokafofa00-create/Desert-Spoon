@@ -178,7 +178,7 @@ let terminalPos = new THREE.Vector3(-3.6, 0, 10);
    status lamp and tank fill from game state every frame. */
 const hubFx = {
   group: null,
-  hopperMouth: new THREE.Vector3(3.6, 3.15, 10),
+  hopperMouth: new THREE.Vector3(3.6, 3.55, 10), // ART-DIRECTION 4.4 mouth height
   onSell: null // optional callback(kg, cash), set by the sell-animation task
 };
 const hubState = {
@@ -289,12 +289,57 @@ function drawScale(kg, cash) {
   hubState.scaleTex.needsUpdate = true;
 }
 
+
+/* ART-DIRECTION 4.3/4.4 machine plates: wide canvas so lettering is not
+   stretched by the plate aspect (signTexture is square). */
+function plateTexture(text, bg, fg, sub) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = sub ? 256 : 160; // match plate aspect (2:1 / 3.2:1)
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, 512, c.height);
+  g.strokeStyle = fg; g.lineWidth = 8; g.strokeRect(6, 6, 500, c.height - 12);
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '900 64px Trebuchet MS, sans-serif';
+  g.fillText(text, 256, sub ? 96 : 82);
+  if (sub) { g.font = '700 34px Trebuchet MS, sans-serif'; g.fillText(sub, 256, 176); }
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 8;
+  return tex;
+}
+/* Diagonal hazard stripes for the hopper skirt (4.4): red on yellow per
+   the coordinator's wave-2 assignment, ~0.5 m stripes on the front face. */
+function hazardTexture() {
+  const c = document.createElement('canvas'); c.width = 384; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f7c40a'; g.fillRect(0, 0, 384, 128);
+  g.fillStyle = '#dc2626';
+  for (let x = -128; x < 384; x += 128) {
+    g.beginPath();
+    g.moveTo(x, 128); g.lineTo(x + 64, 128); g.lineTo(x + 192, 0); g.lineTo(x + 128, 0);
+    g.closePath(); g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 8;
+  return tex;
+}
+/* Kiosk counter screen (4.3): dark glass, one green status line. */
+function screenTexture() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 80;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0f172a'; g.fillRect(0, 0, 128, 80);
+  g.fillStyle = '#4ade80'; g.fillRect(12, 36, 104, 3);
+  g.fillRect(12, 52, 64, 3);
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
 /* Hopper redesign (Issue #19): open funnel with a dark mouth and grate,
    digital kg/$ scale, a tank window that fills as sand is sold, a status
    lamp (green = bag has sand to sell), sacks, and a two-sided sign. */
 function makeHopper() {
   const g = new THREE.Group();
-  const yellow = std({ color: 0xeab308, roughness: 0.5, metalness: 0.35 });
+  const yellow = std({ color: 0xf7c40a, roughness: 0.5, metalness: 0.35 }); // palette hopper yellow
   const grey = std({ color: 0x6b7280, roughness: 0.55, metalness: 0.55 });
   const dark = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
   // tank body
@@ -302,10 +347,14 @@ function makeHopper() {
   body.position.y = 1.45; body.castShadow = true; g.add(body);
   const band = new THREE.Mesh(new THREE.BoxGeometry(3.06, 0.22, 2.36), dark);
   band.position.y = 2.32; g.add(band);
+  // hazard skirt (4.4): striped band along the bottom, reads from 15 m
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(3.06, 0.5, 2.36),
+    std({ map: hazardTexture(), roughness: 0.7 }));
+  skirt.position.y = 0.35; skirt.castShadow = true; g.add(skirt);
   // open funnel: truncated cone shell, dark mouth disc, grate bars
   const funnel = new THREE.Mesh(
     new THREE.CylinderGeometry(1.75, 0.55, 1.15, 4, 1, true),
-    std({ color: 0x9ca3af, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }));
+    std({ color: 0xb9bec4, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide })); // palette funnel grey
   funnel.position.y = 3.0; funnel.rotation.y = Math.PI / 4; funnel.castShadow = true; g.add(funnel);
   const mouth = new THREE.Mesh(new THREE.CircleGeometry(1.18, 4),
     new THREE.MeshBasicMaterial({ color: 0x0a0a0a }));
@@ -315,7 +364,8 @@ function makeHopper() {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(2.3 - Math.abs(i) * 0.42, 0.05, 0.09), dark);
     bar.position.set(0, 3.56, i * 0.42); g.add(bar);
   }
-  const rim = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.16, 2.62), dark);
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.16, 2.62),
+    std({ color: 0xfff516, roughness: 0.45, metalness: 0.2 })); // palette rim yellow (4.4)
   rim.position.y = 3.6; rim.castShadow = true; g.add(rim);
   const rimHole = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.18, 2.3),
     new THREE.MeshBasicMaterial({ color: 0x0a0a0a }));
@@ -344,19 +394,23 @@ function makeHopper() {
   hubState.lampMat = std({ color: 0x374151, roughness: 0.4, emissive: 0xf59e0b, emissiveIntensity: 1.2 });
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), hubState.lampMat);
   lamp.position.set(1.35, 3.18, 1.0); g.add(lamp);
-  // filled sacks beside the chute
-  const sackMat = std({ color: 0xd9a066, roughness: 0.95 });
-  for (let i = 0; i < 3; i++) {
+  // filled sacks in a loose triangle against the chute side (4.4); centres
+  // sit clear of the body collider box (hx 1.65, front edge z 1.55) so the
+  // spheres never intersect it, with their own circle collider instead
+  const sackMat = std({ color: 0xeca41c, roughness: 0.95 }); // palette sack amber
+  [[-2.2, 1.15], [-1.45, 2.1], [-2.35, 2.05]].forEach(([sx, sz]) => {
     const sack = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), sackMat);
     sack.scale.set(1, 0.75, 1);
-    sack.position.set(-1.9 + (i % 2) * 0.75, 0.38, 1.15 + Math.floor(i / 2) * 0.75);
+    sack.position.set(sx, 0.38, sz);
     sack.castShadow = true;
     g.add(sack);
-  }
+  });
+  colliders.push({ x: hopperPos.x - 1.95, z: hopperPos.z + 1.7, r: 0.8 });
   // two-sided sign (readable from spawn and from the sand)
-  const signMat = new THREE.MeshBasicMaterial({ map: signTexture('SELL SAND', '#111827', '#facc15') });
+  const signMat = new THREE.MeshBasicMaterial({
+    map: plateTexture('SELL SAND', '#111827', '#facc15', 'DEPOSIT HERE') });
   const signF = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
-  signF.position.set(0, 1.05, 1.16); g.add(signF);
+  signF.position.set(-0.35, 1.22, 1.17); g.add(signF); // navy front plate (4.4), clear of window + skirt
   const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
   signB.position.set(0, 1.6, -1.16); signB.rotation.y = Math.PI; g.add(signB);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
@@ -428,7 +482,7 @@ function priceBoardTexture() {
    and a price board with the real catalog prices. */
 function makeTerminal() {
   const g = new THREE.Group();
-  const blue = std({ color: 0x1e6fd9, roughness: 0.55, metalness: 0.15 });
+  const blue = std({ color: 0x147cac, roughness: 0.55, metalness: 0.15 }); // palette kiosk blue (4.3)
   const white = std({ color: 0xf1f5f9, roughness: 0.6 });
   const wood = std({ color: 0x8a5f36, roughness: 0.85 });
   const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
@@ -460,14 +514,19 @@ function makeTerminal() {
   const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
   crate.position.set(1.2, 2.47, -0.72); crate.castShadow = true; g.add(crate);
   // canopy: striped, front edge below the sign so it never hides it
-  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7),
-    std({ map: stripeTexture('#ffffff', '#1e6fd9'), roughness: 0.8, side: THREE.DoubleSide }));
+  const awningTex = stripeTexture('#ffffff', '#147cac');
+  awningTex.wrapS = THREE.RepeatWrapping; awningTex.repeat.set(2, 1); // ~0.5 m stripes (4.3)
+  const awningMat = std({ map: awningTex, roughness: 0.8, side: THREE.DoubleSide });
+  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), awningMat);
   canopy.position.set(0, 3.05, 0.55); canopy.rotation.x = -0.42; canopy.castShadow = true; g.add(canopy);
+  // awning valance/frieze hanging from the canopy front edge
+  const valance = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 0.3), awningMat);
+  valance.position.set(0, 2.13, 0.91); valance.castShadow = true; g.add(valance);
   const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 2.5), darkWood);
   roof.position.set(0, 3.32, -0.1); roof.castShadow = true; g.add(roof);
   // lit sign above the canopy + price board on the counter front
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95),
-    new THREE.MeshBasicMaterial({ map: signTexture('DESERT SUPPLY', '#ffffff', '#1e6fd9') }));
+    new THREE.MeshBasicMaterial({ map: plateTexture('DESERT SUPPLY', '#ffffff', '#147cac') }));
   sign.position.set(0, 3.95, 0.35); g.add(sign);
   const signBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.1), darkWood);
   signBack.position.set(0, 3.95, 0.28); g.add(signBack);
@@ -475,6 +534,17 @@ function makeTerminal() {
     const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.75, 0.09), darkWood);
     strut.position.set(px, 3.55, 0.3); g.add(strut);
   });
+  // powered counter screen (4.3): dark glass, green status line, on a stand
+  const screenStand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.1),
+    std({ color: 0x1f2937, roughness: 0.6 }));
+  screenStand.position.set(-1.25, 1.16, 0.92); g.add(screenStand);
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.44, 0.05),
+    std({ color: 0x0f172a, roughness: 0.35 }));
+  screen.position.set(-1.25, 1.48, 0.92); screen.rotation.x = -0.12; g.add(screen);
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.36),
+    new THREE.MeshBasicMaterial({ map: screenTexture() }));
+  screenFace.position.set(-1.25, 1.48, 0.92); screenFace.rotation.x = -0.12;
+  screenFace.translateZ(0.03); g.add(screenFace);
   const board = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19),
     new THREE.MeshBasicMaterial({ map: priceBoardTexture() }));
   board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08; g.add(board);
@@ -745,7 +815,9 @@ function updateHub() {
   const on = kg > 0.01;
   if (on !== hubState.lampOn && hubState.lampMat) {
     hubState.lampOn = on;
-    hubState.lampMat.emissive.set(on ? 0x22c55e : 0xf59e0b);
+    // 4.4: amber when the bag has sand, dark grey when empty
+    hubState.lampMat.emissive.set(on ? 0xf59e0b : 0x374151);
+    hubState.lampMat.emissiveIntensity = on ? 1.2 : 0.05;
   }
   if (hubState.tankFill) {
     const frac = ((state.totalRemoved % 500) / 500);
