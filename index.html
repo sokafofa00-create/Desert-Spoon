@@ -29,7 +29,7 @@
   #xp-wrap { flex:1; }
   #xp-label { font-size:10px; letter-spacing:2px; color:#e2e8f0; font-weight:700; }
   #xp-bar { height:9px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin-top:3px; }
-  #xp-fill { height:100%; width:0%; background:linear-gradient(90deg,#fde047,#f59e0b); border-radius:99px; transition:width .25s; }
+  #xp-fill { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#fde047); border-radius:99px; transition:width .25s; }
   #xp-text { font-size:11px; color:#e2e8f0; margin-top:3px; font-weight:700; }
   #tool-line { font-size:13px; color:#ffd94d; margin-top:7px; font-weight:700; }
   #next-goal { font-size:12px; color:#a5f3fc; margin-top:5px; font-weight:700; }
@@ -50,9 +50,13 @@
   #bag-name { background:#f97316; color:#fff; font-size:11px; font-weight:900; letter-spacing:1px;
     padding:4px 9px; border-radius:8px; white-space:nowrap; }
   #bag-kg { font-size:18px; font-weight:900; color:#fff; white-space:nowrap; }
-  #bag-value { font-size:16px; font-weight:900; color:#4ade80; white-space:nowrap; }
+  #bag-value { font-size:16px; font-weight:900; color:#5cdc6c; white-space:nowrap; margin-left:auto; }
   #bag-bar { height:11px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin-top:7px; }
-  #bag-fill { height:100%; width:0%; background:linear-gradient(90deg,#fde047,#f59e0b); border-radius:99px; transition:width .15s; }
+  /* Bag meter states (ART-DIRECTION 4.10): gold below 60%, gold-to-orange
+     60-99%, solid red at 100% — the unmistakable "go sell" signal. */
+  #bag-fill { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#fde047); border-radius:99px; transition:width .15s; }
+  #bag-fill.mid { background:linear-gradient(90deg,#f59e0b,#f97316); }
+  #bag-fill.full { background:#ef4444; }
 
   #crosshair { position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px;
     border-radius:50%; background:rgba(255,255,255,.95); border:2px solid rgba(0,0,0,.75);
@@ -62,8 +66,20 @@
     background:rgba(30,41,59,.92); color:#fff; font-weight:700; font-size:15px;
     padding:9px 18px; border-radius:99px; border:1px solid rgba(255,255,255,.2); white-space:nowrap; display:none; }
   #prompt b { color:#ffd94d; }
-  #toasts { position:absolute; left:50%; top:88px; transform:translateX(-50%); display:flex;
+  /* Key chip (ART-DIRECTION 4.10): the E key is a small square chip inside
+     the prompt pill, not a plain gold letter. ui.js swaps <b>E</b> for it. */
+  #prompt .key-chip { display:inline-flex; align-items:center; justify-content:center;
+    width:22px; height:22px; background:#f59e0b; color:#3f2500; border-radius:6px;
+    font-weight:900; font-size:13px; vertical-align:-6px; margin:0 2px;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.28); }
+  /* Toast stack (top centre, 88px down) with the storm chevron in flow
+     below it, so the two can never overlap however many toasts stack up
+     (PHASE4-STORMS 3.5). */
+  #toast-stack { position:absolute; left:50%; top:88px; transform:translateX(-50%); display:flex;
     flex-direction:column; align-items:center; gap:6px; }
+  #toasts { display:flex; flex-direction:column; align-items:center; gap:6px; }
+  #storm-chevron { opacity:0; transition:opacity .5s; line-height:0; pointer-events:none;
+    filter:drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
   .toast { background:rgba(30,41,59,.92); border:1px solid rgba(255,217,77,.5); color:#ffe98a;
     font-weight:800; font-size:15px; padding:8px 18px; border-radius:99px;
     animation:toastIn .25s ease-out; white-space:nowrap; box-shadow:0 4px 16px rgba(0,0,0,.4); }
@@ -147,6 +163,37 @@
   #btn-act { right:120px; bottom:66px; width:62px; height:62px; font-size:13px; display:none; background:rgba(34,197,94,.8); }
   #btn-shop { right:22px; bottom:196px; width:56px; height:56px; font-size:12px; display:none; }
   #btn-jump { display:none; }
+
+  /* ---------- Small screens: HUD slabs must not overlap (4.10) ---------- */
+  @media (max-width:640px) {
+    .panel { padding:9px 11px; border-radius:14px; }
+    #hud-tl { top:8px; left:8px; min-width:0; width:calc(50vw - 14px); }
+    #money { font-size:21px; }
+    #money .coin { width:20px; height:20px; line-height:20px; font-size:12px; margin-right:5px; }
+    #level-row { gap:7px; margin-top:7px; }
+    #level-badge { width:24px; height:24px; font-size:13px; }
+    #tool-line { font-size:11px; margin-top:5px; }
+    #next-goal { font-size:11px; margin-top:3px; }
+    #hud-tr { top:8px; right:8px; min-width:0; width:calc(50vw - 14px); }
+    #area-name { font-size:13px; letter-spacing:1px; }
+    #area-stats { font-size:11px; }
+    #toast-stack { top:158px; }
+    .toast { font-size:13px; padding:7px 14px; white-space:normal; text-align:center; max-width:92vw; }
+    #hud-bc { bottom:12px; width:min(430px,86vw); }
+    #bag-kg { font-size:15px; }
+    #bag-value { font-size:14px; }
+    #prompt { bottom:124px; max-width:92vw; white-space:normal; text-align:center; font-size:14px; }
+    #mute-btn { right:8px; bottom:auto; top:112px; }
+    /* Volume slider (shop.js, inline right:12px/bottom:58px) and SKILLS
+       button (skills.js, inline left:12px/bottom:12px) both sat on the bag
+       slab at 390px wide. Lift both into the row above the bag slab
+       (bag top edge is ~69px from the bottom), SKILLS left, volume right,
+       and the prompt above them at 124px so nothing overlaps. !important
+       because both carry inline styles. */
+    #volume-wrap { right:8px !important; bottom:78px !important; }
+    #volume-slider { width:72px !important; }
+    #skills-btn { left:8px !important; bottom:78px !important; }
+  }
 </style>
 </head>
 <body>
@@ -170,7 +217,7 @@
   <div id="hud-tr" class="panel">
     <div id="area-name">SAND YARD</div>
     <div id="area-bar"><div id="area-fill"></div></div>
-    <div id="area-stats">Cleared <b id="area-pct">0%</b> &middot; Sand removed <b id="area-kg">0 kg</b> &middot; <b id="area-price">$1.00/kg</b></div>
+    <div id="area-stats">Finds <b id="area-finds">0/0</b> &middot; World <b id="area-world">0%</b> &middot; <b id="area-price">$1.00/kg</b></div>
   </div>
   <div id="hud-bc" class="panel">
     <div id="bag-row">
@@ -182,7 +229,10 @@
   </div>
   <div id="crosshair"></div>
   <div id="prompt"></div>
-  <div id="toasts"></div>
+  <div id="toast-stack">
+    <div id="toasts"></div>
+    <div id="storm-chevron" aria-hidden="true"><svg width="30" height="16" viewBox="0 0 30 16"><polyline points="3,13 15,3 27,13" fill="none" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  </div>
   <div id="floaters"></div>
   <button id="mute-btn">SOUND: ON</button>
 </div>

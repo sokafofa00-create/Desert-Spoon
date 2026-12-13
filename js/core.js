@@ -184,7 +184,7 @@ function stormDebugOverlay() {
    clock pauses under menus/stage cards/confirm and for 90 s after
    loadStage(); a storm already running keeps running behind a menu, so
    the shop never becomes a shelter (s.2). */
-function updateStorm(dt) {
+function updateStormClock(dt) {
   if (!stormState.enabled || !started) return;
   const menuUp = shopOpen || paused || overlayOpen();
   if (!menuUp) stormState.playTime += dt;
@@ -230,6 +230,15 @@ function updateStorm(dt) {
   }
   stormApply();
   stormDebugOverlay();
+}
+/* Every storm tick syncs the HUD hint (chevron + warning toast, js/ui.js)
+   from here, so no hidden timer polls the phase (ART-DIRECTION s.7).
+   updateStormHint guards on phase change, so this writes nothing on
+   frames where the phase is unchanged. ui.js loads after core.js, hence
+   the typeof check at call time. */
+function updateStorm(dt) {
+  updateStormClock(dt);
+  if (typeof updateStormHint === 'function') updateStormHint();
 }
 /* forceCalm() without rescheduling: used when `clear` ends naturally, so
    the 8-12 min gap just scheduled is kept. */
