@@ -839,7 +839,7 @@ function makeHub() {
   hsF.position.set(0, 3.75, 13.03); scene.add(hsF);
   const hsB = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
   hsB.position.set(0, 3.75, 12.77); hsB.rotation.y = Math.PI; scene.add(hsB);
-  // warm lamps flanking the plaza (emissive heads + two bounded lights)
+  // warm lamps flanking the plaza (emissive heads only — no dynamic lights, ART-DIRECTION 4.5/§7)
   [[-6.1, 13.4], [6.1, 13.4]].forEach(([lx, lz]) => {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8),
       std({ color: 0x374151, roughness: 0.6, metalness: 0.5 }));
@@ -847,8 +847,6 @@ function makeHub() {
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10),
       std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.6, roughness: 0.4 }));
     head.position.set(lx, 3.75, lz); scene.add(head);
-    const light = new THREE.PointLight(0xffc766, 0.85, 13, 2);
-    light.position.set(lx, 3.7, lz); scene.add(light);
     colliders.push({ x: lx, z: lz, r: 0.3 });
   });
   makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
