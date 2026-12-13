@@ -88,7 +88,7 @@ phases can add "after N sales" or "on stage entry"; the clock already exposes th
 ### 3.1 The wall itself
 
 - Geometry: one `THREE.Group` of 26 to 32 billboarded planes on an arc from bearing 300 to 060
-  degrees, at radius 100 to 115 m, each 40 to 70 m wide and 22 to 34 m tall, bottom edge at
+  degrees, at radius 100 to 115 m, each 40 to 70 m wide and 30 to 44 m tall, bottom edge at
   `y = -2` so it meets the dunes without a gap.
 - Material: one shared `MeshBasicMaterial` per plume with a canvas texture (256 x 256) of
   soft-edged dust, `transparent`, `depthWrite = false`, `fog = false`, colour lerped between
