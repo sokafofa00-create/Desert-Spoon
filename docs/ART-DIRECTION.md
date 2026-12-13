@@ -245,7 +245,7 @@ lamp on a short pole.
   aims at `(hopperPos.x, 3.55, hopperPos.z)`, so the mouth must stay at that height.
 - Rim: a yellow `BoxGeometry(2.62, 0.16, 2.62)` at `y = 3.6` around the dark mouth. Yellow rim
   on grey funnel is the single strongest read in the scene; keep the contrast.
-- Front plate: navy `PlaneGeometry(2.2, 1.1)` with yellow canvas lettering, our own words.
+- Front plate: navy `PlaneGeometry(1.0, 0.5)` with yellow canvas lettering, our own words.
 - Fill window 0.62 x 1.5 on the front right, frame dark, sand-coloured fill driven by
   `hubState.tankFill` from `updateHub()`.
 - Scale display 1.5 x 0.75 on the front left, canvas texture redrawn only when the number
