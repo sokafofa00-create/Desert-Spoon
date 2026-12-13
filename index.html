@@ -66,6 +66,12 @@
     background:rgba(30,41,59,.92); color:#fff; font-weight:700; font-size:15px;
     padding:9px 18px; border-radius:99px; border:1px solid rgba(255,255,255,.2); white-space:nowrap; display:none; }
   #prompt b { color:#ffd94d; }
+  /* Key chip (ART-DIRECTION 4.10): the E key is a small square chip inside
+     the prompt pill, not a plain gold letter. ui.js swaps <b>E</b> for it. */
+  #prompt .key-chip { display:inline-flex; align-items:center; justify-content:center;
+    width:22px; height:22px; background:#f59e0b; color:#3f2500; border-radius:6px;
+    font-weight:900; font-size:13px; vertical-align:-6px; margin:0 2px;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.28); }
   /* Toast stack (top centre, 88px down) with the storm chevron in flow
      below it, so the two can never overlap however many toasts stack up
      (PHASE4-STORMS 3.5). */
@@ -176,8 +182,17 @@
     #hud-bc { bottom:12px; width:min(430px,86vw); }
     #bag-kg { font-size:15px; }
     #bag-value { font-size:14px; }
-    #prompt { bottom:96px; max-width:92vw; white-space:normal; text-align:center; font-size:14px; }
+    #prompt { bottom:124px; max-width:92vw; white-space:normal; text-align:center; font-size:14px; }
     #mute-btn { right:8px; bottom:auto; top:112px; }
+    /* Volume slider (shop.js, inline right:12px/bottom:58px) and SKILLS
+       button (skills.js, inline left:12px/bottom:12px) both sat on the bag
+       slab at 390px wide. Lift both into the row above the bag slab
+       (bag top edge is ~69px from the bottom), SKILLS left, volume right,
+       and the prompt above them at 124px so nothing overlaps. !important
+       because both carry inline styles. */
+    #volume-wrap { right:8px !important; bottom:78px !important; }
+    #volume-slider { width:72px !important; }
+    #skills-btn { left:8px !important; bottom:78px !important; }
   }
 </style>
 </head>

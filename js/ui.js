@@ -75,7 +75,9 @@ function updateHUD() {
   if (ng) ng.textContent = nextGoalText();
 }
 function setPrompt(html) {
-  if (html) { promptEl.innerHTML = html; promptEl.style.display = 'block'; }
+  /* The E key renders as a square key chip (index.html .key-chip), the
+     other prompt highlights stay plain gold <b>. */
+  if (html) { promptEl.innerHTML = html.replace('<b>E</b>', '<span class="key-chip">E</span>'); promptEl.style.display = 'block'; }
   else promptEl.style.display = 'none';
 }
 function toast(msg, ms) {
@@ -98,11 +100,14 @@ function setStormHint(on) {
   const el = $('storm-chevron');
   if (el) el.style.opacity = on ? '1' : '0';
 }
-/* The storm clock lives in core.js and owns no HUD calls, so watch its
-   phase here on a slow tick: chevron on through watch/wall/pass, fading
-   out at the start of clear; exactly one toast per entry into watch. */
+/* Synced from the storm update itself: core.js updateStorm() calls this
+   after every clock tick (ART-DIRECTION s.7 bans hidden setInterval
+   timers). The phase guard means the per-frame call writes nothing
+   unless the phase actually changed: chevron on through watch/wall/pass,
+   fading out at the start of clear; exactly one toast per entry into
+   watch, and setStormHint still writes opacity only on change. */
 let stormHintPhase = 'calm';
-setInterval(() => {
+function updateStormHint() {
   if (typeof stormState === 'undefined') return;
   const phase = stormState.phase;
   if (phase === stormHintPhase) return;
@@ -112,4 +117,4 @@ setInterval(() => {
   if (phase === 'watch' && prev !== 'watch' && typeof started !== 'undefined' && started) {
     toast('DUST WALL FROM THE NORTH', 4000);
   }
-}, 250);
+}
