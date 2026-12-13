@@ -1231,7 +1231,7 @@ async function boot() {
       get sellProgress() { return sellProgress(); },
       get displayLoadKg() { return displayLoadKg(); },
       get displayedMoney() { return displayedMoney; },
-      buy: id => buyItem(id, !!TOOLS[id]),
+      buy: id => buyItem(id, TOOLS[id] ? 'tool' : 'bag'),
       grant: n => { state.money += n; updateHUD(); },
       heightAt: (x, z) => field.height(x, z),
       depthAt: (x, z) => field.depthAt(x, z),
