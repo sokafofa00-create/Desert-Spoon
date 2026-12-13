@@ -454,7 +454,7 @@ matches the HUD to the cent.
 
 ## 5. Light and grade
 
-- One hemisphere light `#bbddff` over `#cc9966` at 0.6, one directional sun `#fff2dd` at 2.5,
+- One hemisphere light `#e8dcca` over `#e0a870` at 1.4, one directional sun `#fff2dd` at 2.5,
   casting the only shadow map. The sun follows the player with a fitted 14 m frustum, 2048
   shadow map on desktop and 1024 on mobile.
 - Post: bright pass at threshold 0.85, two blur passes at half resolution, then composite with

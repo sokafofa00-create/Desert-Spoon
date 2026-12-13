@@ -1104,8 +1104,8 @@ function ensureFenceAssets() {
   fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
   fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
                ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
-    .map(pair => std({ map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
-  fencePostMat = std({ color: 0x374151, roughness: 0.7 });
+    .map(pair => std({ color: 0xe1eaf5, map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
+  fencePostMat = std({ color: 0x2a3850, roughness: 0.7 });
   fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
 }
 function addFencePost(x, z) {
@@ -1815,7 +1815,7 @@ function initScene() {
   scene.add(camera);
 
   // 5-fix lighting rig: hemisphere fill + ONE warm shadow sun, fitted frustum
-  scene.add(new THREE.HemisphereLight(0xbbddff, 0xcc9966, 0.6));
+  scene.add(new THREE.HemisphereLight(0xe8dcca, 0xe0a870, 1.4));
   sun = new THREE.DirectionalLight(0xfff2dd, 2.5);
   sun.castShadow = true;
   const isMobile = (window.devicePixelRatio || 1) > 1.5 || (window.innerWidth < 820);
