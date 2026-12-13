@@ -239,33 +239,150 @@ function makeEnvironment() {
   return tex;
 }
 
-function makePalm(x, z, scale) {
-  const g = new THREE.Group();
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.16, 0.26, 3.4, 8),
-    std({ color: 0x8a6b45, roughness: 0.95 })
-  );
-  trunk.position.y = 1.7; trunk.rotation.z = (Math.random() - .5) * 0.14;
-  trunk.castShadow = true;
-  g.add(trunk);
-  const frondMat = std({ color: 0x3f8f43, roughness: 0.9 });
-  for (let i = 0; i < 8; i++) {
-    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.8, 5), frondMat);
-    const a = (i / 8) * Math.PI * 2;
-    frond.position.set(Math.cos(a) * 1.05, 3.7, Math.sin(a) * 1.05);
-    frond.rotation.set(Math.sin(a) * 1.05, 0, -Math.cos(a) * 1.05);
-    frond.scale.set(1, 1, 0.26);
-    frond.castShadow = true;
-    g.add(frond);
+/* ART-DIRECTION 4.6 palms: segmented leaning trunk (5 stacked cylinders,
+   3.5-5 deg more lean per segment), 8 flat PlaneGeometry fronds with a
+   shared canvas alpha texture in two greens (#3f8f3a upper tier,
+   #2f7a2e drooping tier), dark nut cluster under the crown and at the
+   base. Like the fence (PR #64), makePalm only collects transformed
+   geometries; buildMergedPalms() merges every palm into one mesh per
+   material (4 draw calls total, was 10 meshes per palm), all sharing
+   one texture and four materials. Palms are static once merged, so
+   palmGroups stays empty and the storm sway loop is a no-op. */
+let palmAssets = null;
+const palmGeos = { trunk: [], leafLight: [], leafDark: [], nut: [] };
+function palmFrondTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  // Near-white leaflets on transparency: the material colour tints them,
+  // so one texture serves both greens. u runs base->tip, v across.
+  for (let i = 0; i < 30; i++) {
+    const t = 0.03 + (i / 30) * 0.95;
+    const x = t * 256;
+    const len = 58 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.12)), 0.7) + 4;
+    g.fillStyle = i % 2 ? '#e9e9e9' : '#ffffff';
+    for (const s of [-1, 1]) {
+      const ex = x + len * 0.55, ey = 64 + s * len * 0.85;
+      g.beginPath();
+      g.moveTo(x - 2, 64); g.lineTo(x + 2, 64); g.lineTo(ex, ey);
+      g.closePath(); g.fill();
+    }
   }
-  const nut = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6),
-    std({ color: 0x6b4a2a, roughness: 0.9 }));
-  nut.position.y = 3.45; g.add(nut);
-  g.position.set(x, 0, z);
-  g.scale.setScalar(scale || 1);
-  (decorGroup || scene).add(g);
-  palmGroups.push({ g, phase: (x * 0.37 + z * 0.53) % (Math.PI * 2) });
+  g.fillStyle = '#f4f4f4'; // centre rib, tapering to the tip
+  g.beginPath();
+  g.moveTo(0, 61); g.lineTo(256, 63.4); g.lineTo(256, 64.6); g.lineTo(0, 67);
+  g.closePath(); g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 8;
+  return tex;
+}
+function ensurePalmAssets() {
+  if (palmAssets) return palmAssets;
+  const frondTex = palmFrondTexture();
+  // One bent leaf: base at the origin, tip along +X, arched up then
+  // drooping, edges folded down from the rib (cheap V cross-section).
+  const leaf = new THREE.PlaneGeometry(2.15, 0.9, 10, 2);
+  leaf.rotateX(-Math.PI / 2); // lie flat: length X, width Z, normal +Y
+  leaf.translate(1.075, 0, 0);
+  const pos = leaf.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getX(i) / 2.15;
+    pos.setY(i, 0.5 * Math.sin(Math.PI * t) - 0.25 * t * t
+      - Math.abs(pos.getZ(i)) * 0.3);
+  }
+  leaf.computeVertexNormals();
+  const leafMat = hex => std({
+    color: hex, map: frondTex, alphaTest: 0.4,
+    side: THREE.DoubleSide, roughness: 0.9
+  });
+  palmAssets = {
+    // 5 trunk segments, radii tapering up with a small bulge at each
+    // joint so the stacking reads at distance.
+    segments: [0, 1, 2, 3, 4].map(i => new THREE.CylinderGeometry(
+      0.27 - 0.026 * (i + 1), 0.29 - 0.026 * i, 0.74, 8)),
+    leaf,
+    nut: new THREE.SphereGeometry(1, 7, 5),
+    trunkMat: std({ color: 0x8a6b45, roughness: 0.95 }),
+    leafLightMat: leafMat(0x3f8f3a),
+    leafDarkMat: leafMat(0x2f7a2e),
+    nutMat: std({ color: 0x6b4a2a, roughness: 0.9 })
+  };
+  return palmAssets;
+}
+/* Deterministic per-palm variation (stable across stage rebuilds,
+   unlike the old Math.random trunk tilt). */
+function palmHash(x, z, k) {
+  const s = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453;
+  return s - Math.floor(s);
+}
+function makePalm(x, z, scale) {
+  const a = ensurePalmAssets();
+  const s = scale || 1;
+  const palmM = new THREE.Matrix4().compose(
+    new THREE.Vector3(x, 0, z), new THREE.Quaternion(),
+    new THREE.Vector3(s, s, s));
+  const put = (list, geo, localM) =>
+    list.push(geo.clone().applyMatrix4(palmM.clone().multiply(localM)));
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  // Trunk: chain of segments, each leaning 3.5-5 deg further toward a
+  // per-palm direction, overlapping slightly at the joints.
+  const leanA = palmHash(x, z, 1) * Math.PI * 2;
+  const leanPer = (3.5 + palmHash(x, z, 2) * 1.5) * Math.PI / 180;
+  const base = new THREE.Vector3(0, 0, 0), dir = new THREE.Vector3();
+  for (let i = 0; i < 5; i++) {
+    const tilt = leanPer * (i + 1);
+    dir.set(Math.sin(tilt) * Math.cos(leanA), Math.cos(tilt),
+      Math.sin(tilt) * Math.sin(leanA));
+    const centre = base.clone().addScaledVector(dir, 0.37);
+    q.setFromUnitVectors(up, dir);
+    put(palmGeos.trunk, a.segments[i],
+      m4.compose(centre, q, new THREE.Vector3(1, 1, 1)));
+    base.addScaledVector(dir, 0.66);
+  }
+  const crown = base.clone().addScaledVector(dir, 0.12);
+  // Crown: 8 fronds, alternating light raised / dark drooping tiers.
+  const phase = palmHash(x, z, 3) * Math.PI * 2;
+  for (let i = 0; i < 8; i++) {
+    const yaw = phase + (i / 8) * Math.PI * 2;
+    const pitch = (i % 2 ? -0.12 : 0.18)
+      + (palmHash(x, z, 10 + i) - 0.5) * 0.08;
+    q.setFromEuler(new THREE.Euler(0, yaw, pitch, 'YZX'));
+    const ls = 0.92 + palmHash(x, z, 20 + i) * 0.16;
+    put(i % 2 ? palmGeos.leafDark : palmGeos.leafLight, a.leaf,
+      m4.compose(crown, q, new THREE.Vector3(ls, 1, ls)));
+  }
+  // Dark clusters: nuts under the crown, squashed rocks at the base.
+  for (let i = 0; i < 3; i++) {
+    const na = phase + i * 2.1;
+    const p = crown.clone(); p.y -= 0.18;
+    p.x += Math.cos(na) * 0.17; p.z += Math.sin(na) * 0.17;
+    put(palmGeos.nut, a.nut, m4.compose(p, new THREE.Quaternion(),
+      new THREE.Vector3(0.16, 0.18, 0.16)));
+    const ra = leanA + i * 2.2 + 0.6, rr = 0.34 + palmHash(x, z, 30 + i) * 0.14;
+    const rp = new THREE.Vector3(Math.cos(ra) * rr, 0.07, Math.sin(ra) * rr);
+    const rs = 0.17 + palmHash(x, z, 40 + i) * 0.1;
+    put(palmGeos.nut, a.nut, m4.compose(rp, new THREE.Quaternion(),
+      new THREE.Vector3(rs, rs * 0.55, rs)));
+  }
   colliders.push({ x, z, r: 0.5, decor: true });
+}
+/* Merge every collected palm into one mesh per material under the
+   decor group, so stage rebuilds remove them with the rest. */
+function buildMergedPalms() {
+  const a = ensurePalmAssets();
+  const parts = [
+    [palmGeos.trunk, a.trunkMat, true],
+    [palmGeos.leafLight, a.leafLightMat, true],
+    [palmGeos.leafDark, a.leafDarkMat, true],
+    [palmGeos.nut, a.nutMat, false]
+  ];
+  for (const [geos, mat, shadow] of parts) {
+    if (!geos.length) continue;
+    const mesh = new THREE.Mesh(mergeGeometries(geos), mat);
+    mesh.castShadow = shadow;
+    (decorGroup || scene).add(mesh);
+    geos.length = 0;
+  }
 }
 
 /* Digital scale readout on the hopper front: live bag kg + value at the
@@ -1227,6 +1344,7 @@ function buildDecorations(stage) {
   // their colliders are cleaned up with the rest).
   makePalm(-13.8, 3.6, 0.95);
   makePalm(13.8, 3.6, 0.95);
+  buildMergedPalms(); // 4.6: one mesh per material for all palms
   // Phase 3 (هيرو): zone flags/signs + extra buried treasures for this stage.
   ensurePhase3Treasures(stage);
   buildZoneMarkers(stage);
