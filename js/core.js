@@ -1082,7 +1082,7 @@ function animate() {
       : 'Bag is empty — go dig some sand!');
   } else if (hubT === 'terminal') {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
-  } else if (hit && full) {
+  } else if (full) {
     // Bag full outranks the contracts board: it is what blocks the player.
     setPrompt('Bag full! Walk to the <b>SAND HUB</b> hopper to sell.');
   } else if (contractsPrompt) {
