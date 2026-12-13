@@ -939,10 +939,35 @@ function initStormDust() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position',
     new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-  const points = new THREE.Points(geo, new THREE.PointsMaterial({
-    color: 0xd9b184, size: 0.35, sizeAttenuation: true,
+  // Soft round grain sprite: radial alpha, opaque centre fading to
+  // nothing at the rim, so points read as dust motes, not squares
+  // with hard edges (coordinator pass-screenshot review).
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  rg.addColorStop(0, 'rgba(255,255,255,1)');
+  rg.addColorStop(0.4, 'rgba(255,255,255,0.55)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  const dustMat = new THREE.PointsMaterial({
+    color: 0xd9b184, size: 0.22, sizeAttenuation: true,
+    map: new THREE.CanvasTexture(c),
     transparent: true, opacity: 0, depthWrite: false
-  }));
+  });
+  // Near-camera taper: plain size attenuation makes the closest
+  // grains balloon into big blobs in pass. Peak size at 7 m, then
+  // shrink as a grain gets closer than that (denominator rises
+  // again below 7 m), so nothing crossing the camera looms large.
+  dustMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      'gl_PointSize *= ( scale / - mvPosition.z );',
+      'gl_PointSize *= ( scale / max( - mvPosition.z, ' +
+      '14.0 + mvPosition.z ) );');
+  };
+  dustMat.customProgramCacheKey = () => 'storm-dust-soft-v1';
+  const points = new THREE.Points(geo, dustMat);
   points.frustumCulled = false;
   points.visible = false; // hidden at rest, costs nothing (s.3.3)
   scene.add(points);
