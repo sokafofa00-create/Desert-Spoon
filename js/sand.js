@@ -393,33 +393,88 @@ function looseNormalTexture() {
   }, 3.0);
 }
 function asphaltTexture() {
-  return canvasTexture(512, (g, s) => {
-    g.fillStyle = '#565d66'; g.fillRect(0, 0, s, s);
+  // ART-DIRECTION 4.1: warm grey-brown slab, worn off-white bay lines.
+  // Repeat 4 x 2 over the 30 x 16 lot, so one tile covers 7.5 x 8 m.
+  // Bay rows sit in the middle band of each tile (canvas y 22%..78%),
+  // which maps to z 3.8..8.2 and z 11.8..16.2 on the lot: the painted
+  // rows clear the hopper and kiosk footprints (z 8.7..11.6) and leave
+  // the centre of the lot as the driving aisle between the two rows.
+  const tex = canvasTexture(512, (g, s) => {
+    g.fillStyle = '#7a6f64'; g.fillRect(0, 0, s, s);
+    // soft foreground variation toward the darker asphalt tone
+    for (let i = 0; i < 10; i++) {
+      const x = Math.random() * s, y = Math.random() * s, r = 60 + Math.random() * 110;
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, 'rgba(102,90,78,0.38)'); grad.addColorStop(1, 'rgba(102,90,78,0)');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
     for (let i = 0; i < 3200; i++) {
-      g.fillStyle = Math.random() < .5 ? 'rgba(0,0,0,.28)' : 'rgba(255,255,255,.07)';
+      g.fillStyle = Math.random() < .5 ? 'rgba(0,0,0,.25)' : 'rgba(255,240,214,.08)';
       g.fillRect(Math.random() * s, Math.random() * s, 2, 2);
     }
     for (let i = 0; i < 8; i++) {
       const x = Math.random() * s, y = Math.random() * s, r = 14 + Math.random() * 26;
       const grad = g.createRadialGradient(x, y, 0, x, y, r);
-      grad.addColorStop(0, 'rgba(20,20,22,0.35)'); grad.addColorStop(1, 'rgba(20,20,22,0)');
+      grad.addColorStop(0, 'rgba(32,26,20,0.32)'); grad.addColorStop(1, 'rgba(32,26,20,0)');
       g.fillStyle = grad;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
-    g.strokeStyle = 'rgba(255,255,255,.88)'; g.lineWidth = 5;
-    for (let x = 40; x < s; x += 86) { g.beginPath(); g.moveTo(x, 26); g.lineTo(x, s - 26); g.stroke(); }
-    g.beginPath(); g.moveTo(0, 26); g.lineTo(s, 26); g.stroke();
-    g.beginPath(); g.moveTo(0, s - 26); g.lineTo(s, s - 26); g.stroke();
+    // bay lines: three bays per tile in a strict rhythm (2.5 m bays on
+    // the lot), 5 px worn off-white stripes, butt caps, closed by the
+    // back-of-bay and aisle-edge lines at the ends of each row
+    const bayTop = s * 0.22, bayBot = s * 0.78;
+    g.strokeStyle = '#f2ecdc'; g.lineWidth = 5; g.lineCap = 'butt';
+    for (const x of [0, s / 3, 2 * s / 3, s]) {
+      g.beginPath(); g.moveTo(x, bayTop); g.lineTo(x, bayBot); g.stroke();
+    }
+    for (const y of [bayTop, bayBot]) {
+      g.beginPath(); g.moveTo(0, y); g.lineTo(s, y); g.stroke();
+    }
+    // wear: knock the paint back and scuff it with asphalt-coloured flecks
+    g.fillStyle = 'rgba(38,32,26,0.12)'; g.fillRect(0, 0, s, s);
+    g.fillStyle = 'rgba(122,111,100,0.55)';
+    for (let i = 0; i < 260; i++) {
+      g.fillRect(Math.random() * s, bayTop + Math.random() * (bayBot - bayTop),
+        2 + Math.random() * 5, 2);
+    }
   });
+  tex.repeat.set(4, 2);
+  tex.anisotropy = 8; // bay lines converge without shimmer at a distance
+  return tex;
 }
 function fenceTexture(colorA, colorB) {
+  // ART-DIRECTION 4.2: vertical corrugation ribs, 16 px period
+  // (8 px lit face, 8 px shaded face), a highlight on the left edge
+  // of each rib and a 2 px shadow line on its right. Repeat 3 over a
+  // 3 m panel gives eight ribs to the metre.
   return canvasTexture(128, (g, s) => {
     g.fillStyle = colorA; g.fillRect(0, 0, s, s);
     g.fillStyle = colorB;
-    for (let x = 0; x < s; x += 16) g.fillRect(x, 0, 8, s);
-    g.fillStyle = 'rgba(0,0,0,.18)';
-    for (let x = 0; x < s; x += 16) g.fillRect(x + 7, 0, 2, s);
+    for (let x = 0; x < s; x += 16) g.fillRect(x + 8, 0, 8, s);
+    g.fillStyle = 'rgba(255,255,255,.16)';
+    for (let x = 0; x < s; x += 16) g.fillRect(x, 0, 2, s);
+    g.fillStyle = 'rgba(0,0,0,.20)';
+    for (let x = 0; x < s; x += 16) g.fillRect(x + 14, 0, 2, s);
   }, 3);
+}
+function hoardingTexture() {
+  // The one flat advertising board on the lot fence (coordinator's
+  // decision on the ART-DIRECTION open question). Our own words only.
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f2ecdc'; g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = '#c0561f'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 118);
+  g.fillStyle = '#2a7d8c'; g.fillRect(10, 96, 492, 22);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#374151'; g.font = '900 52px Trebuchet MS, sans-serif';
+  g.fillText('DESERT SPOON', 256, 42);
+  g.fillStyle = '#f2ecdc'; g.font = '700 19px Trebuchet MS, sans-serif';
+  g.fillText('SAND - TOOLS - UPGRADES', 256, 108);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 8;
+  return t;
 }
 function stripeTexture(colorA, colorB) {
   return canvasTexture(128, (g, s) => {

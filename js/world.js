@@ -100,8 +100,16 @@ class PostFX {
   }
   render(scene, camera) {
     const r = this.renderer;
+    // ?debug=1 perf overlay (ART-DIRECTION section 9.6): accumulate the
+    // counters across every pass of the frame instead of resetting per
+    // render() call, and snapshot the main scene pass separately.
+    if (DEBUG_PERF) { r.info.autoReset = false; r.info.reset(); }
     r.setRenderTarget(this.rtScene);
     r.render(scene, camera);
+    if (DEBUG_PERF) {
+      debugPerf.mainCalls = r.info.render.calls;
+      debugPerf.mainTriangles = r.info.render.triangles;
+    }
     if (this.bloomOn) {
       this.quad.material = this.brightMat;
       this.brightMat.uniforms.tDiffuse.value = this.rtScene.texture;
@@ -125,7 +133,35 @@ class PostFX {
     this.compMat.uniforms.tScene.value = this.rtScene.texture;
     r.setRenderTarget(null);
     r.render(this.scene, this.cam);
+    if (DEBUG_PERF) {
+      debugPerf.calls = r.info.render.calls;
+      debugPerf.triangles = r.info.render.triangles;
+    }
   }
+}
+
+/* ?debug=1 perf overlay (ART-DIRECTION section 9.6): draw calls and
+   triangles for the main scene pass and for the full frame (shadow +
+   main + post). Updated from the counters PostFX.render snapshots;
+   also exposed as window.__DS_PERF for scripted checks. Inert without
+   the query flag. */
+const DEBUG_PERF = typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('debug') === '1';
+const debugPerf = { mainCalls: 0, mainTriangles: 0, calls: 0, triangles: 0 };
+function initDebugOverlay() {
+  if (!DEBUG_PERF || typeof document === 'undefined') return;
+  window.__DS_PERF = debugPerf;
+  const el = document.createElement('div');
+  el.id = 'debug-perf';
+  el.style.cssText = 'position:fixed;top:8px;left:8px;z-index:9999;' +
+    'pointer-events:none;background:rgba(0,0,0,.65);color:#fff;' +
+    'font:12px/1.5 monospace;padding:6px 8px;border-radius:4px;white-space:pre';
+  document.body.appendChild(el);
+  setInterval(() => {
+    el.textContent =
+      'draw calls  main ' + debugPerf.mainCalls + '  frame ' + debugPerf.calls + '\n' +
+      'triangles   main ' + debugPerf.mainTriangles + '  frame ' + debugPerf.triangles;
+  }, 250);
 }
 
 /* ---------------- Three.js scene ---------------- */
@@ -760,37 +796,118 @@ function makeGate() {
    rectangular collider per panel, plus the lot fence. The north run sits on
    the gate line and leaves the gate span open — the only way out, and only
    once the stage gate opens. Geometries/materials are shared by all panels. */
-let fencePanelGeo = null, fencePostGeo = null, fenceMats = null, fencePostMat = null, fencePanelCount = 0;
+let fencePanelGeo = null, fencePostGeo = null, fenceMats = null;
+let fencePostMat = null, fencePlinthMat = null, fencePanelCount = 0;
+const fencePostKeys = new Set();
+// Panels/posts are collected as transforms while the runs are laid out,
+// then merged into one mesh per panel colour plus one post mesh (PR #64
+// perf fix): 105 panel meshes + 107 post meshes became 5 draw calls,
+// and none of them cast shadows any more. Colliders stay per panel.
+const fencePanelTransforms = [[], [], [], []];
+const fencePostPositions = [];
+// ART-DIRECTION 4.2 colour cycle: rust, teal, silver repeating, with a
+// mustard accent every seventh panel. The counter threads through every
+// run, so the cycle never restarts at a corner and no two neighbouring
+// panels share a colour.
+const FENCE_COLOUR_ORDER = [0, 1, 2, 0, 1, 2, 3];
+function ensureFenceAssets() {
+  if (fencePanelGeo) return;
+  fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
+  fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
+  fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
+               ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
+    .map(pair => std({ map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
+  fencePostMat = std({ color: 0x374151, roughness: 0.7 });
+  fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
+}
+function addFencePost(x, z) {
+  const key = Math.round(x * 20) + ',' + Math.round(z * 20);
+  if (fencePostKeys.has(key)) return; // one post per joint, corners included
+  fencePostKeys.add(key);
+  fencePostPositions.push([x, z]);
+}
 function fencePanel(x, z, rotY, len, ci) {
-  if (!fencePanelGeo) {
-    fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
-    fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
-    fenceMats = [['#f97316', '#ea580c'], ['#2563eb', '#1d4ed8'], ['#9ca3af', '#6b7280']]
-      .map(p => std({ map: fenceTexture(p[0], p[1]), roughness: 0.8 }));
-    fencePostMat = std({ color: 0x374151, roughness: 0.7 });
-  }
-  const m = new THREE.Mesh(fencePanelGeo, fenceMats[ci % fenceMats.length]);
-  m.position.set(x, 1.2, z);
-  m.rotation.y = rotY;
-  m.scale.x = len / 3.0;
-  m.castShadow = true;
-  scene.add(m);
-  const post = new THREE.Mesh(fencePostGeo, fencePostMat);
-  post.position.set(x + (rotY === 0 ? len / 2 : 0), 1.27, z + (rotY === 0 ? 0 : len / 2));
-  scene.add(post);
-  // rectangular collider matching the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.09);
-  else addBoxCollider(x, z, 0.09, len / 2);
+  ensureFenceAssets();
+  const colour = FENCE_COLOUR_ORDER[ci % FENCE_COLOUR_ORDER.length];
+  fencePanelTransforms[colour].push({ x, z, rotY, len });
+  addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
+  // one rectangular collider per panel, exactly the panel footprint
+  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.06);
+  else addBoxCollider(x, z, 0.06, len / 2);
   fencePanelCount++;
 }
+/* Merge already-transformed indexed geometries (position/normal/uv)
+   into one BufferGeometry. No BufferGeometryUtils in the vendored
+   THREE r149 build, and boxes are all we merge, so this stays small. */
+function mergeGeometries(geos) {
+  let vTotal = 0, iTotal = 0;
+  for (const g of geos) { vTotal += g.attributes.position.count; iTotal += g.index.count; }
+  const pos = new Float32Array(vTotal * 3), nor = new Float32Array(vTotal * 3);
+  const uv = new Float32Array(vTotal * 2), idx = new Uint32Array(iTotal);
+  let vOff = 0, iOff = 0;
+  for (const g of geos) {
+    pos.set(g.attributes.position.array, vOff * 3);
+    nor.set(g.attributes.normal.array, vOff * 3);
+    uv.set(g.attributes.uv.array, vOff * 2);
+    const gi = g.index.array;
+    for (let i = 0; i < gi.length; i++) idx[iOff + i] = gi[i] + vOff;
+    vOff += g.attributes.position.count; iOff += gi.length;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+/* Build the merged fence meshes from the collected transforms: one
+   mesh per panel colour, one for all posts. Same geometry, materials
+   and placement as the per-panel meshes they replace; castShadow off
+   (the fence shadow was redrawing every panel in the shadow pass),
+   panels still receive shadows. */
+function buildMergedFence() {
+  ensureFenceAssets();
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+  const e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  fencePanelTransforms.forEach((list, colour) => {
+    if (!list.length) return;
+    const geos = list.map(t => {
+      q.setFromEuler(e.set(0, t.rotY, 0));
+      m4.compose(v.set(t.x, 1.2, t.z), q, sc.set(t.len / 3.0, 1, 1));
+      return fencePanelGeo.clone().applyMatrix4(m4);
+    });
+    const mesh = new THREE.Mesh(mergeGeometries(geos), fenceMats[colour]);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  });
+  if (fencePostPositions.length) {
+    const geos = fencePostPositions.map(([x, z]) =>
+      fencePostGeo.clone().applyMatrix4(m4.makeTranslation(x, 1.27, z)));
+    scene.add(new THREE.Mesh(mergeGeometries(geos), fencePostMat));
+  }
+}
 /* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
-   panels of at most 3 m so there are no gaps. Returns the next colour index. */
+   panels of at most 3 m so there are no gaps. A dark cap rail and a
+   concrete plinth run the full length so panels never float above
+   uneven sand. Returns the next colour index. */
 function fenceRun(x0, z0, x1, z1, ci) {
+  ensureFenceAssets();
   const dx = x1 - x0, dz = z1 - z0;
   const len = Math.hypot(dx, dz);
   const n = Math.max(1, Math.ceil(len / 3.0));
   const panelLen = len / n;
   const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.16), fencePostMat);
+  cap.position.set((x0 + x1) / 2, 2.44, (z0 + z1) / 2);
+  cap.rotation.y = rotY;
+  cap.castShadow = true;
+  scene.add(cap);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.2), fencePlinthMat);
+  plinth.position.set((x0 + x1) / 2, 0.11, (z0 + z1) / 2);
+  plinth.rotation.y = rotY;
+  plinth.receiveShadow = true;
+  scene.add(plinth);
+  addFencePost(x0, z0);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
     fencePanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++);
@@ -810,6 +927,18 @@ function makeFences() {
   ci = fenceRun(LOT.x0 - 0.6, LOT.z1 + 0.6, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
   ci = fenceRun(LOT.x0 - 0.6, LOT.z0, LOT.x0 - 0.6, LOT.z1 + 0.6, ci);
   ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
+  // one flat advertising board on the south lot fence, facing into the
+  // yard; the fence collider behind it already blocks the player
+  const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
+  board.position.set(10.5, 1.55, LOT.z1 + 0.49);
+  board.castShadow = true;
+  scene.add(board);
+  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.15),
+    std({ map: hoardingTexture(), roughness: 0.85 }));
+  boardFace.position.set(10.5, 1.55, LOT.z1 + 0.44);
+  boardFace.rotation.y = Math.PI;
+  scene.add(boardFace);
+  buildMergedFence();
 }
 
 /* Push the player (a circle of PLAYER_RADIUS) out of every rectangular
@@ -1223,6 +1352,20 @@ function initScene() {
   const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, 0.7),
     std({ color: 0x6b4423, roughness: 0.9 }));
   step.position.set(0, 0.05, 1.02); step.receiveShadow = true; scene.add(step);
+  // ART-DIRECTION 4.1: light concrete edge strip on the west, east and
+  // south sides of the lot (the north edge is the boardwalk). Flush
+  // enough to walk over, so it deliberately gets no collider.
+  const edgeMat = std({ color: 0xb7ab97, roughness: 0.95 });
+  for (const sx of [-14.94, 14.94]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 16), edgeMat);
+    strip.position.set(sx, 0.06, 10);
+    strip.receiveShadow = true;
+    scene.add(strip);
+  }
+  const southStrip = new THREE.Mesh(new THREE.BoxGeometry(29.76, 0.02, 0.12), edgeMat);
+  southStrip.position.set(0, 0.06, 17.94);
+  southStrip.receiveShadow = true;
+  scene.add(southStrip);
 
   makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
   makeDunes(); makeSandstorm(); makeClouds();
@@ -1231,6 +1374,7 @@ function initScene() {
   buildHandTool();
   postFX = new PostFX(renderer);
   postFX.bloomOn = !isTouch; // bloom on desktop, composite-only on phones
+  initDebugOverlay();
 }
 
 
