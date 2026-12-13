@@ -259,7 +259,13 @@ const palmGeos = { trunk: [], leafLight: [], leafDark: [], nut: [] };
    objects, so the four merged meshes stay in step. */
 const palmSway = { uPalmTime: { value: 0 }, uPalmAmp: { value: 0.006 } };
 function palmSwayGLSL(vec, base) {
-  return 'float palmAz = uPalmAmp * sin(uPalmTime * 1.3 + aPalm.w);\n' +
+  /* Braced block: this snippet is injected twice into the same vertex
+     shader (objectNormal + transformed); without its own scope the
+     second injection redefines palmAz/palmAx/... and GLSL refuses to
+     link the program, so the palms vanish (only their shadow, whose
+     depth shader gets one injection, remained). */
+  return '{\n' +
+    'float palmAz = uPalmAmp * sin(uPalmTime * 1.3 + aPalm.w);\n' +
     'float palmAx = uPalmAmp * 0.5 * sin(uPalmTime * 0.9 + aPalm.w * 1.7);\n' +
     'vec3 palmP = ' + vec + (base ? ' - aPalm.xyz' : '') + ';\n' +
     'float palmCz = cos(palmAz), palmSz = sin(palmAz);\n' +
@@ -268,7 +274,7 @@ function palmSwayGLSL(vec, base) {
     'float palmCx = cos(palmAx), palmSx = sin(palmAx);\n' +
     'palmP = vec3(palmP.x, palmP.y * palmCx - palmP.z * palmSx,\n' +
     '  palmP.y * palmSx + palmP.z * palmCx);\n' +
-    vec + ' = palmP' + (base ? ' + aPalm.xyz' : '') + ';';
+    vec + ' = palmP' + (base ? ' + aPalm.xyz' : '') + ';\n}';
 }
 function addPalmSway(mat, key) {
   mat.onBeforeCompile = (shader) => {
