@@ -73,7 +73,7 @@ class PostFX {
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_BLUR_FRAG, depthTest: false, depthWrite: false
     });
     this.compMat = new THREE.ShaderMaterial({
-      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.5 }, uVignette: { value: 0.32 } },
+      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.5 }, uVignette: { value: 0.35 } },
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_COMPOSITE_FRAG, depthTest: false, depthWrite: false
     });
     this.quad = new THREE.Mesh(geo, this.compMat);
@@ -1088,8 +1088,9 @@ let fencePostMat = null, fencePlinthMat = null, fencePanelCount = 0;
 const fencePostKeys = new Set();
 // Panels/posts are collected as transforms while the runs are laid out,
 // then merged into one mesh per panel colour plus one post mesh (PR #64
-// perf fix): 105 panel meshes + 107 post meshes became 5 draw calls,
-// and none of them cast shadows any more. Colliders stay per panel.
+// perf fix): 105 panel meshes + 107 post meshes became 5 draw calls.
+// All five cast shadows, so the fence shadow costs at most 5 extra
+// shadow-pass draw calls. Colliders stay per panel.
 const fencePanelTransforms = [[], [], [], []];
 const fencePostPositions = [];
 // ART-DIRECTION 4.2 colour cycle: rust, teal, silver repeating, with a
@@ -1153,9 +1154,9 @@ function mergeGeometries(geos) {
 }
 /* Build the merged fence meshes from the collected transforms: one
    mesh per panel colour, one for all posts. Same geometry, materials
-   and placement as the per-panel meshes they replace; castShadow off
-   (the fence shadow was redrawing every panel in the shadow pass),
-   panels still receive shadows. */
+   and placement as the per-panel meshes they replace. castShadow on:
+   five merged meshes add at most five shadow-pass draw calls (the
+   pre-merge fence redrew every panel), panels still receive. */
 function buildMergedFence() {
   ensureFenceAssets();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
@@ -1168,13 +1169,16 @@ function buildMergedFence() {
       return fencePanelGeo.clone().applyMatrix4(m4);
     });
     const mesh = new THREE.Mesh(mergeGeometries(geos), fenceMats[colour]);
+    mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
   });
   if (fencePostPositions.length) {
     const geos = fencePostPositions.map(([x, z]) =>
       fencePostGeo.clone().applyMatrix4(m4.makeTranslation(x, 1.27, z)));
-    scene.add(new THREE.Mesh(mergeGeometries(geos), fencePostMat));
+    const posts = new THREE.Mesh(mergeGeometries(geos), fencePostMat);
+    posts.castShadow = true;
+    scene.add(posts);
   }
 }
 /* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
