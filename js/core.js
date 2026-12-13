@@ -1082,10 +1082,11 @@ function animate() {
       : 'Bag is empty — go dig some sand!');
   } else if (hubT === 'terminal') {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
+  } else if (hit && full) {
+    // Bag full outranks the contracts board: it is what blocks the player.
+    setPrompt('Bag full! Walk to the <b>SAND HUB</b> hopper to sell.');
   } else if (contractsPrompt) {
     setPrompt(contractsPrompt); // contracts board (world.js), same pill
-  } else if (hit && full) {
-    setPrompt('Bag full! Walk to the <b>SAND HUB</b> hopper to sell.');
   } else if (hit) {
     setPrompt(isTouch ? 'Hold <b>DIG</b> to dig' : 'Hold <b>mouse</b> to dig');
   } else if (onLot(player.pos.x, player.pos.z)) {
