@@ -188,6 +188,8 @@ const hubState = {
 let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data by loadStage)
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, duneMat = null, decorGroup = null;
+let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
+const palmGroups = []; // {g, phase} for storm palm sway (rebuilt with decor)
 let handTool = null, sandMound = null;
 let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
 const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
@@ -262,6 +264,7 @@ function makePalm(x, z, scale) {
   g.position.set(x, 0, z);
   g.scale.setScalar(scale || 1);
   (decorGroup || scene).add(g);
+  palmGroups.push({ g, phase: (x * 0.37 + z * 0.53) % (Math.PI * 2) });
   colliders.push({ x, z, r: 0.5, decor: true });
 }
 
@@ -802,6 +805,10 @@ function makeHubDetails() {
    colour, tank fill level (cycles every 500 kg sold, derived from the
    persisted totalRemoved so no save-schema change is needed). */
 function updateHub() {
+  /* Storm visuals ride this existing per-frame hook (core.js is Dave's);
+     they read Dave's stormState absolutely, so a menu pause catches up
+     on the next frame instead of drifting. */
+  updateStormWall(0, stormState.phase, stormState.t);
   if (!hubState.scaleCtx) return;
   const kg = Math.max(0, state.loadKg);
   const cash = kg * sellPrice();
@@ -1176,6 +1183,7 @@ function buildZoneMarkers(stage) {
    rebuilds per stage (props with gameplay roles arrive in Issue #18). */
 function buildDecorations(stage) {
   if (decorGroup) { scene.remove(decorGroup); }
+  palmGroups.length = 0; // palms are rebuilt below with the decor
   decorGroup = new THREE.Group();
   scene.add(decorGroup);
   for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
@@ -1328,19 +1336,172 @@ function makeDunes() {
   ring(16, 86, 104, 20, 30, -1.6); // far ridge behind it, into the fog
 }
 
-function makeSandstorm() {
-  const cols = [0xb98a4e, 0xa87a3f, 0xc49a5e, 0x9c713a];
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2 + 0.12;
-    const r = 104 + Math.random() * 18;
-    const cloud = new THREE.Mesh(
-      new THREE.SphereGeometry(11 + Math.random() * 8, 12, 8),
-      std({ color: cols[i % cols.length], roughness: 1 })
-    );
-    cloud.scale.y = 0.5 + Math.random() * 0.25;
-    cloud.position.set(Math.cos(a) * r, 3 + Math.random() * 4, Math.sin(a) * r);
-    scene.add(cloud);
+/* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
+   29 billboard plumes on the north arc (bearing 300..060, radius 100..115,
+   north is -z), merged into ONE geometry/material/draw call (s.1.7, s.6:
+   at most 3 extra draw calls in pass). The old makeSandstorm horizon ring
+   is folded into the same group as a low base layer, so the north horizon
+   never shows two dust layers in different colours, and nothing dust-like
+   is left standing in the south. Built at load, hidden until watch.
+   updateStormWall reads Dave's stormState (phase/phaseT/intensity/clock)
+   absolutely and owns no timing of its own: no timer, no accumulator,
+   so pausing behind a menu cannot drift it. */
+function stormDustTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  let seed = 987654321; // deterministic layout, same wall every load
+  const rand = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let z = seed;
+    z = Math.imul(z ^ (z >>> 15), z | 1);
+    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
+  };
+  // Vertical gradient baked in: #bc843c high, #8a5a28 low (s.3.1).
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, 'rgba(188,132,60,0)');
+  grad.addColorStop(0.35, 'rgba(188,132,60,0.55)');
+  grad.addColorStop(0.7, 'rgba(168,116,52,0.9)');
+  grad.addColorStop(1, 'rgba(138,90,40,0.97)');
+  g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+  // Soft dust blobs, drawn wrapped in x so the texture scroll tiles.
+  for (let i = 0; i < 110; i++) {
+    const x = rand() * 256, y = 60 + rand() * 196, r = 18 + rand() * 46;
+    const light = rand() > 0.45;
+    for (const ox of [-256, 0, 256]) {
+      const rg = g.createRadialGradient(x + ox, y, 0, x + ox, y, r);
+      rg.addColorStop(0, light ? 'rgba(216,168,102,0.20)' : 'rgba(116,76,34,0.20)');
+      rg.addColorStop(1, 'rgba(160,110,55,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(x + ox, y, r, 0, Math.PI * 2); g.fill();
+    }
   }
+  // Ragged top edge: bite soft notches out of the silhouette.
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 46; i++) {
+    const x = rand() * 256, y = rand() * 46, r = 14 + rand() * 34;
+    for (const ox of [-256, 0, 256]) {
+      const rg = g.createRadialGradient(x + ox, y, 0, x + ox, y, r);
+      rg.addColorStop(0, 'rgba(0,0,0,0.85)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(x + ox, y, r, 0, Math.PI * 2); g.fill();
+    }
+  }
+  g.globalCompositeOperation = 'source-over';
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  tex.wrapS = THREE.RepeatWrapping; // texture scroll (0.02/s) must tile
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+/* One plume quad on the north arc, tangent-facing the lot (billboard for a
+   player near the origin), bottom edge at y=-2 so it meets the dunes. */
+function pushStormQuad(arrays, bearingDeg, radius, width, height, tint, u0) {
+  const b = bearingDeg * Math.PI / 180;
+  const cx = radius * Math.sin(b), cz = -radius * Math.cos(b);
+  const tx = Math.cos(b), tz = Math.sin(b), hw = width / 2;
+  const base = arrays.pos.length / 3;
+  arrays.pos.push(
+    cx - tx * hw, -2, cz - tz * hw,
+    cx + tx * hw, -2, cz + tz * hw,
+    cx + tx * hw, height - 2, cz + tz * hw,
+    cx - tx * hw, height - 2, cz - tz * hw);
+  arrays.uv.push(u0, 0, u0 + 1, 0, u0 + 1, 1, u0, 1);
+  for (let i = 0; i < 4; i++) {
+    const k = i < 2 ? 1 : 1.06; // slightly lighter toward the top
+    arrays.col.push(
+      Math.min(1, tint[0] * k), Math.min(1, tint[1] * k), Math.min(1, tint[2] * k));
+  }
+  arrays.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+}
+/* The old horizon dust (was a static full ring of spheres), folded into
+   the wall group as its low base layer on the north arc only, tinted with
+   its original colours relative to the shared texture. */
+function makeSandstorm(arrays, rand) {
+  const tints = [[1, 0.94, 0.82], [0.92, 0.84, 0.7], [1, 0.97, 0.88], [0.88, 0.79, 0.64]];
+  for (let i = 0; i < 13; i++) {
+    const bearing = -66 + (i / 12) * 132;
+    pushStormQuad(arrays, bearing, 112 + rand() * 6,
+      58 + rand() * 18, 11 + rand() * 6, tints[i % tints.length], rand());
+  }
+}
+function makeStormWall() {
+  if (!stormState.enabled) return; // ?storm=off rollback: no geometry (s.5)
+  let seed = 123456789;
+  const rand = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let z = seed;
+    z = Math.imul(z ^ (z >>> 15), z | 1);
+    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
+  };
+  const arrays = { pos: [], uv: [], col: [], idx: [] };
+  makeSandstorm(arrays, rand); // horizon base layer, same group/material
+  const PLUMES = 29; // s.3.1: 26..32, overlapping far beyond 30 percent
+  for (let i = 0; i < PLUMES; i++) {
+    const bearing = -60 + (i / (PLUMES - 1)) * 120; // 300..060 degrees
+    const t = 0.92 + rand() * 0.08;
+    pushStormQuad(arrays, bearing, 100 + rand() * 15,
+      42 + rand() * 26, 22 + rand() * 12, [t, t * 0.97, t * 0.92], rand());
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(arrays.pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(arrays.uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(arrays.col, 3));
+  geo.setIndex(arrays.idx);
+  stormWallTex = stormDustTexture();
+  stormWallMat = new THREE.MeshBasicMaterial({
+    map: stormWallTex, transparent: true, opacity: 0,
+    depthWrite: false, fog: false, vertexColors: true,
+    side: THREE.DoubleSide // still readable as it passes overhead
+  });
+  const mesh = new THREE.Mesh(geo, stormWallMat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  stormWallGroup = new THREE.Group();
+  stormWallGroup.add(mesh);
+  stormWallGroup.visible = false; // hidden until watch (s.8)
+  scene.add(stormWallGroup);
+}
+function stormSmooth(a, b, x) {
+  const p = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return p * p * (3 - 2 * p);
+}
+/* Reads Dave's state only. dt/t are the s.8 signature; position, opacity
+   and scroll are absolute functions of phase/phaseT/clock, so this owns
+   no timing and a menu pause leaves nothing to catch up wrongly. */
+function updateStormWall(dt, phase, t) {
+  const st = stormState;
+  const p = Math.max(0, Math.min(1, st.phaseT));
+  const intensity = Math.max(0, Math.min(1, st.intensity));
+  // Palm sway: up to 0.03 rad on a sine, amplitude follows the phase;
+  // a fifth of it remains as ordinary breeze in calm (living world).
+  const amp = 0.03 * (0.2 + 0.8 * intensity);
+  for (const palm of palmGroups) {
+    palm.g.rotation.z = Math.sin(st.clock * 1.3 + palm.phase) * amp;
+    palm.g.rotation.x = Math.sin(st.clock * 0.9 + palm.phase * 1.7) * amp * 0.5;
+  }
+  if (!stormWallGroup) return;
+  if (!st.enabled || phase === 'calm' || phase === 'clear') {
+    stormWallGroup.visible = false; // clear: wall has passed and faded
+    return;
+  }
+  stormWallGroup.visible = true;
+  // Travel south: still on the horizon in watch, ~115 m across the lot
+  // during wall (5 m/s over its 22..28 s), then beyond in pass while
+  // fading out, so looking south in pass shows clean dunes (s.3.1).
+  const travel = phase === 'watch' ? 0
+    : phase === 'wall' ? 115 * p
+    : 115 + 25 * p;
+  const wobble = Math.sin(st.clock * 0.45) * 0.6 * (0.3 + 0.7 * intensity);
+  const scaleY = 1 + 0.05 * Math.sin(st.clock * 0.6) * intensity;
+  stormWallGroup.position.set(wobble, -2 * (scaleY - 1), travel);
+  stormWallGroup.scale.y = scaleY; // height breathing, bottom stays buried
+  stormWallMat.opacity = phase === 'watch' ? 0.6 * stormEase(p)
+    : phase === 'wall' ? 0.6 + 0.35 * stormEase(p)
+    : 0.95 * (1 - stormSmooth(0, 0.65, p)); // pass: gone before it is south
+  stormWallTex.offset.x = (st.clock * 0.02) % 1; // 0.02/s scroll (s.3.1)
 }
 
 function makeClouds() {
@@ -1438,7 +1599,7 @@ function initScene() {
   scene.add(southStrip);
 
   makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
-  makeDunes(); makeSandstorm(); makeClouds();
+  makeDunes(); makeStormWall(); makeClouds();
   buildDecorations(currentStage);
   initParticles();
   buildHandTool();

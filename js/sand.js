@@ -663,6 +663,7 @@ uniform float uRingY;
 uniform vec3 uSunDir;
 uniform float uTime;
 uniform float uSparkle;
+uniform vec2 uWindOffset;
 varying float vDepth;
 varying float vDug;
 varying float vPlot;
@@ -708,9 +709,13 @@ if (coverK < ign(gl_FragCoord.xy)) discard;
 `;
 const SAND_FRAG_ALBEDO = `
 vec2 suv = vec2(vW.x, -vW.z) + (vec2(nBig, nMid) - 0.5) * 0.55;
-vec3 rip = texture2D(uRipple, suv * 0.22).rgb;
-vec3 rip2 = texture2D(uRipple, suv * 0.053 + 0.37).rgb;
-vec3 loo = texture2D(uLoose, suv * 0.45).rgb;
+// Phase 4 swept ground (PHASE4-STORMS s.3.4): uWindOffset shifts ONLY the
+// ripple/loose texture coordinates (max 0.7 m, set from stormState in
+// updateStormSand). Heightfield, dig state and save are untouched.
+vec2 wuv = suv + uWindOffset;
+vec3 rip = texture2D(uRipple, wuv * 0.22).rgb;
+vec3 rip2 = texture2D(uRipple, wuv * 0.053 + 0.37).rgb;
+vec3 loo = texture2D(uLoose, wuv * 0.45).rgb;
 float lum = dot(rip, vec3(0.333));
 vec3 dune = uTintA * (0.42 + 0.42 * lum) * (0.88 + 0.24 * dot(rip2, vec3(0.333)));
 vec3 dug = uTintB * (0.5 + 0.7 * dot(loo, vec3(0.333))) * 0.85;
@@ -738,8 +743,8 @@ const SAND_FRAG_NORMAL = `
   float slopeK = clamp(1.0 - Nw.y, 0.0, 1.0);
   Nw = normalize(Nw + (T * nGx + B * nGz) * (0.55 + 1.15 * slopeK)
                      * (0.35 + 0.65 * groundK));
-  vec3 nR = texture2D(uRippleN, suv * 0.22).xyz * 2.0 - 1.0;
-  vec3 nL = texture2D(uLooseN, suv * 0.45).xyz * 2.0 - 1.0;
+  vec3 nR = texture2D(uRippleN, wuv * 0.22).xyz * 2.0 - 1.0;
+  vec3 nL = texture2D(uLooseN, wuv * 0.45).xyz * 2.0 - 1.0;
   vec3 nt = normalize(mix(nR * vec3(1.15, 1.15, 1.0), nL * vec3(0.9, 0.9, 1.0), dugK));
   vec3 nW = normalize(T * nt.x + B * nt.y + Nw * nt.z);
   normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
@@ -786,7 +791,8 @@ class SandView {
       uRingY: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
       uTime: { value: 0 },
-      uSparkle: { value: 1 }
+      uSparkle: { value: 1 },
+      uWindOffset: { value: new THREE.Vector2(0, 0) }
     };
     const u = this.uniforms;
     // 2x render subdivision (0.25 m verts over the 0.5 m CPU cells):
@@ -828,7 +834,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v4';
+    this.material.customProgramCacheKey = () => 'sand-v5'; // +uWindOffset
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
@@ -903,6 +909,85 @@ let sandParticles = null, goldParticles = null;
 function initParticles() {
   sandParticles = makeParticleSystem(0xf2cf7e, 0.14);
   goldParticles = makeParticleSystem(0xffd94d, 0.2);
+  initStormDust(); // built at load, hidden at rest (PHASE4-STORMS s.5)
+}
+
+/* ---- Phase 4 airborne dust + swept ground (Hero, PHASE4-STORMS
+   s.3.3 + s.3.4 + s.8). One Points object, 160 points, one draw call,
+   visible only in wall/pass. Positions and uWindOffset are absolute
+   functions of Dave's stormState (phase/phaseT/clock): this owns no
+   timing, touches no heightfield/dig/settle/plot-mask state. ---- */
+let stormDust = null;
+function initStormDust() {
+  if (!stormState.enabled) return; // ?storm=off rollback: no geometry
+  const N = 160;
+  let seed = 555777999;
+  const rand = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let z = seed;
+    z = Math.imul(z ^ (z >>> 15), z | 1);
+    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
+  };
+  const base = [];
+  for (let i = 0; i < N; i++) {
+    base.push({
+      x: (rand() - 0.5) * 44, y: 0.2 + rand() * 6.8,
+      z: (rand() - 0.5) * 44, phase: rand() * Math.PI * 2
+    });
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',
+    new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  const points = new THREE.Points(geo, new THREE.PointsMaterial({
+    color: 0xd9b184, size: 0.35, sizeAttenuation: true,
+    transparent: true, opacity: 0, depthWrite: false
+  }));
+  points.frustumCulled = false;
+  points.visible = false; // hidden at rest, costs nothing (s.3.3)
+  scene.add(points);
+  stormDust = { points, base };
+}
+function updateStormSand(dt) {
+  const st = stormState;
+  // Swept ground: ripple/loose sample shifts up to 0.7 m over clear,
+  // then eases back to zero over the following minute (s.3.4). The
+  // clear-end moment is derived from Dave's own clock/durations.
+  let swept = 0;
+  if (st.enabled && st.phase === 'clear') {
+    swept = 0.7 * stormEase(Math.max(0, Math.min(1, st.phaseT)));
+  } else if (st.enabled && st.phase === 'calm' &&
+             st.storms > 0 && st.lastStartAt !== null) {
+    const d = st.durations;
+    const elapsed = st.clock -
+      (st.lastStartAt + d.watch + d.wall + d.pass + d.clear);
+    if (elapsed >= 0) {
+      swept = 0.7 * (1 - stormSmooth(0, 1, elapsed / stormDur(60)));
+    }
+  }
+  // suv is (x, -z), so +y here moves the pattern south, with the wind.
+  if (sandView) sandView.uniforms.uWindOffset.value.set(0, swept);
+  if (!stormDust) return;
+  const active = st.enabled && (st.phase === 'wall' || st.phase === 'pass');
+  stormDust.points.visible = active;
+  if (!active) return;
+  const p = Math.max(0, Math.min(1, st.phaseT));
+  stormDust.points.material.opacity = st.phase === 'wall'
+    ? 0.55 * stormEase(p)
+    : 0.55 * (1 - stormSmooth(0.55, 1, p)); // gone by clear, no pop
+  // 44 m box following the camera, drifting south at 6 m/s with a
+  // vertical wobble (0.8 m/s peak: 0.4 m amplitude at 2 rad/s).
+  const arr = stormDust.points.geometry.attributes.position.array;
+  const cx = camera.position.x, cy = camera.position.y - 1.5;
+  const cz = camera.position.z;
+  for (let i = 0; i < stormDust.base.length; i++) {
+    const b = stormDust.base[i];
+    const relZ = ((b.z + 6 * st.clock + 22) % 44 + 44) % 44 - 22;
+    arr[i * 3] = cx + b.x;
+    arr[i * 3 + 1] = cy + b.y + Math.sin(st.clock * 2 + b.phase) * 0.4;
+    arr[i * 3 + 2] = cz + relZ;
+  }
+  stormDust.points.geometry.attributes.position.needsUpdate = true;
 }
 function spawnInto(sys, point, n, toward) {
   const arr = sys.points.geometry.attributes.position.array;
@@ -951,6 +1036,7 @@ function spawnSandStream(from, to, n) {
 }
 function spawnGold(point, n) { if (goldParticles) spawnInto(goldParticles, point, n, null); }
 function updateParticles(dt) {
+  updateStormSand(dt); // storm dust + uWindOffset ride this per-frame hook
   for (const sys of [sandParticles, goldParticles]) {
     if (!sys) continue;
     const arr = sys.points.geometry.attributes.position.array;
