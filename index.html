@@ -74,14 +74,17 @@
     box-shadow:inset 0 -2px 0 rgba(0,0,0,.28); }
   /* Toast stack (top centre, 88px down) with the storm chevron in flow
      below it, so the two can never overlap however many toasts stack up
-     (PHASE4-STORMS 3.5). */
+     (PHASE4-STORMS 3.5). The 6px gap is fixed whatever a toast's height:
+     flex:none stops either child shrinking into the other, and the toast
+     line-height is pinned so a fallback font cannot inflate its box
+     (35px normally, 57px seen in review) over the chevron. */
   #toast-stack { position:absolute; left:50%; top:88px; transform:translateX(-50%); display:flex;
     flex-direction:column; align-items:center; gap:6px; }
-  #toasts { display:flex; flex-direction:column; align-items:center; gap:6px; }
-  #storm-chevron { opacity:0; transition:opacity .5s; line-height:0; pointer-events:none;
+  #toasts { display:flex; flex-direction:column; align-items:center; gap:6px; flex:none; }
+  #storm-chevron { opacity:0; transition:opacity .5s; line-height:0; pointer-events:none; flex:none;
     filter:drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
   .toast { background:rgba(30,41,59,.92); border:1px solid rgba(255,217,77,.5); color:#ffe98a;
-    font-weight:800; font-size:15px; padding:8px 18px; border-radius:99px;
+    font-weight:800; font-size:15px; line-height:18px; padding:8px 18px; border-radius:99px;
     animation:toastIn .25s ease-out; white-space:nowrap; box-shadow:0 4px 16px rgba(0,0,0,.4); }
   @keyframes toastIn { from { opacity:0; transform:translateY(-8px);} to { opacity:1; transform:none;} }
   .toast.out { opacity:0; transition:opacity .5s; }
