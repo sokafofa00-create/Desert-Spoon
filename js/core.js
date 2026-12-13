@@ -320,7 +320,8 @@ function saveHasProgress() {
     state.tool !== 'spoon' || state.bag !== 'spoonful' ||
     state.ownedTools.length > 1 || state.ownedBags.length > 1 ||
     state.stageComplete || state.stageId !== 'yard' ||
-    state.stagesCleared.length > 0 || state.treasuresFound.length > 0;
+    state.stagesCleared.length > 0 || state.treasuresFound.length > 0 ||
+    (typeof contractActive === 'function' && !!contractActive());
 }
 let confirmCallback = null;
 let cachedProgress = { pct: 0, removedKg: 0 };
@@ -802,7 +803,7 @@ function updateSellAnim(dt) {
     spawnGold(new THREE.Vector3(hopperPos.x, 2.2, hopperPos.z + 1.7), 22);
     spawnFloater('+$' + cash.toFixed(2), 'big');
     shakeT = Math.max(shakeT, 0.4);
-    toast('Sold ' + kg.toFixed(1) + ' kg for $' + cash.toFixed(2));
+    toast('Sold ' + kg.toFixed(2) + ' kg for $' + cash.toFixed(2));
   }
 }
 
@@ -1086,7 +1087,7 @@ function animate() {
   const contractsPrompt = typeof contractsPromptHtml === 'function'
     ? contractsPromptHtml() : '';
   if (sellAnim) {
-    setPrompt('Selling ' + sellAnim.kg.toFixed(1) + ' kg…');
+    setPrompt('Selling ' + sellAnim.kg.toFixed(2) + ' kg…');
   } else if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
       ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
@@ -1217,6 +1218,7 @@ async function boot() {
     updateGateSign();
     initTouch();
     rawSaveExists = (await SaveStore.get('save.v2')) !== null || (await SaveStore.get('save.v1')) !== null;
+    if (typeof loadContracts === 'function') await loadContracts();
     const hasSave = await loadGame();
     if (hasSave) {
       sandView.syncAll();
