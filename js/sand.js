@@ -364,17 +364,35 @@ function rippleNormalTexture() {
 function looseTexture() {
   return canvasTexture(256, (g, s) => {
     g.fillStyle = '#c99a5e'; g.fillRect(0, 0, s, s);
-    for (let i = 0; i < 260; i++) {
-      const r = 3 + Math.random() * 14, x = Math.random() * s, y = Math.random() * s;
-      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    // Every blob/grain is drawn at all 9 wrap offsets, so the tile
+    // repeats with no seams (the old single-draw version read as a
+    // dark dot grid every 2.2 m where tile edges cut grains in half).
+    const wrapped = (draw) => {
+      for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) draw(ox, oy);
+    };
+    for (let i = 0; i < 180; i++) {
+      const r = 3 + Math.random() * 10, x = Math.random() * s, y = Math.random() * s;
       const col = Math.random() < .5 ? 'rgba(160,118,58,0.5)' : 'rgba(232,190,120,0.5)';
-      grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(232,190,120,0)');
-      g.fillStyle = grad;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      const fade = col.replace('0.5)', '0)');
+      wrapped((ox, oy) => {
+        const grad = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        grad.addColorStop(0, col); grad.addColorStop(1, fade);
+        g.fillStyle = grad;
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+      });
     }
-    for (let i = 0; i < 3000; i++) {
-      g.fillStyle = Math.random() < .5 ? 'rgba(120,88,40,.5)' : 'rgba(240,205,140,.5)';
-      g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    // Fewer, smaller, soft round grains (was 3000 hard 1-3 px rects).
+    for (let i = 0; i < 1400; i++) {
+      const r = 0.6 + Math.random() * 0.9, x = Math.random() * s, y = Math.random() * s;
+      const dark = Math.random() < .5;
+      const col = dark ? 'rgba(120,88,40,0.45)' : 'rgba(240,205,140,0.45)';
+      const fade = dark ? 'rgba(120,88,40,0)' : 'rgba(240,205,140,0)';
+      wrapped((ox, oy) => {
+        const grad = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        grad.addColorStop(0, col); grad.addColorStop(1, fade);
+        g.fillStyle = grad;
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+      });
     }
   });
 }
@@ -755,13 +773,17 @@ const SAND_FRAG_EMISSIVE = `
 {
   vec2 gp = floor(vW.xz * 70.0);
   float g = h21(gp);
-  if (g > 0.986) {
+  // Soft round glint: mask by distance from the cell centre so the
+  // sparkle is a small point inside the 1.43 cm cell, not the whole
+  // cell lighting up as a hard white square.
+  float gMask = 1.0 - smoothstep(0.08, 0.34, length(fract(vW.xz * 70.0) - 0.5));
+  if (g > 0.986 && gMask > 0.001) {
     vec3 gn = normalize(vec3(h21(gp + 1.7) - 0.5, 0.6, h21(gp + 3.1) - 0.5));
     vec3 V = normalize(cameraPosition - vW);
     vec3 Hh = normalize(V + uSunDir);
     float sp = pow(max(dot(gn, Hh), 0.0), 60.0);
     float dist = length(cameraPosition - vW);
-    totalEmissiveRadiance += vec3(1.0, 0.93, 0.75) * sp * 2.2 * uSparkle * (1.0 - smoothstep(4.0, 16.0, dist)) * (1.0 - dugK * 0.6);
+    totalEmissiveRadiance += vec3(1.0, 0.93, 0.75) * sp * gMask * 1.5 * uSparkle * (1.0 - smoothstep(4.0, 16.0, dist)) * (1.0 - dugK * 0.6);
   }
   totalEmissiveRadiance += uRingCol * ring * 0.45;
 }
@@ -956,7 +978,7 @@ function initStormDust() {
   // during a storm). initScene builds the renderer before this runs.
   if (renderer && renderer.initTexture) renderer.initTexture(dustTex);
   const dustMat = new THREE.PointsMaterial({
-    color: 0xd9b184, size: 0.22, sizeAttenuation: true,
+    color: 0xd9b184, size: 0.35, sizeAttenuation: true,
     map: dustTex,
     transparent: true, opacity: 0, depthWrite: false
   });

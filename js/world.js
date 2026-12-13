@@ -1475,6 +1475,9 @@ function makeStormWall() {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(arrays.col, 4));
   geo.setIndex(arrays.idx);
   stormWallTex = stormDustTexture();
+  // Upload at load, not inside the first storm (zero texture uploads
+  // during a storm). initScene builds the renderer before this runs.
+  if (renderer && renderer.initTexture) renderer.initTexture(stormWallTex);
   stormWallMat = new THREE.MeshBasicMaterial({
     map: stormWallTex, transparent: true, opacity: 0,
     depthWrite: false, fog: false, vertexColors: true,
