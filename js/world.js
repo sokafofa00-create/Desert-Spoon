@@ -409,11 +409,12 @@ function makeHopper() {
   // two-sided sign (readable from spawn and from the sand)
   const signMat = new THREE.MeshBasicMaterial({
     map: plateTexture('SELL SAND', '#111827', '#facc15', 'DEPOSIT HERE') });
-  const signF = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.85), signMat);
-  // navy front plate (4.4): y 0.655-1.505 sits between the skirt top (0.6)
-  // and the scale bottom (1.575), so it covers neither; x -1.2..0.5 is
-  // clear of the tank window (from x 0.74)
-  signF.position.set(-0.35, 1.08, 1.17); g.add(signF);
+  const signF = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.5), signMat);
+  // navy front plate (4.4): x -0.33..0.67 sits right of the chute
+  // (x -1.3..-0.4) and clear of the tank window (from x 0.74); y
+  // 0.83..1.33 is above the skirt top (0.6) and below the scale
+  // bottom (1.575), so nothing covers the lettering
+  signF.position.set(0.17, 1.08, 1.17); g.add(signF);
   const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
   signB.position.set(0, 1.6, -1.16); signB.rotation.y = Math.PI; g.add(signB);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
@@ -551,6 +552,9 @@ function makeTerminal() {
   const board = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19),
     new THREE.MeshBasicMaterial({ map: priceBoardTexture() }));
   board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08; g.add(board);
+  // every kiosk mesh receives shadows so the canopy shadow lands on the
+  // counter, wooden top/shelves, back wall and side cheeks (4.3)
+  g.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
   g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
   addBoxCollider(terminalPos.x, terminalPos.z + 0.1, 1.85, 1.45); // stall + counter footprint
@@ -636,7 +640,7 @@ function makeHub() {
 }
 
 /* Hub detail dressing (Phase 2, هيرو): crates/barrels flanking both
-   buildings, a striped awning over the hopper scale, A-frame SELL/SHOP
+   buildings, A-frame SELL/SHOP
    signs, potted cacti by the gantry, string lights from the gantry to
    both roofs, a hopper vent pipe, spare bags and sand spills. Everything
    hangs off hubFx.group (identity transform, world coords); solid props
@@ -700,15 +704,6 @@ function makeHubDetails() {
   };
   barrel(5.85, 8.55, 0x6b7280); barrel(6.25, 9.45, 0xeab308);   // hopper NE corner
   barrel(-5.85, 8.55, 0x1e6fd9); barrel(-6.25, 9.45, 0xf1f5f9); // kiosk NW corner
-  // striped awning over the hopper scale/sign, echoing the kiosk canopy
-  const awning = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 1.05),
-    std({ map: stripeTexture('#ffffff', '#eab308'), roughness: 0.8, side: THREE.DoubleSide }));
-  awning.position.set(hopperPos.x, 2.55, hopperPos.z + 1.62);
-  awning.rotation.x = -0.55; awning.castShadow = true; g.add(awning);
-  [-1.3, 1.3].forEach(dx => {
-    strut(new THREE.Vector3(hopperPos.x + dx, 2.15, hopperPos.z + 1.16),
-          new THREE.Vector3(hopperPos.x + dx, 2.16, hopperPos.z + 1.84), 0.03, dark);
-  });
   // hopper vent pipe up the back-east corner, clamp bands + rain cap
   const pipeX = hopperPos.x + 1.4, pipeZ = hopperPos.z - 1.2;
   const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 3.5, 10), grey);
