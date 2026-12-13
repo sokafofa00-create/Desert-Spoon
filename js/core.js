@@ -311,6 +311,17 @@ let playStartTs = 0;
 let gateOpen = false, gateAnim = 0, finalShown = false;
 let currentStage = null; // active STAGES entry (set by loadStage at boot)
 let rawSaveExists = false, loadNote = '', saveFailedShown = false;
+/* A save that exists but holds no progress yet (fresh level 1, nothing
+   dug, sold or owned beyond the defaults) earns neither a CONTINUE
+   button nor a wipe warning: both check this, not rawSaveExists alone. */
+function saveHasProgress() {
+  return state.money > 0 || state.xp > 0 || state.level > 1 ||
+    state.loadKg > 0 || state.totalRemoved > 0 ||
+    state.tool !== 'spoon' || state.bag !== 'spoonful' ||
+    state.ownedTools.length > 1 || state.ownedBags.length > 1 ||
+    state.stageComplete || state.stageId !== 'yard' ||
+    state.stagesCleared.length > 0 || state.treasuresFound.length > 0;
+}
 let confirmCallback = null;
 let cachedProgress = { pct: 0, removedKg: 0 };
 
@@ -1078,7 +1089,7 @@ function animate() {
     setPrompt('Selling ' + sellAnim.kg.toFixed(1) + ' kg…');
   } else if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
-      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(1) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
+      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
       : 'Bag is empty — go dig some sand!');
   } else if (hubT === 'terminal') {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
@@ -1210,8 +1221,10 @@ async function boot() {
     if (hasSave) {
       sandView.syncAll();
       buildHandTool();
-      $('continue-btn').style.display = 'inline-block';
-      $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
+      if (saveHasProgress()) {
+        $('continue-btn').style.display = 'inline-block';
+        $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
+      }
     }
     if (state.stageComplete) openGate(true);
     refreshProgress();
