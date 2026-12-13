@@ -306,13 +306,13 @@ function plateTexture(text, bg, fg, sub) {
   tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 8;
   return tex;
 }
-/* Diagonal hazard stripes for the hopper skirt (4.4): red on yellow per
-   the coordinator's wave-2 assignment, ~0.5 m stripes on the front face. */
+/* Diagonal hazard stripes for the hopper skirt (4.4): hazard black
+   #1f2937 on yellow #f7c40a per ART-DIRECTION, ~0.5 m stripes. */
 function hazardTexture() {
   const c = document.createElement('canvas'); c.width = 384; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = '#f7c40a'; g.fillRect(0, 0, 384, 128);
-  g.fillStyle = '#dc2626';
+  g.fillStyle = '#1f2937';
   for (let x = -128; x < 384; x += 128) {
     g.beginPath();
     g.moveTo(x, 128); g.lineTo(x + 64, 128); g.lineTo(x + 192, 0); g.lineTo(x + 128, 0);
@@ -409,8 +409,11 @@ function makeHopper() {
   // two-sided sign (readable from spawn and from the sand)
   const signMat = new THREE.MeshBasicMaterial({
     map: plateTexture('SELL SAND', '#111827', '#facc15', 'DEPOSIT HERE') });
-  const signF = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
-  signF.position.set(-0.35, 1.22, 1.17); g.add(signF); // navy front plate (4.4), clear of window + skirt
+  const signF = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.85), signMat);
+  // navy front plate (4.4): y 0.655-1.505 sits between the skirt top (0.6)
+  // and the scale bottom (1.575), so it covers neither; x -1.2..0.5 is
+  // clear of the tank window (from x 0.74)
+  signF.position.set(-0.35, 1.08, 1.17); g.add(signF);
   const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
   signB.position.set(0, 1.6, -1.16); signB.rotation.y = Math.PI; g.add(signB);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
