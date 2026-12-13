@@ -302,6 +302,9 @@ no visible edge to the world.
 **Build.** Keep `makeDunes()`: a `CircleGeometry(260, 64)` floor at `y = -0.08` sharing
 `duneMat`, then two seeded rings of `SphereGeometry` dunes with `scale.y` between 0.26 and
 0.40 (24 dunes at 54 to 68 m, 16 at 86 to 104 m). Fog `65` to `190`, colour equal to the sky.
+Actual in code: `scale.y = b / s` runs 0.24 to 0.64 overall — near ring 24 dunes at 56 to 66 m
+(`s` 13–17, `b` 5.0–8.3, `scale.y` 0.29–0.64), far ring 16 at 88 to 102 m (`s` 19–26,
+`b` 6.3–11.5, `scale.y` 0.24–0.61).
 
 **Owner.** Hero.
 
