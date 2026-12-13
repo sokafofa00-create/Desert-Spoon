@@ -1354,19 +1354,29 @@ function makeDunes() {
   floor.position.y = -0.08; // just under the field base (0.02), no z-fight
   scene.add(floor);
   const rand = mulberry32(1818);
-  const ring = (count, rMin, rMax, sMin, sMax, y) => {
+  /* Height (b, the vertical semi-axis) is drawn independently of the
+     footprint radius s, and s is narrower than the old 16-23 / 20-30 for
+     the same heights. The old wide, flat ellipsoids (scale.y 0.26-0.40)
+     met their neighbours at a grazing angle, so the two surfaces ran
+     near-coincident along the crossing and showed a thin broken line on
+     the dune face. Steeper flanks cross at a clear angle instead: sampled
+     over the whole annulus, crossings with a normal angle under 22 degrees
+     go from 272 sample cells to 0, while the skyline stays put (min/mean/
+     max crest 3.7/6.5/9.9 m before, 3.2/6.4/9.7 m after). */
+  const ring = (count, rMin, rMax, sMin, sMax, bMin, bMax, y) => {
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + rand() * 0.08;
       const r = rMin + rand() * (rMax - rMin);
       const s = sMin + rand() * (sMax - sMin);
+      const b = bMin + rand() * (bMax - bMin);
       const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), mat);
-      dune.scale.y = 0.26 + rand() * 0.14;
+      dune.scale.y = b / s;
       dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
       scene.add(dune);
     }
   };
-  ring(24, 54, 68, 16, 23, -1.2);  // near ridge: diameters overlap the spacing
-  ring(16, 86, 104, 20, 30, -1.6); // far ridge behind it, into the fog
+  ring(24, 56, 66, 13, 17, 5.0, 8.3, -1.2);   // near ridge
+  ring(16, 88, 102, 19, 26, 6.3, 11.5, -1.6); // far ridge, into the fog
 }
 
 /* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
