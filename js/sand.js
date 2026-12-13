@@ -951,9 +951,13 @@ function initStormDust() {
   rg.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = rg;
   g.fillRect(0, 0, 64, 64);
+  const dustTex = new THREE.CanvasTexture(c);
+  // Upload at load, not inside the first storm (zero texture uploads
+  // during a storm). initScene builds the renderer before this runs.
+  if (renderer && renderer.initTexture) renderer.initTexture(dustTex);
   const dustMat = new THREE.PointsMaterial({
     color: 0xd9b184, size: 0.22, sizeAttenuation: true,
-    map: new THREE.CanvasTexture(c),
+    map: dustTex,
     transparent: true, opacity: 0, depthWrite: false
   });
   // Near-camera taper: plain size attenuation makes the closest
