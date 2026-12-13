@@ -38,15 +38,39 @@ function updateHUD() {
     if (priceEl) priceEl.textContent = '$' + sellPrice().toFixed(2) + '/kg';
   }
   $('area-fill').style.width = pct + '%';
-  $('area-pct').textContent = pct.toFixed(1) + '%';
-  $('area-kg').textContent = cachedProgress.removedKg.toFixed(1) + ' kg';
+  /* Finds counter + world figure (ART-DIRECTION 4.10): finds in the current
+     stage from state.treasuresFound, world as the average stage completion
+     (cleared stages 100%, current stage from cachedProgress, rest 0%).
+     No new state, no save change. */
+  const findsEl = $('area-finds'), worldEl = $('area-world');
+  if (findsEl && currentStage) {
+    const total = currentStage.treasures.length;
+    const found = currentStage.treasures.filter(t => state.treasuresFound.includes(t.id)).length;
+    findsEl.textContent = found + '/' + total;
+  }
+  if (worldEl) {
+    let sum = 0;
+    for (const s of STAGES) {
+      if (s === currentStage) sum += Math.max(pct, state.stagesCleared.includes(s.id) ? 100 : 0);
+      else if (state.stagesCleared.includes(s.id)) sum += 100;
+    }
+    worldEl.textContent = Math.round(sum / STAGES.length) + '%';
+  }
   const bag = BAGS[state.bag];
   const load = Math.max(0, Math.min(displayLoadKg(), bag.capacity)); // drains during sell animation
   $('bag-name').textContent = bag.name.toUpperCase();
   $('bag-kg').textContent = load.toFixed(1) + ' / ' + bag.capacity + ' kg';
   $('bag-value').textContent = '$' + (load * sellPrice()).toFixed(2);
   const frac = load / bag.capacity;
-  $('bag-fill').style.width = (frac * 100) + '%';
+  const bagFill = $('bag-fill');
+  bagFill.style.width = (frac * 100) + '%';
+  /* Meter colour states (4.10), class written only when the state changes. */
+  const bagState = frac >= 1 ? 'full' : frac >= 0.6 ? 'mid' : '';
+  if (bagState !== updateHUD._bagState) {
+    updateHUD._bagState = bagState;
+    bagFill.classList.toggle('mid', bagState === 'mid');
+    bagFill.classList.toggle('full', bagState === 'full');
+  }
   const ng = $('next-goal');
   if (ng) ng.textContent = nextGoalText();
 }
@@ -60,3 +84,32 @@ function toast(msg, ms) {
   toastsEl.appendChild(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 550); }, ms || 2600);
 }
+
+/* ---- Storm HUD bits (PHASE4-STORMS 3.5 + s.8, Dave PR 4) ----
+   One north chevron under the toast stack (index.html #storm-chevron,
+   in flow below #toasts so they never overlap) and one warning toast at
+   the start of `watch`. The chevron is a static DOM node: its opacity is
+   written only when the on/off value actually changes, never per frame. */
+let stormHintOn = null;
+function setStormHint(on) {
+  on = !!on;
+  if (on === stormHintOn) return;
+  stormHintOn = on;
+  const el = $('storm-chevron');
+  if (el) el.style.opacity = on ? '1' : '0';
+}
+/* The storm clock lives in core.js and owns no HUD calls, so watch its
+   phase here on a slow tick: chevron on through watch/wall/pass, fading
+   out at the start of clear; exactly one toast per entry into watch. */
+let stormHintPhase = 'calm';
+setInterval(() => {
+  if (typeof stormState === 'undefined') return;
+  const phase = stormState.phase;
+  if (phase === stormHintPhase) return;
+  const prev = stormHintPhase;
+  stormHintPhase = phase;
+  setStormHint(phase === 'watch' || phase === 'wall' || phase === 'pass');
+  if (phase === 'watch' && prev !== 'watch' && typeof started !== 'undefined' && started) {
+    toast('DUST WALL FROM THE NORTH', 4000);
+  }
+}, 250);
