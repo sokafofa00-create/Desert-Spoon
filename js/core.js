@@ -570,7 +570,12 @@ function initTouch() {
   $('btn-dig').addEventListener('touchend', e => { e.preventDefault(); digHeld = false; }, { passive: false });
   $('btn-act').addEventListener('touchstart', e => {
     e.preventDefault();
-    if (hubTarget() === 'hopper') sellLoad(); else if (hubTarget() === 'terminal') openShop();
+    if (hubTarget() === 'hopper') sellLoad();
+    else if (hubTarget() === 'terminal') openShop();
+    else if (typeof openContracts === 'function' &&
+             typeof contractsPromptHtml === 'function' && contractsPromptHtml()) {
+      openContracts();
+    }
   }, { passive: false });
   $('btn-shop').addEventListener('touchstart', e => { e.preventDefault(); openShop(); }, { passive: false });
 }
@@ -1067,6 +1072,8 @@ function animate() {
   // context prompt + crosshair
   crosshair.classList.toggle('dig', !!hit && !full);
   const hubT = hubTarget();
+  const contractsPrompt = typeof contractsPromptHtml === 'function'
+    ? contractsPromptHtml() : '';
   if (sellAnim) {
     setPrompt('Selling ' + sellAnim.kg.toFixed(1) + ' kg…');
   } else if (hubT === 'hopper') {
@@ -1075,8 +1082,11 @@ function animate() {
       : 'Bag is empty — go dig some sand!');
   } else if (hubT === 'terminal') {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
-  } else if (hit && full) {
+  } else if (full) {
+    // Bag full outranks the contracts board: it is what blocks the player.
     setPrompt('Bag full! Walk to the <b>SAND HUB</b> hopper to sell.');
+  } else if (contractsPrompt) {
+    setPrompt(contractsPrompt); // contracts board (world.js), same pill
   } else if (hit) {
     setPrompt(isTouch ? 'Hold <b>DIG</b> to dig' : 'Hold <b>mouse</b> to dig');
   } else if (onLot(player.pos.x, player.pos.z)) {
@@ -1095,6 +1105,9 @@ function animate() {
     } else if (hubT === 'terminal') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SHOP';
       $('btn-shop').style.display = 'flex';
+    } else if (contractsPrompt) {
+      $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'CONTRACTS';
+      $('btn-shop').style.display = 'none';
     } else {
       $('btn-act').style.display = 'none'; $('btn-shop').style.display = 'none';
     }

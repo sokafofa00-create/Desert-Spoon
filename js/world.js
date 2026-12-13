@@ -1524,6 +1524,304 @@ function makeLotProps() {
   makeRockCluster(-3.6, 3.1, 0.75);
 }
 
+/* ---------------- Contracts board (Option A) ----------------
+   Playable contracts on the existing board at (-5, 16.6), implemented in
+   this file only (same pattern as skills.v1 in skills.js): the panel DOM
+   is built here, progress derives from the persisted state.totalRemoved
+   minus the baseline captured at accept time, and only the contract
+   state persists, under its own SaveStore key ('contracts.v1'), so the
+   main save format is untouched. A save wipe also wipes contracts
+   (wipeSaveAndReset is wrapped below; skills.js wraps the result).
+   E opens/closes the board: the board is 6.75 m from the terminal, so
+   the 3.0 m board radius never overlaps the terminal (3.2 m) or hopper
+   (3.4 m) radii, and the key handler additionally refuses to open while
+   hubTarget() resolves to either, so E never conflicts with them. */
+const CONTRACT_BOARD = { x: -5, z: 16.6, radius: 3.0 };
+const CONTRACTS = [
+  { id: 'clear-20',  name: 'First Clearing', goalKg: 20,  reward: 30 },
+  { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },
+  { id: 'clear-120', name: 'Big Haul',       goalKg: 120, reward: 230 }
+];
+let contractState = { activeId: null, baseline: 0, completed: 0 };
+let contractsLoaded = false;
+let contractsOpen = false;
+let contractClaiming = false;
+let contractPanel = null;
+
+function contractById(id) { return CONTRACTS.find(c => c.id === id) || null; }
+function contractActive() { return contractById(contractState.activeId); }
+function contractNext() {
+  return contractState.completed < CONTRACTS.length
+    ? CONTRACTS[contractState.completed] : null;
+}
+function contractProgressKg() {
+  if (!contractActive()) return 0;
+  return Math.max(0, (state.totalRemoved || 0) - contractState.baseline);
+}
+function contractReady() {
+  const c = contractActive();
+  return !!c && contractProgressKg() >= c.goalKg;
+}
+function nearContractsBoard() {
+  return dist2d(player.pos.x, player.pos.z, CONTRACT_BOARD.x, CONTRACT_BOARD.z) <
+    CONTRACT_BOARD.radius;
+}
+function saveContracts() {
+  try {
+    SaveStore.set('contracts.v1', JSON.stringify(contractState));
+  } catch (e) { /* storage unavailable: state still holds for the session */ }
+}
+/* Keep only a sane sequential state: completed is a count of finished
+   contracts, the active contract (if any) must be the next one in line,
+   and the baseline must be a finite, non-negative totalRemoved value.
+   Anything else (hand-edited, outdated, corrupt) resets to no active
+   contract rather than granting progress or a reward for free. */
+function sanitizeContracts(raw) {
+  const out = { activeId: null, baseline: 0, completed: 0 };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  if (typeof raw.completed === 'number' && Number.isFinite(raw.completed)) {
+    out.completed = Math.min(CONTRACTS.length,
+      Math.max(0, Math.floor(raw.completed)));
+  }
+  const next = out.completed < CONTRACTS.length ? CONTRACTS[out.completed] : null;
+  if (next && raw.activeId === next.id &&
+      typeof raw.baseline === 'number' && Number.isFinite(raw.baseline) &&
+      raw.baseline >= 0 && raw.baseline <= 1e12) {
+    out.activeId = next.id;
+    out.baseline = raw.baseline;
+  }
+  return out;
+}
+async function loadContracts() {
+  try {
+    const raw = await SaveStore.get('contracts.v1');
+    if (raw) contractState = sanitizeContracts(JSON.parse(raw));
+  } catch (e) {
+    contractState = { activeId: null, baseline: 0, completed: 0 };
+  }
+  contractsLoaded = true;
+  if (contractsOpen) renderContracts();
+}
+function acceptContract(id) {
+  if (!contractsLoaded || contractActive()) return false;
+  const next = contractNext();
+  if (!next || next.id !== id) return false;
+  contractState.activeId = next.id;
+  contractState.baseline = state.totalRemoved || 0;
+  saveContracts();
+  sfx.click();
+  toast('Contract accepted: remove ' + next.goalKg + ' kg for $' + next.reward);
+  renderContracts();
+  return true;
+}
+function claimContract() {
+  const c = contractActive();
+  /* The guard plus clearing the active contract synchronously, before
+     any reward is paid, makes a double click / double E pay once only. */
+  if (!contractsLoaded || contractClaiming || !c || !contractReady()) return false;
+  contractClaiming = true;
+  try {
+    contractState.activeId = null;
+    contractState.baseline = 0;
+    contractState.completed = Math.min(CONTRACTS.length, contractState.completed + 1);
+    state.money += c.reward;
+    saveContracts();
+    /* Persist the reward in the main save immediately, not via the
+       400 ms saveSoon debounce: closing the tab in that window would
+       lose the money. saveGame snapshots state synchronously on call. */
+    if (typeof saveGame === 'function') saveGame();
+    if (typeof updateHUD === 'function') updateHUD();
+    sfx.buy();
+    toast('Contract complete: +$' + c.reward);
+  } finally {
+    contractClaiming = false; // never leave the guard stuck on a throw
+  }
+  renderContracts();
+  return true;
+}
+/* A wiped save must not keep the old contracts: wrap core's reset.
+   (Distinct name: skills.js declares baseWipeSaveAndReset and wraps
+   whatever wipeSaveAndReset is when it loads, i.e. this wrapper.) */
+const contractsBaseWipe = wipeSaveAndReset;
+wipeSaveAndReset = async function () {
+  await contractsBaseWipe();
+  contractState = { activeId: null, baseline: 0, completed: 0 };
+  try { await SaveStore.remove('contracts.v1'); } catch (e) {}
+  if (contractsOpen) renderContracts();
+};
+
+/* ---- Contracts panel (DOM built here so index.html stays untouched,
+   same pattern as the skill tree panel). The proximity prompt goes
+   through ui.js setPrompt from core's animate loop, like every other
+   context prompt — no hand-rolled pill, no second rAF loop. ---- */
+function buildContractsUI() {
+  if (contractPanel) return;
+  contractPanel = document.createElement('div');
+  contractPanel.id = 'ds-contracts-panel';
+  contractPanel.style.cssText = 'position:fixed;inset:0;z-index:60;display:none;' +
+    'align-items:center;justify-content:center;background:rgba(15,23,42,.55);' +
+    'pointer-events:auto;';
+  contractPanel.innerHTML =
+    '<div style="background:#18263d;border:1px solid rgba(250,204,21,.5);' +
+    'border-radius:16px;padding:20px;width:min(440px,92vw);max-height:88vh;' +
+    'overflow-y:auto;color:#e2e8f0;font-family:system-ui,sans-serif;' +
+    'box-shadow:0 18px 50px rgba(0,0,0,.45);">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+    '<b style="font-size:20px;letter-spacing:.06em;color:#facc15;">CONTRACTS</b>' +
+    '<button id="ds-contracts-close" style="pointer-events:auto;border:0;' +
+    'border-radius:8px;background:#374151;color:#fff;width:32px;height:32px;' +
+    'font:800 15px system-ui,sans-serif;cursor:pointer;">×</button></div>' +
+    '<div style="font-size:12px;color:#93a4bd;margin:4px 0 14px;">' +
+    'Accept a contract, remove the sand, then claim the reward here. ' +
+    'Progress counts sand removed after you accept.</div>' +
+    '<div id="ds-contracts-list"></div>' +
+    '<div style="font-size:11px;color:#93a4bd;margin-top:12px;text-align:center;">' +
+    'E or Esc closes the contracts board</div></div>';
+  contractPanel.addEventListener('click', e => {
+    if (e.target === contractPanel) closeContracts();
+  });
+  document.body.appendChild(contractPanel);
+  document.getElementById('ds-contracts-close')
+    .addEventListener('click', closeContracts);
+}
+function renderContracts() {
+  buildContractsUI();
+  const wrap = document.getElementById('ds-contracts-list');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  if (!contractsLoaded) {
+    wrap.innerHTML = '<div style="font-size:13px;color:#93a4bd;">Loading contracts…</div>';
+    return;
+  }
+  CONTRACTS.forEach((c, i) => {
+    const done = i < contractState.completed;
+    const active = contractState.activeId === c.id;
+    const available = !active && !done && !contractActive() &&
+      contractNext() && contractNext().id === c.id;
+    const progress = active ? Math.min(contractProgressKg(), c.goalKg) : 0;
+    const ready = active && contractReady();
+    const row = document.createElement('div');
+    row.style.cssText = 'background:rgba(255,255,255,.06);border:1px solid ' +
+      (ready ? 'rgba(74,222,128,.8)' : active ? 'rgba(250,204,21,.65)'
+        : 'rgba(148,163,184,.3)') +
+      ';border-radius:12px;padding:12px 14px;margin-bottom:10px;' +
+      (done ? 'opacity:.6;' : '');
+    let status = done ? 'Completed'
+      : active ? 'Progress: ' + progress.toFixed(1) + ' / ' + c.goalKg + ' kg'
+      : available ? 'Available' : 'Complete the previous contract first';
+    row.innerHTML =
+      '<div style="display:flex;justify-content:space-between;gap:8px;">' +
+      '<b style="font-size:15px;">' + c.name + '</b>' +
+      '<span style="color:#facc15;font-weight:800;">$' + c.reward + '</span></div>' +
+      '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">Remove ' +
+      c.goalKg + ' kg of sand</div>' +
+      '<div style="font-size:12px;color:#93a4bd;">' + status + '</div>' +
+      (active
+        ? '<div style="height:8px;border-radius:999px;background:rgba(15,23,42,.7);' +
+          'margin-top:8px;overflow:hidden;"><div style="height:100%;width:' +
+          Math.round(progress / c.goalKg * 100) + '%;background:' +
+          (ready ? '#4ade80' : '#facc15') + ';"></div></div>'
+        : '');
+    const btn = document.createElement('button');
+    btn.style.cssText = 'margin-top:10px;width:100%;pointer-events:auto;border:0;' +
+      'border-radius:9px;padding:9px 0;font:800 13px system-ui,sans-serif;' +
+      'letter-spacing:.04em;color:#fff;background:' +
+      (ready ? 'linear-gradient(180deg,#22c55e,#16a34a)'
+        : available ? 'linear-gradient(180deg,#eab308,#ca8a04)' : '#374151') +
+      ';cursor:' + (ready || available ? 'pointer' : 'default') + ';';
+    btn.textContent = done ? 'DONE'
+      : ready ? 'CLAIM $' + c.reward
+      : active ? 'IN PROGRESS'
+      : available ? 'ACCEPT CONTRACT' : 'LOCKED';
+    btn.disabled = !(ready || available);
+    if (ready) btn.addEventListener('click', claimContract);
+    else if (available) btn.addEventListener('click', () => acceptContract(c.id));
+    row.appendChild(btn);
+    wrap.appendChild(row);
+  });
+}
+function openContracts() {
+  if (!started || paused || shopOpen || contractsOpen) return;
+  if (typeof hubTarget === 'function' && hubTarget()) return; // hopper/terminal win E
+  buildContractsUI();
+  contractsOpen = true;
+  paused = true; // freeze the world while choosing, like the skill tree
+  if (typeof setPrompt === 'function') setPrompt('');
+  contractPanel.style.display = 'flex';
+  if (document.pointerLockElement) document.exitPointerLock();
+  sfx.click();
+  renderContracts();
+}
+function closeContracts() {
+  if (!contractsOpen) return;
+  contractsOpen = false;
+  if (contractPanel) contractPanel.style.display = 'none';
+  paused = false;
+  playStartTs = Date.now();
+  if (started && !isTouch) lockPointer();
+  sfx.click();
+}
+document.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (contractsOpen) {
+    /* E/Esc close, like the shop. K cannot open the skill tree over
+       this panel: openSkillTree in skills.js refuses while paused. */
+    if (e.key === 'e' || e.key === 'E' || e.key === 'Escape') closeContracts();
+    return;
+  }
+  if ((e.key === 'e' || e.key === 'E') && started && !paused && !shopOpen &&
+      nearContractsBoard()) {
+    openContracts(); // no-op if hubTarget() resolves to hopper/terminal
+  }
+});
+/* Proximity prompt HTML for core's animate loop, which feeds it to
+   ui.js setPrompt in the same priority chain as the hopper/terminal
+   prompts (those win: hubTarget() non-null returns ''). No own rAF
+   loop and no own pill, so the board prompt looks like the rest of
+   the game. Touch opens the board via the CONTRACTS action button
+   core shows while this returns non-empty. */
+function contractsPromptHtml() {
+  if (!started || paused || shopOpen || contractsOpen || !nearContractsBoard() ||
+      (typeof hubTarget === 'function' && hubTarget())) return '';
+  const open = isTouch ? 'Tap <b>CONTRACTS</b>' : 'Press <b>E</b>';
+  if (contractReady()) {
+    return open + ' — contract ready: claim <b>$' +
+      contractActive().reward + '</b> at the <b>CONTRACTS</b> board';
+  }
+  if (contractActive()) {
+    return 'Contract: ' +
+      Math.min(contractProgressKg(), contractActive().goalKg).toFixed(1) +
+      ' / ' + contractActive().goalKg + ' kg · ' + open +
+      ' for the <b>CONTRACTS</b> board';
+  }
+  if (contractNext()) {
+    return open + ' — <b>CONTRACTS</b> board: remove ' +
+      contractNext().goalKg + ' kg for <b>$' + contractNext().reward + '</b>';
+  }
+  return open + ' — <b>CONTRACTS</b> board: all contracts done';
+}
+/* SaveStore is defined in save.js, which loads after world.js, so the
+   first load waits until every script has run. */
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', loadContracts);
+} else {
+  loadContracts();
+}
+/* Public surface for tests and the other agents' waves. */
+window.Contracts = {
+  defs: CONTRACTS,
+  state: () => Object.assign({}, contractState),
+  progressKg: contractProgressKg,
+  ready: contractReady,
+  accept: acceptContract,
+  claim: claimContract,
+  open: openContracts,
+  close: closeContracts,
+  promptHtml: contractsPromptHtml,
+  get loaded() { return contractsLoaded; },
+  get open_() { return contractsOpen; }
+};
+
 /* Horizon closure (Issue #18): an extended desert floor under and beyond
    the sand field, plus two overlapping dune rings, so no sky-coloured
    void or world edge shows behind the field from any reachable point.
