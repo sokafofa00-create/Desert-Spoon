@@ -1104,7 +1104,7 @@ function ensureFenceAssets() {
   fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
   fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
                ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
-    .map(pair => std({ color: 0xc8daee, map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
+    .map(pair => std({ color: 0xe1eaf5, map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
   fencePostMat = std({ color: 0x2a3850, roughness: 0.7 });
   fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
 }
