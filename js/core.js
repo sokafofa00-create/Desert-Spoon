@@ -1126,7 +1126,7 @@ function animate() {
       $('btn-shop').style.display = 'none';
     } else if (hubT === 'terminal') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SHOP';
-      $('btn-shop').style.display = 'flex';
+      $('btn-shop').style.display = 'none';
     } else if (contractsPrompt) {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'CONTRACTS';
       $('btn-shop').style.display = 'none';
