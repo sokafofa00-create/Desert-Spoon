@@ -668,3 +668,109 @@ Open questions for the user:
    outside the target, so the choice is really twelve or none.
 4. **Do the salt pan's and the glass flats' contract goals scale with the sand?** Section 4.3.
    One line in `js/world.js`, safe for saves in flight.
+
+## 9. Addendum: the ladder as shipped, re-measured
+
+This section supersedes the numbers in sections 2, 3 and 4 where they disagree with it. Nothing
+here is new design; it is the same model re-run against the catalog, the sand and the tolls that
+actually shipped.
+
+**Provenance.** The catalog was read from `js/shop.js` at commit `798b6be`, where PR #103 merged
+the re-measure branch into `main`; `main` serves this catalog. `js/core.js` is unchanged by that
+merge: `totalSandKg` 13,200 / 24,300 / 22,900 / 28,900 and `entryFee` 4,000 / 7,000.
+
+### 9.1 The shipped catalog
+
+| Catalog | Tiers | Paid tiers | Total price |
+|---|---|---|---|
+| Tools | 15 | 14 | $66,525 |
+| Bags | 16 | 15 | $89,342 |
+| Whole catalog | 31 | 29 | **$155,867** |
+
+The sixteen tiers added by the ladder total **$149,200**, up from the twelve-tier $115,400:
+
+| Area | Band | Tiers | Prices |
+|---|---|---|---|
+| SAND YARD | $4,500 | 2 | `barrow` 1,900, `yardScraper` 2,600 |
+| DARK WADI | $26,000 | 5 | `framePack` 3,800, `channelCutter` 4,600, `channelPack` 5,200, `haulFrame` 6,000, `sluiceRake` 6,400 |
+| SALT PAN | $39,000 | 4 | `crustBreaker` 7,500, `weighBin` 9,000, `beltScoop` 10,500, `saltHopper` 12,000 |
+| GLASS FLATS | $79,700 | 5 | `shardHook` 14,000, `furnaceBin` 15,000, `kilnCart` 16,200, `kilnScoop` 16,500, `slagCart` 18,000 |
+
+The four rungs added since section 2.2 are `sluiceRake` (14.1 kg/s, radius 2.6 m, reach 7.5 m,
+$6,400), `channelPack` (350 kg, $5,200), `saltHopper` (480 kg, $12,000) and `kilnCart` (550 kg,
+$16,200). The salt pan's three existing rungs were re-priced down to make room:
+`crustBreaker` 9,000 -> 7,500, `weighBin` 11,000 -> 9,000, `beltScoop` 13,000 -> 10,500.
+
+Prices still rise within each catalog (tools 2,600 / 4,600 / 6,400 / 7,500 / 10,500 / 14,000 /
+16,500; bags 1,900 / 3,800 / 5,200 / 6,000 / 9,000 / 12,000 / 15,000 / 16,200 / 18,000) and the
+area bands still do not overlap.
+
+### 9.2 Re-measured on the shipped sand and tolls
+
+Model run on the catalog above, the shipped `totalSandKg`, the shipped tolls, 12 s per sale cycle,
+contracts taken.
+
+| Metric | Value |
+|---|---|
+| Total playtime | **116.9 min** (dig, walk, sell), 129 to 134 min wall clock with the 10 to 15% allowance |
+| Lifetime income | **$179,501** |
+| Spend | **$166,867**, which is the whole catalog $155,867 plus both tolls $11,000, and therefore the maximum possible |
+| End balance | **$12,634** |
+
+Income breaks down as sand $126,592 (7,965 x $1.00 + 16,899 x $1.50 + 14,772 x $2.20 + 20,260 x
+$3.00), treasures $7,715, completion $3,050, contracts $30,345, level-ups $9,450 (the run ends at
+level 43), and $2,349 of sand dug past each area's 95% line, one bag per area.
+
+Per area, in minutes after entering the area:
+
+| Area | Duration | First goal | Max gap | Mean gap | Goals |
+|---|---|---|---|---|---|
+| SAND YARD | 34.1 | 0.87 | **6.40** | 2.28 | 15 |
+| DARK WADI | 33.7 | 1.22 | **6.35** | 4.82 | 7 |
+| SALT PAN | 22.8 | 2.60 | **8.33** | 4.55 | 5 |
+| GLASS FLATS | 26.2 | 1.39 | **6.77** | 4.37 | 6 |
+
+The salt pan's 8.33 is the stretch from Salt Hopper at 82.30 to the toll at 90.62. Counting shop
+purchases only, its max gap is 7.18, between Belt Scoop at 75.12 and Salt Hopper at 82.30. Every
+other area is inside the 3 to 7 minute window on purchases and on the toll; the yard's opening is
+denser than 3 minutes by design, as section 4.1 says.
+
+**A note on two runs.** An earlier run of this model quoted 118.1 min, $179,871 income, $168,621
+spend and a $10,408 balance, with max gaps 6.40 / 6.35 / 7.18 / 6.83. The differences from the
+figures above are 1.2 min, $370, $1,754 and $2,226, and the spend figure cannot be right: the
+catalog plus both tolls is $166,867, so no player can spend more than that. The figures in 9.2 are
+the ones measured against the branch, and they reconcile (166,867 + 12,634 = 179,501).
+
+### 9.3 What in sections 1 to 8 is now stale
+
+| Section | Stale number | Use instead |
+|---|---|---|
+| 1.2 | Income table totalling $129,456 | $179,501 (9.2). The 1.2 table is the pre-dial economy and is still correct as history. |
+| 1.3 | The hole of $88,789 | $12,634 end balance (9.2). |
+| 2.2 | The price column, the "$105,900 / $178,700" totals and the "x k" column | The bands and prices in 9.1. The ids, names, effects and the "does not change" columns still stand, and the four new rungs in 9.1 are the ones to build. |
+| 3.3 | Balance table ending at $6,999 | $12,634 (9.2). The tolls themselves ($4,000 and $7,000) shipped as recommended and stand. |
+| 4.2 | The whole purchase table, "max gap 6.43, mean 2.67", and the fix paragraph proposing $9,000 / $11,000 / $13,000 and $14,000 / $15,000 / $16,500 / $18,000 | 9.2 and 9.1. That section's income figure of about $113,500 (the money the four areas could spend) was measured before the sand dial raised income 38%, which is why its ladder sizing is stale. |
+| 4.3 | k values 1.27 / 1.56 / 1.89 and the recommended sand totals | The sand totals shipped as recommended (24,300 / 22,900 / 28,900), so the dial stands. Only the "prices scale with k" sentence is stale, because the prices were re-tuned rather than scaled. |
+| 4.4 | The guess table's prices and the contract-goal note | The contract goals shipped unscaled (600 / 1,400 / 2,600 and 800 / 2,000 / 3,600), so 2,600 kg is now 17.6% of the salt pan rather than 27%, and 3,600 kg is 17.8% of the glass flats rather than 33%. |
+
+Section 2.1, 2.3 to 2.5, 5 and 6 are unaffected: the gate, the invariants, the tests, the PR order
+and the save story all still describe the build.
+
+### 9.4 The salt pan's gap, and why it needs a rung and not a price
+
+The salt pan earns $54,000 over 22.8 minutes, but $16,100 of that is contract cash paid at 600,
+1,400 and 2,600 kg out of 14,772, so it all arrives in the area's first fifth. After that the
+income rate is the sand rate alone: 480 kg at 16.2 kg/s is a 41.6 s cycle, 692 kg/min, about
+**$1,520 per minute**. A rung priced above $10,600 therefore costs more than 7 minutes there, and
+that is exactly what Salt Hopper at $12,000 does (7.18 minutes), with 8.33 minutes still to run to
+the toll.
+
+Redistributing the existing four prices cannot close it. The band is $39,000 plus a $7,000 toll
+against $54,000 of income, so about $8,000 has no rung to land on, and moving money between the
+four only moves the same 7-minute hole earlier or later. Closing it needs a fifth salt rung in the
+$8,000 to $10,000 range, between Weighbridge Bin and Salt Hopper. With a fifth rung the area's five
+purchases spread over its 22.8 minutes at 4 to 5 minutes each and the stretch to the toll falls
+under 7.
+
+This is the same finding as section 4.2's second gap, in a different shape: the salt pan is the one
+area where the contract cash front-loads the income faster than the ladder can spend it.
