@@ -443,6 +443,69 @@ const STAGES = [
               [-16, -22, 0.9], [16, -22, 0.9], [-28, -14, 0.9], [28, -14, 0.9], [-30, 10, 0.9], [30, 12, 0.9]],
       lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]]
     }
+  },
+  {
+    // STAGES-3-4 1.1/4.3: low broad crust ridges, white palette, site fee.
+    // Treasures live in world.js STAGE_TREASURES.saltpan (12) and are
+    // merged into this entry by ensurePhase3Treasures() in buildDecorations.
+    id: 'saltpan',
+    name: 'SALT PAN',
+    fieldGen: 5,
+    sellPrice: 2.20,
+    totalSandKg: 14700,
+    entryFee: 12000,
+    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    spawn: { x: 0, z: 14 },
+    layout: {
+      seed: 24601, moundSeed: 515,
+      mounds: [
+        [-26, -16], [-16, -20], [-4, -16], [4, -24], [16, -18], [24, -24],
+        [-22, -4], [-12, -6], [0, -4], [-6, 1], [7, 1], [12, -6], [22, -4]
+      ],
+      moundHMin: 1.4, moundHRange: 0.5, sigma: 3.8, cover: 0.10
+    },
+    palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#cfe3e8', dune: '#e6dcc6',
+               crust: 'salt', crustK: 0.85, sparkle: 0.8 },
+    gate: { x: 0, z: -28, half: 4.5 },
+    completion: { pct: 95, bonusMoney: 900, bonusXp: 700 },
+    unlock: { requiresStage: 'wadi' },
+    treasures: [],
+    decorations: {
+      palms: [],
+      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]],
+      gateDressing: 'weighhut'
+    }
+  },
+  {
+    // STAGES-3-4 1.2/4.3: tall narrow fused ridges, dark palette, site fee.
+    // Treasures live in world.js STAGE_TREASURES.glassflat (12), merged as above.
+    id: 'glassflat',
+    name: 'GLASS FLATS',
+    fieldGen: 6,
+    sellPrice: 3.00,
+    totalSandKg: 15700,
+    entryFee: 22000,
+    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    spawn: { x: 0, z: 14 },
+    layout: {
+      seed: 31415, moundSeed: 2718,
+      mounds: [
+        [-24, -18], [-14, -22], [-6, -18], [2, -26], [14, -18], [24, -22],
+        [-22, -4], [-12, -8], [-2, -6], [8, -6], [-6, 1], [7, 1], [14, -8], [24, -4]
+      ],
+      moundHMin: 3.4, moundHRange: 1.3, sigma: 2.4, cover: 0.14
+    },
+    palette: { tintA: '#8a6a4a', tintB: '#4a3a2e', sky: '#8fa6c4', dune: '#7a5a42',
+               crust: 'glass', crustK: 0.75, sparkle: 1.6 },
+    gate: { x: 0, z: -28, half: 4.5 },
+    completion: { pct: 95, bonusMoney: 1600, bonusXp: 1200 },
+    unlock: { requiresStage: 'saltpan' },
+    treasures: [],
+    decorations: {
+      palms: [],
+      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]],
+      gateDressing: 'signframe'
+    }
   }
 ];
 function stageById(id) { return STAGES.find(s => s.id === id) || STAGES[0]; }
@@ -453,6 +516,49 @@ function nextStageOf(stage) {
 function stageUnlocked(stage) {
   if (!stage.unlock) return true;
   return state.stagesCleared.includes(stage.unlock.requiresStage);
+}
+/* STAGES-3-4 s.2: the site-fee gate. The fee is never stored (no save
+   change): it is a live check on state.stageComplete + stagesCleared +
+   the next stage's entryFee constant, so a reload with the fee unpaid
+   comes back to a closed gate and a paid fee can never charge twice. */
+function stageEntryFee(stage) { return (stage && stage.entryFee) || 0; }
+function feeGatePending() {
+  if (!state.stageComplete || !currentStage) return false;
+  const next = nextStageOf(currentStage);
+  return !!(next && stageUnlocked(next) && stageEntryFee(next) > 0);
+}
+function gateFeeDue() { return feeGatePending() && !gateOpen; }
+function fmtMoney(n) { return '$' + Math.floor(n).toLocaleString('en-US'); }
+function nearGateSpan() {
+  const cx = Math.max(GATE.x - GATE.half, Math.min(GATE.x + GATE.half, player.pos.x));
+  return dist2d(player.pos.x, player.pos.z, cx, GATE.z) <= 4;
+}
+function gateFeePromptHtml() {
+  if (!gateFeeDue() || !nearGateSpan()) return '';
+  const fee = stageEntryFee(nextStageOf(currentStage));
+  if (state.money < fee)
+    return 'Site fee ' + fmtMoney(fee) + ' — you have ' + fmtMoney(state.money) + '. Dig the rest.';
+  return isTouch
+    ? 'Tap <b>ENTER</b> to pay the ' + fmtMoney(fee) + ' site fee'
+    : 'Press <b>E</b> to pay the ' + fmtMoney(fee) + ' site fee';
+}
+function payGateFee() {
+  if (!gateFeeDue() || !nearGateSpan()) return false;
+  const next = nextStageOf(currentStage);
+  const fee = stageEntryFee(next);
+  if (state.money < fee) return false; // refuses cleanly: no dialog, no deduction
+  showConfirm(next.name, 'Pay the ' + fmtMoney(fee) + ' site fee to open the gate?', () => {
+    if (!gateFeeDue() || state.money < fee) return; // never charged twice
+    state.money -= fee;
+    displayedMoney = state.money;
+    state.stageComplete = false;
+    sfx.areaUnlock();
+    loadStage(next);
+    showStageIntro(next);
+    saveGame();
+    updateHUD();
+  });
+  return true;
 }
 
 /* ---------------- Player controller ---------------- */
@@ -539,6 +645,7 @@ document.addEventListener('keydown', e => {
     if (shopOpen) closeShop();
     else if (hubTarget() === 'terminal') openShop();
     else if (hubTarget() === 'hopper') sellLoad();
+    else if (gateFeeDue()) payGateFee();
   }
   if (e.key === 'm' || e.key === 'M') toggleMute();
   if (e.key === 'Escape' && shopOpen) closeShop();
@@ -598,6 +705,7 @@ function initTouch() {
     e.preventDefault();
     if (hubTarget() === 'hopper') sellLoad();
     else if (hubTarget() === 'terminal') openShop();
+    else if (gateFeeDue() && nearGateSpan()) payGateFee();
     else if (typeof openContracts === 'function' &&
              typeof contractsPromptHtml === 'function' && contractsPromptHtml()) {
       openContracts();
@@ -689,7 +797,7 @@ function scoopEvent(hit) {
   const sandType = (typeof sandTypeAt === 'function') ? sandTypeAt(hit.x, hit.z) : null;
   const nowMs = performance.now();
   if (sandType && nowMs - lastDigVariantAt >= 140) {
-    if (sandType.id === 'wadi') { lastDigVariantAt = nowMs; sfx.digWet(); }
+    if (sandType.id === 'wadi' || sandType.id === 'bittern') { lastDigVariantAt = nowMs; sfx.digWet(); }
     else if (sandType.hardness >= 1.2) { lastDigVariantAt = nowMs; sfx.digRocky(); }
   }
   spawnParticles(hit, 12);
@@ -844,6 +952,11 @@ function fmtTime(sec) {
 }
 
 /* ---------------- Stage completion (95% of removable sand) ---------------- */
+/* The arrow points at a completed stage's gate whether it stands open
+   or still needs its site fee paid (STAGES-3-4 2.6.4). */
+function syncGateArrow() {
+  if (gateArrow) gateArrow.visible = !!state.stageComplete;
+}
 function openGate(instant) {
   gateOpen = true;
   if (instant) {
@@ -851,14 +964,14 @@ function openGate(instant) {
     if (gateBarrier) gateBarrier.position.y = -0.3;
     if (gateBarrierMat) gateBarrierMat.opacity = 0;
   }
-  if (gateArrow) gateArrow.visible = true;
+  syncGateArrow();
   if (gateBarrierMat) gateBarrierMat.color.set(0x4ade80);
 }
 function closeGate() {
   gateOpen = false; gateAnim = 0;
   if (gateBarrier) gateBarrier.position.y = 1.7;
   if (gateBarrierMat) { gateBarrierMat.opacity = 0.55; gateBarrierMat.color.set(0xf59e0b); }
-  if (gateArrow) gateArrow.visible = false;
+  syncGateArrow();
 }
 /* Build the world for a stage purely from its STAGES entry: sand field,
    palette, gate, decorations, bounds and spawn. Player money, tools, bags,
@@ -880,6 +993,9 @@ function loadStage(stage, opts) {
   sandView = new SandView(field);
   sandView.uniforms.uTintA.value.set(stage.palette.tintA);
   sandView.uniforms.uTintB.value.set(stage.palette.tintB);
+  if (sandView.setCrust) sandView.setCrust(stage.palette.crust || null, stage.palette.crustK || 0);
+  if (sandView.uniforms.uSparkle)
+    sandView.uniforms.uSparkle.value = stage.palette.sparkle != null ? stage.palette.sparkle : 1;
   scene.add(sandView.mesh);
   scene.background.set(stage.palette.sky);
   if (scene.fog) scene.fog.color.set(stage.palette.sky);
@@ -889,7 +1005,7 @@ function loadStage(stage, opts) {
   buildDecorations(stage);
   if (opts.restoreData) restoreField(opts.restoreData);
   sandView.syncAll();
-  if (state.stageComplete) openGate(true); else closeGate();
+  if (state.stageComplete && !feeGatePending()) openGate(true); else closeGate();
   finalShown = false;
   player.pos.set(stage.spawn.x, 0, stage.spawn.z);
   player.yaw = 0; player.pitch = 0;
@@ -899,11 +1015,22 @@ function loadStage(stage, opts) {
   updateHUD();
 }
 function updateGateSign() {
-  if (!gateSign || !currentStage) return;
+  if (!currentStage) return;
   const next = nextStageOf(currentStage);
-  const label = next ? next.name : 'COMING SOON';
-  gateSign.material.map = signTexture(label, '#111827', '#facc15');
-  gateSign.material.needsUpdate = true;
+  if (gateSign) {
+    const label = next ? next.name : 'COMING SOON';
+    gateSign.material.map = signTexture(label, '#111827', '#facc15');
+    gateSign.material.needsUpdate = true;
+  }
+  /* Fee plate (STAGES-3-4 1.4): world.js creates gateFeeSign, core writes it. */
+  if (typeof gateFeeSign !== 'undefined' && gateFeeSign) {
+    const fee = stageEntryFee(next);
+    gateFeeSign.visible = fee > 0;
+    if (fee > 0 && typeof plateTexture === 'function') {
+      gateFeeSign.material.map = plateTexture('SITE FEE', '#111827', '#ffd94d', fmtMoney(fee));
+      gateFeeSign.material.needsUpdate = true;
+    }
+  }
 }
 /* Panel shown when walking through the gate into a freshly loaded stage. */
 function showStageIntro(stage) {
@@ -939,7 +1066,7 @@ function completeStage() {
   const bonusMoney = currentStage.completion.bonusMoney, bonusXp = currentStage.completion.bonusXp;
   state.money += bonusMoney;
   addXp(bonusXp);
-  openGate(false);
+  if (feeGatePending()) closeGate(); else openGate(false);
   sfx.goalComplete(); sfx.areaUnlock();
   $('stage-tagline').textContent = 'You cleared ' + currentStage.completion.pct + '% of the ' + currentStage.name + '.';
   $('stage-time').textContent = fmtTime(state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0));
@@ -947,7 +1074,9 @@ function completeStage() {
   $('stage-reward').textContent = '$' + bonusMoney + ' + ' + bonusXp + ' XP';
   const next = nextStageOf(currentStage);
   $('stage-next-hint').innerHTML = next
-    ? 'The gate to the north is open — <b>' + next.name + '</b> awaits. Follow the <b>golden arrow</b>.'
+    ? (stageEntryFee(next) > 0
+      ? 'The gate to the north needs a <b>' + fmtMoney(stageEntryFee(next)) + ' site fee</b>. Pay it at the gate.'
+      : 'The gate to the north is open — <b>' + next.name + '</b> awaits. Follow the <b>golden arrow</b>.')
     : 'The gate to the north is open — follow the <b>golden arrow</b>.';
   paused = true;
   $('stage-screen').classList.remove('hidden');
@@ -1104,8 +1233,11 @@ function animate() {
   const hubT = hubTarget();
   const contractsPrompt = typeof contractsPromptHtml === 'function'
     ? contractsPromptHtml() : '';
+  const feePrompt = gateFeePromptHtml();
   if (sellAnim) {
     setPrompt('Selling ' + sellAnim.kg.toFixed(2) + ' kg…');
+  } else if (feePrompt) {
+    setPrompt(feePrompt); // before the full-bag branch: a full bag never hides the fee
   } else if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
       ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
@@ -1134,6 +1266,9 @@ function animate() {
       $('btn-shop').style.display = 'none';
     } else if (hubT === 'terminal') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SHOP';
+      $('btn-shop').style.display = 'none';
+    } else if (feePrompt) {
+      $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'ENTER';
       $('btn-shop').style.display = 'none';
     } else if (contractsPrompt) {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'CONTRACTS';
@@ -1246,7 +1381,8 @@ async function boot() {
         $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
       }
     }
-    if (state.stageComplete) openGate(true);
+    if (state.stageComplete && !feeGatePending()) openGate(true); else if (feeGatePending()) closeGate();
+    syncGateArrow();
     refreshProgress();
     displayedMoney = state.money;
     updateHUD();
@@ -1281,6 +1417,8 @@ async function boot() {
       grant: n => { state.money += n; updateHUD(); },
       heightAt: (x, z) => field.height(x, z),
       depthAt: (x, z) => field.depthAt(x, z),
+      fieldStats: () => ({ plotStart: field.plotStart, coreStart: field.coreStart, kgPerM3 }),
+      gateInfo: () => ({ fee: stageEntryFee(nextStageOf(currentStage)), due: gateFeeDue(), open: gateOpen }),
       fieldVolumeKg: () => field.plotVolume() * kgPerM3,
       fieldStartKg: () => currentStage.totalSandKg,
       settling: () => field.settling,
