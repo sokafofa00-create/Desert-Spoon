@@ -19,7 +19,8 @@ function nextGoalText() {
     ...Object.values(TOOLS).filter(t => t.id !== 'spoon' && !state.ownedTools.includes(t.id)),
     ...Object.values(BAGS).filter(b => b.id !== 'spoonful' && !state.ownedBags.includes(b.id))
   ].sort((a, b) => a.price - b.price);
-  if (!items.length) return 'All gear owned — clear the yard!';
+  if (!items.length) return 'All gear owned — clear the ' +
+    (currentStage ? currentStage.name.toLowerCase() : 'yard') + '!';
   const it = items[0];
   return 'Next: ' + it.name + ' — $' + it.price + (state.money >= it.price ? ' (you can buy it!)' : '');
 }
