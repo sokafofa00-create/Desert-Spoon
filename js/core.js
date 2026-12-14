@@ -583,7 +583,7 @@ function payGateFee() {
 const player = {
   pos: new THREE.Vector3(0, 0, 14), yaw: 0, pitch: 0,
   walkTime: 0, moving: false,
-  jumpY: 0, vy: 0, grounded: true // B1 jump: height above groundY, transient (never saved)
+  jumpY: 0, vy: 0, grounded: true, jumpHeld: false // B1 jump: height above groundY, transient (never saved)
 };
 const JUMP_V = 4.4, JUMP_GRAV = 12.5; // apex ~0.74 m, airtime ~0.70 s
 const keys = {};
@@ -1209,7 +1209,12 @@ function animate() {
   player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
   // B1 jump (Space / touch JUMP): simple ballistic hop over groundY.
   // Landing sets no shakeT and bob is grounded-only: no camera shake.
-  if (player.grounded && keys[' ']) { player.vy = JUMP_V; player.grounded = false; }
+  // Edge-triggered: holding Space (or touch JUMP) never re-jumps on
+  // landing; each hop needs a fresh press after releasing the key.
+  if (keys[' '] && !player.jumpHeld) {
+    player.jumpHeld = true;
+    if (player.grounded) { player.vy = JUMP_V; player.grounded = false; }
+  } else if (!keys[' ']) player.jumpHeld = false;
   if (!player.grounded) {
     player.vy -= JUMP_GRAV * dt;
     player.jumpY += player.vy * dt;
@@ -1365,7 +1370,7 @@ function startGame() {
   if (!bootDone) return; // never start on DEFAULT_STATE before boot() loads the save
   started = true; paused = false;
   pauseScreenUp = false; pausedAt = 0;
-  player.jumpY = 0; player.vy = 0; player.grounded = true;
+  player.jumpY = 0; player.vy = 0; player.grounded = true; player.jumpHeld = false;
   playStartTs = Date.now();
   $('start-screen').classList.add('hidden');
   $('pause-screen').classList.add('hidden');
