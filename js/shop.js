@@ -35,14 +35,16 @@ const TOOLS = {
   expedition: { id: 'expedition', name: 'Expedition Shovel',icon: 'rake',      model: 'shovel', modelScale: 1.08, rate: 5.5,  radius: 1.7, reach: 6.0, price: 520,  special: 'heavy',    desc: 'Built for the Dark Wadi. 5.5 kg/s.' },
   goldenSpoon:{ id: 'goldenSpoon',name: 'Golden Spoon',     icon: 'gold',      model: 'spoon',  modelScale: 0.95, rate: 7.5,  radius: 1.6, reach: 6.2, price: 1100, special: 'treasure', desc: 'Legendary scoop; wide bite finds buried treasure sooner. 7.5 kg/s.' },
   excavator:  { id: 'excavator',  name: 'Mini Excavator',   icon: 'excavator', model: 'shovel', modelScale: 1.2,  rate: 11.0, radius: 2.4, reach: 6.8, price: 2400, special: 'heavy',    desc: 'A machine in your hands. 11 kg/s, radius 2.4 m.' },
-  /* Shop ladder (docs/SHOP-LADDER.md section 2.2): six tools gated by
+  /* Shop ladder (docs/SHOP-LADDER.md section 2.2, plus the coordinator
+     2026-12-14 re-measure levels): tools gated by
      area; `area` is the stage id that unlocks the tier (see
      areaReached() below — the gate ships in the same PR as the field,
      so no tier is ever visible-but-ungated on the live build). */
   yardScraper:{ id: 'yardScraper',name: 'Yard Scraper',     icon: 'rake',     model: 'shovel', modelScale: 1.25, rate: 12.2, radius: 2.8, reach: 6.8, price: 2600,  area: 'yard',     special: 'wide',     desc: 'A wide blade for the last yard mounds. 12.2 kg/s, radius 2.8 m.' },
   channelCutter:{ id: 'channelCutter', name: 'Channel Cutter', icon: 'spade', model: 'shovel', modelScale: 1.28, rate: 13.4, radius: 2.0, reach: 7.4, price: 4600,  area: 'wadi',     special: 'deep',     desc: 'A narrow shaft for wadi walls. 13.4 kg/s, reach 7.4 m.' },
-  crustBreaker:{ id: 'crustBreaker', name: 'Crust Breaker', icon: 'scoop',   model: 'shovel', modelScale: 1.32, rate: 14.8, radius: 3.6, reach: 7.6, price: 9000,  area: 'saltpan',  special: 'wide',     desc: 'Cracks a whole salt ridge face at once. 14.8 kg/s, radius 3.6 m.' },
-  beltScoop:  { id: 'beltScoop',  name: 'Belt Scoop',       icon: 'shovel',   model: 'shovel', modelScale: 1.35, rate: 16.2, radius: 4.2, reach: 7.6, price: 13000, area: 'saltpan',  special: 'wide',     desc: 'The widest bowl on the pan. 16.2 kg/s, radius 4.2 m.' },
+  sluiceRake: { id: 'sluiceRake',  name: 'Sluice Rake',    icon: 'rake',     model: 'shovel', modelScale: 1.3,  rate: 14.1, radius: 2.6, reach: 7.5, price: 6400,  area: 'wadi',     special: 'wide',     desc: 'Rakes a wadi channel clean in one pass. 14.1 kg/s, radius 2.6 m.' },
+  crustBreaker:{ id: 'crustBreaker', name: 'Crust Breaker', icon: 'scoop',   model: 'shovel', modelScale: 1.32, rate: 14.8, radius: 3.6, reach: 7.6, price: 7500,  area: 'saltpan',  special: 'wide',     desc: 'Cracks a whole salt ridge face at once. 14.8 kg/s, radius 3.6 m.' },
+  beltScoop:  { id: 'beltScoop',  name: 'Belt Scoop',       icon: 'shovel',   model: 'shovel', modelScale: 1.35, rate: 16.2, radius: 4.2, reach: 7.6, price: 10500, area: 'saltpan',  special: 'wide',     desc: 'The widest bowl on the pan. 16.2 kg/s, radius 4.2 m.' },
   shardHook:  { id: 'shardHook',  name: 'Shard Hook',       icon: 'spade',    model: 'shovel', modelScale: 1.38, rate: 17.6, radius: 2.0, reach: 9.0, price: 14000, area: 'glassflat',special: 'deep',     desc: 'Works glass slots from the rim. 17.6 kg/s, reach 9.0 m.' },
   kilnScoop:  { id: 'kilnScoop',  name: 'Kiln Scoop',       icon: 'scoop',    model: 'shovel', modelScale: 1.4,  rate: 19.2, radius: 2.4, reach: 9.8, price: 16500, area: 'glassflat',special: 'heavy',    desc: 'The last word in scoops. 19.2 kg/s, reach 9.8 m.' }
 };
@@ -57,9 +59,12 @@ const BAGS = {
   /* Shop ladder bags (docs/SHOP-LADDER.md section 2.2); see TOOLS note. */
   barrow:     { id: 'barrow',     name: 'Two-Wheel Barrow',icon: 'cart',  capacity: 270, price: 1900,  area: 'yard',     special: 'heavy',   desc: 'Two wheels, fewer trips. 270 kg.' },
   framePack:  { id: 'framePack',  name: 'Frame Pack',      icon: 'pack',  capacity: 320, price: 3800,  area: 'wadi',     special: 'heavy',   desc: 'A rigid frame for wadi hauls. 320 kg.' },
+  channelPack:{ id: 'channelPack',name: 'Channel Pack',    icon: 'pack',  capacity: 350, price: 5200,  area: 'wadi',     special: 'heavy',   desc: 'Sized for a full wadi channel. 350 kg.' },
   haulFrame:  { id: 'haulFrame',  name: 'Haul Frame',      icon: 'pack',  capacity: 380, price: 6000,  area: 'wadi',     special: 'heavy',   desc: 'Carry a channel wall in one trip. 380 kg.' },
-  weighBin:   { id: 'weighBin',   name: 'Weighbridge Bin', icon: 'cart',  capacity: 440, price: 11000,  area: 'saltpan',  special: 'heavy',   desc: 'Built for salt by the binful. 440 kg.' },
+  weighBin:   { id: 'weighBin',   name: 'Weighbridge Bin', icon: 'cart',  capacity: 440, price: 9000,  area: 'saltpan',  special: 'heavy',   desc: 'Built for salt by the binful. 440 kg.' },
+  saltHopper: { id: 'saltHopper', name: 'Salt Hopper',     icon: 'cart',  capacity: 480, price: 12000, area: 'saltpan',  special: 'heavy',   desc: 'A hopper on wheels for the pan. 480 kg.' },
   furnaceBin: { id: 'furnaceBin', name: 'Furnace Bin',     icon: 'sack',  capacity: 510, price: 15000, area: 'glassflat',special: 'heavy',   desc: 'Glass sand, half a tonne at a time. 510 kg.' },
+  kilnCart:   { id: 'kilnCart',   name: 'Kiln Cart',       icon: 'cart',  capacity: 550, price: 16200, area: 'glassflat',special: 'heavy',   desc: 'Kiln-fired walls, glass sand inside. 550 kg.' },
   slagCart:   { id: 'slagCart',   name: 'Slag Cart',       icon: 'cart',  capacity: 590, price: 18000, area: 'glassflat',special: 'heavy',   desc: 'The biggest cart on the flats. 590 kg.' }
 };
 /* Previous tier in catalog order, or null for the starter tier. */
@@ -386,7 +391,7 @@ const sfx = {
    tabs, item rows with tier badges and stat chips, five price states.
    Card chrome stays in index.html; everything below renders inside
    #shop-items / #shop-money so this file is the only one touched. */
-const TIER_COLORS = ['#6b7280', '#22c55e', '#44dcf4', '#3b82f6', '#fc4c34', '#8b5cf6', '#f59e0b', '#475569', '#14b8a6', '#f43f5e', '#a3e635', '#fb923c', '#e879f9', '#facc15'];
+const TIER_COLORS = ['#6b7280', '#22c55e', '#44dcf4', '#3b82f6', '#fc4c34', '#8b5cf6', '#f59e0b', '#475569', '#14b8a6', '#f43f5e', '#a3e635', '#fb923c', '#e879f9', '#facc15', '#38bdf8', '#fb7185'];
 let shopTab = 'tools'; // 'tools' | 'bags' | 'owned'
 function ensureShopStyles() {
   if (document.getElementById('ds-shop-style')) return;
