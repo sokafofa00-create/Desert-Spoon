@@ -969,6 +969,7 @@ function updateSellAnim(dt) {
     spawnSandStream(from, to, n);
   }
   displayedMoney = sellAnim.startMoney + sellAnim.cash * sellEased();
+  if (typeof sellFxTick === 'function') sellFxTick(sellAnim); // B2: counting numbers + SELLING above the funnel (js/sand.js)
   if (p >= 1) {
     const cash = sellAnim.cash, kg = sellAnim.kg;
     sellAnim = null;
