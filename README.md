@@ -68,8 +68,6 @@ Verified against the code on `main`, not the plan:
 
 Honest list, so nobody demos a feature that does not exist:
 
-- No settings / accessibility menu (look sensitivity, graphics quality).
-  Only mute and volume exist today.
 - No stages 3 and 4 — their spec is still to be written and reviewed
   before any code.
 - No catalog expansion or collectibles beyond the 8 tools / 7 bags and
