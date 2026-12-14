@@ -476,8 +476,12 @@ let scoopAcc = 0;
 function groundY(x, z) { return field ? field.height(x, z) : 0; }
 function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7; }
 function applyLook(dx, dy) {
-  player.yaw -= dx * 0.0023;
-  player.pitch -= dy * 0.0023;
+  // Look sensitivity from the settings panel (js/settings.js, loaded
+  // last, so read it at call time; 1 = the original fixed rate).
+  const sens = (typeof window !== 'undefined' && window.GameSettings)
+    ? window.GameSettings.sensitivity : 1;
+  player.yaw -= dx * 0.0023 * sens;
+  player.pitch -= dy * 0.0023 * sens;
   player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch));
 }
 function lockPointer() {
@@ -970,7 +974,11 @@ function animate() {
     fpsAvg = fpsFrames / fpsAcc;
     fpsAcc = 0; fpsFrames = 0;
     if (fpsAvg < 45 && postFX.bloomOn) { postFX.bloomOn = false; postFX.compMat.uniforms.uBloomStrength.value = 0; }
-    else if (fpsAvg > 55 && !postFX.bloomOn && !isTouch) { postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.5; }
+    else if (fpsAvg > 55 && !postFX.bloomOn && !isTouch &&
+             !(window.GameSettings && window.GameSettings.quality === 'low')) {
+      // auto-recovery must not override a Low quality choice (settings.js)
+      postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.5;
+    }
   }
 
   // movement (walk on the heightfield)
