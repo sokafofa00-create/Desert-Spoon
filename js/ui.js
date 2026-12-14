@@ -15,11 +15,18 @@ function spawnFloater(text, cls) {
 
 /* ---------------- HUD ---------------- */
 function nextGoalText() {
-  const items = [
+  /* Shop ladder (docs/SHOP-LADDER.md 5.1): never name a tier from an
+     area the player has not reached — the HUD goal must be buyable.
+     areaReached() (js/shop.js) is the same derived gate lockReason()
+     uses; tiers without an `area` always pass. */
+  const unowned = [
     ...Object.values(TOOLS).filter(t => t.id !== 'spoon' && !state.ownedTools.includes(t.id)),
     ...Object.values(BAGS).filter(b => b.id !== 'spoonful' && !state.ownedBags.includes(b.id))
-  ].sort((a, b) => a.price - b.price);
-  if (!items.length) return 'All gear owned — clear the ' +
+  ];
+  const items = unowned
+    .filter(it => typeof areaReached !== 'function' || areaReached(it.area))
+    .sort((a, b) => a.price - b.price);
+  if (!items.length) return (unowned.length ? 'Clear the ' : 'All gear owned — clear the ') +
     (currentStage ? currentStage.name.toLowerCase() : 'yard') + '!';
   const it = items[0];
   return 'Next: ' + it.name + ' — $' + it.price + (state.money >= it.price ? ' (you can buy it!)' : '');
