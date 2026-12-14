@@ -1943,7 +1943,7 @@ let contractsLoaded = false;
 let contractsOpen = false;
 let contractClaiming = false;
 let contractPanel = null;
-let contractRefreshTimer = null;
+let contractRefreshAcc = 0;
 
 function contractById(id) {
   const key = contractKeyOf(id);
@@ -2259,7 +2259,16 @@ function renderContracts() {
    another system crediting removed sand), so while it is open the rows
    refresh in place: progress text, bar, and the CLAIM button appear
    without closing and reopening. Nodes are updated, never replaced, so
-   a click already landing on a button is not lost to a re-render. */
+   a click already landing on a button is not lost to a re-render.
+   Driven from core's animate() loop (ART-DIRECTION: no interval timer
+   for moving/updating things), throttled here to ~10 refreshes a second. */
+function tickContractsLive(dt) {
+  if (!contractsOpen) { contractRefreshAcc = 0; return; }
+  contractRefreshAcc += dt;
+  if (contractRefreshAcc < 0.1) return;
+  contractRefreshAcc = 0;
+  refreshContractsLive();
+}
 function refreshContractsLive() {
   if (!contractsOpen || !contractPanel) return;
   const rows = contractPanel.querySelectorAll('[data-contract-id]');
@@ -2307,14 +2316,12 @@ function openContracts() {
   if (document.pointerLockElement) document.exitPointerLock();
   sfx.click();
   renderContracts();
-  if (contractRefreshTimer) clearInterval(contractRefreshTimer);
-  contractRefreshTimer = setInterval(refreshContractsLive, 100);
+  contractRefreshAcc = 0;
 }
 function closeContracts() {
   if (!contractsOpen) return;
   contractsOpen = false;
-  if (contractRefreshTimer) clearInterval(contractRefreshTimer);
-  contractRefreshTimer = null;
+  contractRefreshAcc = 0;
   if (contractPanel) contractPanel.style.display = 'none';
   paused = false;
   playStartTs = Date.now();

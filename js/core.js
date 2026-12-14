@@ -1093,6 +1093,9 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
   if (!started || paused || shopOpen) {
+    // contracts board is open while paused: its live refresh rides this
+    // loop (throttled in world.js), never an interval timer
+    if (typeof tickContractsLive === 'function') tickContractsLive(dt);
     if (postFX) postFX.render(scene, camera);
     else renderer.render(scene, camera);
     return;
