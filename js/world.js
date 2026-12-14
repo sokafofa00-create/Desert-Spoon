@@ -187,7 +187,7 @@ const hubState = {
 };
 let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data by loadStage)
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
-let gateGroup = null, gateSign = null, duneMat = null, decorGroup = null;
+let gateGroup = null, gateSign = null, gateFeeSign = null, duneMat = null, decorGroup = null;
 let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
 let handTool = null, sandMound = null;
 let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
@@ -197,7 +197,7 @@ const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
    these, and digging is blocked through/under them (Issue #16). */
 const boxColliders = [];
 const PLAYER_RADIUS = 0.45;
-function addBoxCollider(x, z, hx, hz) { boxColliders.push({ x, z, hx, hz }); }
+function addBoxCollider(x, z, hx, hz, decor) { boxColliders.push({ x, z, hx, hz, decor: !!decor }); }
 let sun = null;
 
 /* MeshStandardMaterial with the rig's env intensity. */
@@ -1057,6 +1057,15 @@ function makeGate() {
   gateSign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1),
     new THREE.MeshBasicMaterial({ map: signTexture('STAGE 2', '#111827', '#facc15') }));
   gateSign.position.set(0, 3.8, 0.42); g.add(gateSign);
+  // STAGES-3-4 1.4: site-fee plate on the west post, hidden by default.
+  // world.js creates the mesh; core.js updateGateSign() sets its map and
+  // visibility from stageEntryFee(next) (cross-file hand-off, like gateSign).
+  gateFeeSign = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.55),
+    new THREE.MeshBasicMaterial({
+      map: plateTexture('SITE FEE', '#111827', '#ffd94d', '$12,000') }));
+  gateFeeSign.position.set(-GATE.half + 0.55, 2.15, 0.35);
+  gateFeeSign.visible = false;
+  g.add(gateFeeSign);
   // the locked barrier: a visible glowing plane across the gate span
   gateBarrierMat = new THREE.MeshBasicMaterial({
     color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide
@@ -1296,7 +1305,13 @@ const SAND_TYPES = {
   rose:      { id: 'rose',      label: 'Rose sand',      tint: '#e0a184', flag: 0xe07a5f, priceMult: 1.30, hardness: 1.05, rarity: 'uncommon' },
   copper:    { id: 'copper',    label: 'Copper sand',    tint: '#c47b4a', flag: 0xb87333, priceMult: 1.45, hardness: 1.20, rarity: 'rare' },
   wadi:      { id: 'wadi',      label: 'Dark wadi sand', tint: '#9c6a38', flag: 0x8a5a2b, priceMult: 1.35, hardness: 1.15, rarity: 'common' },
-  magnetite: { id: 'magnetite', label: 'Black magnetite', tint: '#4a4038', flag: 0x2f2a26, priceMult: 1.80, hardness: 1.35, rarity: 'rare' }
+  magnetite: { id: 'magnetite', label: 'Black magnetite', tint: '#4a4038', flag: 0x2f2a26, priceMult: 1.80, hardness: 1.35, rarity: 'rare' },
+  // STAGES-3-4 1.1/1.2: salt pan + glass flats (priceMult stays decorative;
+  // the economy reads stage.sellPrice, hardness >= 1.2 crunches in core).
+  gypsum:    { id: 'gypsum',    label: 'Salt gypsum',    tint: '#f2ece0', flag: 0xf7f3ea, priceMult: 1.55, hardness: 1.25, rarity: 'common' },
+  bittern:   { id: 'bittern',   label: 'Bittern crust',  tint: '#cfd8cf', flag: 0xa9bdb2, priceMult: 1.70, hardness: 1.15, rarity: 'uncommon' },
+  fused:     { id: 'fused',     label: 'Fused sand',     tint: '#7a5a42', flag: 0x8a5f3a, priceMult: 2.10, hardness: 1.45, rarity: 'rare' },
+  kilnash:   { id: 'kilnash',   label: 'Kiln ash',       tint: '#6a6157', flag: 0x5b544b, priceMult: 1.90, hardness: 1.30, rarity: 'uncommon' }
 };
 /* Bounds are [x0, x1, z0, z1]; north row first (far from spawn, richer). */
 const STAGE_ZONES = {
@@ -1315,9 +1330,29 @@ const STAGE_ZONES = {
     { id: 'wadi-rose-mouth',   name: 'ROSE MOUTH',   sandType: 'rose',      bounds: [-33, -11, -14,   2], treasureTier: 2 },
     { id: 'wadi-channel',      name: 'THE CHANNEL',  sandType: 'wadi',      bounds: [-11,  11, -14,   2], treasureTier: 2 },
     { id: 'wadi-copper-mouth', name: 'COPPER MOUTH', sandType: 'copper',    bounds: [ 11,  33, -14,   2], treasureTier: 2 }
+  ],
+  // STAGES-3-4 1.5: same 3x2 tiling, so zoneAt/sandTypeAt/markers work as-is.
+  saltpan: [
+    { id: 'salt-drybed',     name: 'DRY BED',        sandType: 'gypsum',  bounds: [-33, -11, -30, -14], treasureTier: 4 },
+    { id: 'salt-crustridge', name: 'CRUST RIDGE',    sandType: 'gypsum',  bounds: [-11,  11, -30, -14], treasureTier: 4 },
+    { id: 'salt-stacks',     name: 'SALT STACKS',    sandType: 'gypsum',  bounds: [ 11,  33, -30, -14], treasureTier: 4 },
+    { id: 'salt-bittern',    name: 'BITTERN HOLLOW', sandType: 'bittern', bounds: [-33, -11, -14,   2], treasureTier: 3 },
+    { id: 'salt-works',      name: 'THE WORKS',      sandType: 'gypsum',  bounds: [-11,  11, -14,   2], treasureTier: 3 },
+    { id: 'salt-brine',      name: 'BRINE EDGE',     sandType: 'bittern', bounds: [ 11,  33, -14,   2], treasureTier: 3 }
+  ],
+  glassflat: [
+    { id: 'glass-shardline',  name: 'SHARD LINE',  sandType: 'fused',   bounds: [-33, -11, -30, -14], treasureTier: 5 },
+    { id: 'glass-fusedheart', name: 'FUSED HEART', sandType: 'fused',   bounds: [-11,  11, -30, -14], treasureTier: 5 },
+    { id: 'glass-kilnside',   name: 'KILN SIDE',   sandType: 'kilnash', bounds: [ 11,  33, -30, -14], treasureTier: 5 },
+    { id: 'glass-ashrow',     name: 'ASH ROW',     sandType: 'kilnash', bounds: [-33, -11, -14,   2], treasureTier: 4 },
+    { id: 'glass-sheetfield', name: 'SHEET FIELD', sandType: 'fused',   bounds: [-11,  11, -14,   2], treasureTier: 4 },
+    { id: 'glass-mirrorpan',  name: 'MIRROR PAN',  sandType: 'fused',   bounds: [ 11,  33, -14,   2], treasureTier: 4 }
   ]
 };
-const PHASE3_TREASURES = {
+/* Renamed from PHASE3_TREASURES (STAGES-3-4 1.5): now keyed by every stage.
+   Salt/glass finds sit on mound centres (spec 4.3 layouts), two per zone,
+   so none collects itself from thin cover between mounds. */
+const STAGE_TREASURES = {
   yard: [
     { id: 'yard-turquoise-scarab', x: -18, z: -2,  revealDepth: 0.22, value: 35, xp: 25, label: 'Turquoise scarab' },
     { id: 'yard-copper-key',       x:  18, z: -2,  revealDepth: 0.22, value: 40, xp: 28, label: 'Copper key' },
@@ -1331,6 +1366,36 @@ const PHASE3_TREASURES = {
     { id: 'wadi-sapphire-ring',  x:  24, z: -18, revealDepth: 0.18, value: 140, xp: 90,  label: 'Sapphire ring' },
     { id: 'wadi-obsidian-knife', x: -10, z: -24, revealDepth: 0.16, value: 160, xp: 105, label: 'Obsidian knife' },
     { id: 'wadi-emerald-brooch', x:  10, z: -24, revealDepth: 0.16, value: 170, xp: 110, label: 'Emerald brooch' }
+  ],
+  // SALT PAN: 12 finds, $150-$320, total $2,400 (spec 1.5).
+  saltpan: [
+    { id: 'salt-brine-pearl',    x: -26, z: -16, revealDepth: 0.20, value: 210, xp: 130, label: 'Brine pearl' },
+    { id: 'salt-drybed-coin',    x: -16, z: -20, revealDepth: 0.16, value: 260, xp: 160, label: 'Dry-bed coin hoard' },
+    { id: 'salt-crust-amber',    x:  -4, z: -16, revealDepth: 0.20, value: 200, xp: 125, label: 'Crust amber' },
+    { id: 'salt-ridge-seal',     x:   4, z: -24, revealDepth: 0.16, value: 320, xp: 200, label: 'Ridge seal' },
+    { id: 'salt-stack-token',    x:  16, z: -18, revealDepth: 0.20, value: 190, xp: 120, label: 'Salt-stack token' },
+    { id: 'salt-weigh-weight',   x:  24, z: -24, revealDepth: 0.16, value: 280, xp: 175, label: 'Brass weigh weight' },
+    { id: 'salt-bittern-shell',  x: -22, z:  -4, revealDepth: 0.20, value: 150, xp: 95,  label: 'Bittern shell' },
+    { id: 'salt-hollow-ring',    x: -12, z:  -6, revealDepth: 0.20, value: 170, xp: 105, label: 'Hollow ring' },
+    { id: 'salt-works-wrench',   x:   0, z:  -4, revealDepth: 0.20, value: 160, xp: 100, label: 'Works wrench' },
+    { id: 'salt-pan-locket',     x:  -6, z:   1, revealDepth: 0.20, value: 150, xp: 95,  label: 'Pan locket' },
+    { id: 'salt-brine-brooch',   x:  12, z:  -6, revealDepth: 0.20, value: 150, xp: 95,  label: 'Brine brooch' },
+    { id: 'salt-edge-coin',      x:  22, z:  -4, revealDepth: 0.20, value: 160, xp: 100, label: 'Brine-edge coin' }
+  ],
+  // GLASS FLATS: 12 finds, $220-$450, total $3,600 (spec 1.5).
+  glassflat: [
+    { id: 'glass-shard-pendant', x: -24, z: -18, revealDepth: 0.18, value: 320, xp: 200, label: 'Shard pendant' },
+    { id: 'glass-line-coin',     x: -14, z: -22, revealDepth: 0.14, value: 380, xp: 240, label: 'Shard-line coin hoard' },
+    { id: 'glass-heart-gem',     x:  -6, z: -18, revealDepth: 0.18, value: 340, xp: 215, label: 'Fused-heart gem' },
+    { id: 'glass-heart-seal',    x:   2, z: -26, revealDepth: 0.14, value: 450, xp: 285, label: 'Fused-heart seal' },
+    { id: 'glass-kiln-token',    x:  14, z: -18, revealDepth: 0.18, value: 300, xp: 190, label: 'Kiln token' },
+    { id: 'glass-kiln-bell',     x:  24, z: -22, revealDepth: 0.14, value: 400, xp: 255, label: 'Kiln bell' },
+    { id: 'glass-ash-ring',      x: -22, z:  -4, revealDepth: 0.18, value: 220, xp: 140, label: 'Ash ring' },
+    { id: 'glass-ash-locket',    x: -12, z:  -8, revealDepth: 0.18, value: 250, xp: 160, label: 'Ash locket' },
+    { id: 'glass-sheet-bead',    x:  -2, z:  -6, revealDepth: 0.18, value: 240, xp: 150, label: 'Sheet bead jar' },
+    { id: 'glass-sheet-coin',    x:   8, z:  -6, revealDepth: 0.18, value: 240, xp: 150, label: 'Sheet-field coin' },
+    { id: 'glass-mirror-shard',  x:  14, z:  -8, revealDepth: 0.18, value: 220, xp: 140, label: 'Mirror shard' },
+    { id: 'glass-pan-amber',     x:  24, z:  -4, revealDepth: 0.18, value: 240, xp: 150, label: 'Mirror-pan amber' }
   ]
 };
 function zonesForStage(stage) {
@@ -1351,7 +1416,7 @@ function sandTypeAt(x, z, stage) {
 }
 function ensurePhase3Treasures(stage) {
   if (!stage || !Array.isArray(stage.treasures)) return 0;
-  const extra = PHASE3_TREASURES[stage.id] || [];
+  const extra = STAGE_TREASURES[stage.id] || [];
   let added = 0;
   for (const t of extra) {
     if (stage.treasures.some(e => e.id === t.id)) continue;
@@ -1397,6 +1462,264 @@ function buildZoneMarkers(stage) {
   }
 }
 
+
+/* ---------------- STAGES-3-4 props (js/world.js, Hero) ----------------
+   Salt pan + glass flats prop sets (spec 1.1/1.2/1.4), built inside
+   buildDecorations() so decorGroup teardown removes them per stage.
+   Repeated pieces are merged into one mesh per material (same pattern as
+   fence/palms). Collider rule: taller than 0.5 m gets one, ground sheets
+   get none; decor box colliders are cleaned up with the circle ones, so
+   no invisible wall survives into the yard/wadi. Props sit clear of the
+   mound centres / treasure spots (spec 4.3) and of the gate span centre. */
+function xformGeo(geo, x, y, z, rx, ry, rz, sx, sy, sz) {
+  const q = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(rx || 0, ry || 0, rz || 0));
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z), q,
+    new THREE.Vector3(sx == null ? 1 : sx, sy == null ? 1 : sy, sz == null ? 1 : sz));
+  const g = geo.clone(); g.applyMatrix4(m); return g;
+}
+function mergedMesh(geos, mat, castShadow) {
+  if (!geos.length) return null;
+  const mesh = new THREE.Mesh(mergeGeometries(geos), mat);
+  mesh.castShadow = !!castShadow; mesh.receiveShadow = true;
+  decorGroup.add(mesh);
+  return mesh;
+}
+/* Baked canvas sheets, drawn once and cached (texture budget, spec 5.4):
+   brine sheen, glass fracture, mirror sheen. All opaque. */
+let stageSheetTex = null;
+function sheetTextures() {
+  if (stageSheetTex) return stageSheetTex;
+  function make(draw) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    draw(c.getContext('2d'));
+    const t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  }
+  stageSheetTex = {
+    brine: make(g => {
+      g.fillStyle = '#9fb8ae'; g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = 'rgba(247,243,234,.55)'; g.lineWidth = 2;
+      for (let i = 0; i < 26; i++) {
+        const y = (i * 37) % 256;
+        g.beginPath(); g.moveTo(0, y);
+        g.bezierCurveTo(70, y + 8, 170, y - 8, 256, y + 4); g.stroke();
+      }
+      g.fillStyle = 'rgba(217,208,189,.8)';
+      for (let i = 0; i < 90; i++) g.fillRect((i * 53) % 256, (i * 91) % 256, 3, 2);
+    }),
+    glass: make(g => {
+      g.fillStyle = '#3a2a1e'; g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = '#8a6a3a'; g.lineWidth = 1.5;
+      for (let i = 0; i < 40; i++) {
+        const x = (i * 61) % 256, y = (i * 83) % 256;
+        g.beginPath(); g.moveTo(x, y);
+        g.lineTo(x + ((i * 29) % 90) - 45, y + ((i * 41) % 90) - 45); g.stroke();
+      }
+      g.fillStyle = '#c98a2e';
+      for (let i = 0; i < 8; i++) g.fillRect((i * 97) % 240, (i * 57) % 240, 7, 4);
+    }),
+    mirror: make(g => {
+      const grad = g.createLinearGradient(0, 0, 256, 256);
+      grad.addColorStop(0, '#9aa7b0'); grad.addColorStop(0.5, '#c3ccd2');
+      grad.addColorStop(1, '#8b98a2');
+      g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = 'rgba(58,42,30,.45)'; g.lineWidth = 1.5;
+      for (let i = 0; i < 14; i++) {
+        g.beginPath(); g.moveTo((i * 71) % 256, 0);
+        g.lineTo((i * 71 + 60) % 256, 256); g.stroke();
+      }
+    })
+  };
+  return stageSheetTex;
+}
+function buildSaltPanProps() {
+  const saltMat = std({ color: 0xf7f3ea, roughness: 0.92 });
+  const timberMat = std({ color: 0x8a7355, roughness: 0.9 });
+  const rustMat = std({ color: 0xa8461c, roughness: 0.75, metalness: 0.25 });
+  const steelMat = std({ color: 0x5b6066, roughness: 0.55, metalness: 0.5 });
+  // 1. Salt stacks x5, one merged mesh, circle collider r 2.2s each.
+  const stackGeos = [];
+  [[-29, -24, 1.1], [29, -26, 1.2], [-29, -9, 0.9], [28, -10, 1.0], [-8, -27.5, 0.85]]
+    .forEach(([x, z, sc]) => {
+      stackGeos.push(xformGeo(new THREE.CylinderGeometry(1.5 * sc, 2.3 * sc, 1.9 * sc, 9),
+        x, 0.95 * sc, z));
+      stackGeos.push(xformGeo(new THREE.CylinderGeometry(0.05, 1.5 * sc, 0.7 * sc, 9),
+        x, (1.9 + 0.35) * sc, z));
+      colliders.push({ x, z, r: 2.2 * sc, decor: true });
+    });
+  mergedMesh(stackGeos, saltMat, true);
+  // 2. Conveyor: rails/rungs/drum in rust, legs in timber, length along z
+  // rising toward the stacks (east side, clear of mounds at 16,-18/12,-6).
+  const cx = 21, cz = -12, tilt = 22 * Math.PI / 180;
+  const rustGeos = [], timberGeos = [];
+  [-0.45, 0.45].forEach(off => rustGeos.push(xformGeo(
+    new THREE.BoxGeometry(0.18, 0.18, 9), cx + off, 2.2, cz, tilt, 0, 0)));
+  for (let i = 0; i < 9; i++) {
+    const t = -4 + i; // along the belt, low (south) to high (north)
+    rustGeos.push(xformGeo(new THREE.BoxGeometry(0.9, 0.14, 0.14),
+      cx, 2.2 - Math.sin(tilt) * t, cz + Math.cos(tilt) * t, tilt, 0, 0));
+  }
+  rustGeos.push(xformGeo(new THREE.CylinderGeometry(0.45, 0.45, 1.0, 12),
+    cx, 2.2 + Math.sin(tilt) * 4.5, cz - Math.cos(tilt) * 4.5, 0, 0, Math.PI / 2));
+  [[-0.45, 3.4], [0.45, 3.4], [-0.45, -3.4], [0.45, -3.4]].forEach(([ox, oz]) => {
+    const topY = 2.2 - Math.sin(tilt) * oz;
+    timberGeos.push(xformGeo(new THREE.BoxGeometry(0.16, topY, 0.16),
+      cx + ox, topY / 2, cz + oz));
+  });
+  mergedMesh(rustGeos, rustMat, true);
+  mergedMesh(timberGeos, timberMat, true);
+  addBoxCollider(cx, cz, 0.85, 3.6, true); // leg/belt footprint, no invisible wall
+  // 4. Brine sheets x3, walk-over (metalness 0 so storm fog colours them).
+  const brineGeos = [[-24, -10, 0.3], [25, -1, -0.2], [-18, -25, 0.15]].map(([x, z, ry]) =>
+    xformGeo(new THREE.PlaneGeometry(6.5, 4.5), x, 0.06, z, -Math.PI / 2, 0, ry));
+  mergedMesh(brineGeos, std({ map: sheetTextures().brine, roughness: 0.35, metalness: 0 }), false);
+  // 5. Marker poles x8 at zone seams, flag in the zone colour.
+  const poleGeos = [], flagGeos = { gypsum: [], bittern: [] };
+  [[-11, -14], [11, -14], [-11, -22], [11, -22],
+   [-22, -14], [0, -14], [22, -14], [0, -22]].forEach(([x, z]) => {
+    poleGeos.push(xformGeo(new THREE.CylinderGeometry(0.03, 0.04, 1.6, 5), x, 0.8, z));
+    const zone = zoneAt(x + 0.1, z + 0.1, 'saltpan');
+    const key = zone && zone.sandType === 'bittern' ? 'bittern' : 'gypsum';
+    flagGeos[key].push(xformGeo(new THREE.PlaneGeometry(0.5, 0.28), x + 0.27, 1.42, z));
+  });
+  mergedMesh(poleGeos, timberMat, false);
+  mergedMesh(flagGeos.gypsum, std({ color: 0xf7f3ea, roughness: 0.85, side: THREE.DoubleSide }), false);
+  mergedMesh(flagGeos.bittern, std({ color: 0xa9bdb2, roughness: 0.85, side: THREE.DoubleSide }), false);
+  // 6. Salt sacks x3 near the conveyor foot.
+  const sackGeos = [[19.2, -7.6], [20.1, -7.0], [19.6, -8.4]].map(([x, z]) => {
+    colliders.push({ x, z, r: 0.6, decor: true });
+    return xformGeo(new THREE.SphereGeometry(0.5, 10, 8), x, 0.34, z, 0, 0, 0, 1, 0.7, 1);
+  });
+  mergedMesh(sackGeos, saltMat, true);
+  return { steelMat };
+}
+function buildWeighHut() {
+  // STAGES-3-4 1.4 'weighhut': east side of the gate.
+  const x = GATE.x + 3.4, z = GATE.z + 1.2;
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.1, 1.8),
+    std({ color: 0xece7dc, roughness: 0.9 }));
+  body.position.y = 1.05; body.castShadow = true; g.add(body);
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.6),
+    std({ color: 0x9fb8ae, roughness: 0.3, metalness: 0.1 }));
+  win.position.set(0, 1.35, 0.92); g.add(win);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 2.1),
+    std({ color: 0x5b6066, roughness: 0.7, metalness: 0.3 }));
+  roof.position.y = 2.16; roof.castShadow = true; g.add(roof);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.45),
+    new THREE.MeshBasicMaterial({ map: plateTexture('WEIGHBRIDGE', '#111827', '#ffd94d') }));
+  sign.position.set(0, 1.85, 0.92); g.add(sign);
+  g.position.set(x, 0, z);
+  decorGroup.add(g);
+  addBoxCollider(x, z, 1.2, 1.0, true);
+}
+function buildGlassFlatProps() {
+  const brickMat = std({ color: 0x7a3f2a, roughness: 0.95 });
+  const steelMat = std({ color: 0x5b6066, roughness: 0.55, metalness: 0.5 });
+  // 1. Glass sheets x7, one merged mesh, opaque (no alpha), walk-over.
+  const sheetGeos = [
+    [-20, -14, 5.5, 3.2, 0.4], [-9, -24, 4.2, 2.6, -0.3], [8, -20, 6.5, 4.0, 0.2],
+    [-18, -1, 4.8, 3.0, 0.9], [3, -12, 3.2, 2.2, -0.6], [20, -13, 5.2, 3.4, 0.5],
+    [-28, -20, 3.6, 2.4, 0.1]
+  ].map(([x, z, w, d, ry], i) => xformGeo(new THREE.BoxGeometry(w, 0.06, d),
+    x, 0.09 + (i % 3) * 0.035, z, (1 + i % 3) * Math.PI / 180, ry, 0));
+  mergedMesh(sheetGeos, std({ color: 0x3a2a1e, map: sheetTextures().glass,
+    roughness: 0.14, metalness: 0.55 }), false);
+  // 2. Shard clusters x14, two merged meshes (amber / near black).
+  const amberGeos = [], blackGeos = [];
+  [[-29, -12], [-19, -26], [-11, -17], [-1, -21], [10, -26], [19, -24],
+   [29, -8], [-27, -2], [-16, -11], [-7, -3], [5, -2], [11, -3],
+   [18, -2], [29, -20]].forEach(([x, z], ci) => {
+    const n = 3 + (ci % 3);
+    for (let i = 0; i < n; i++) {
+      const a = ci * 1.7 + i * 2.1, rr = 0.22 + (i % 2) * 0.18;
+      const h = 0.9 + ((ci + i) % 4) * 0.22;
+      const geo = xformGeo(new THREE.ConeGeometry(0.28 + (i % 3) * 0.11, h, 5),
+        x + Math.cos(a) * rr, h / 2 - 0.05, z + Math.sin(a) * rr,
+        Math.sin(a) * 0.28, a, Math.cos(a) * 0.28);
+      (i % 2 ? blackGeos : amberGeos).push(geo);
+    }
+    colliders.push({ x, z, r: 0.7, decor: true });
+  });
+  mergedMesh(amberGeos, std({ color: 0xb8792a, roughness: 0.35, metalness: 0.3 }), true);
+  mergedMesh(blackGeos, std({ color: 0x2a211a, roughness: 0.4, metalness: 0.3 }), true);
+  // 3. Dead furnace: the 7.5 m landmark, kiln side, clear of treasures.
+  const fx = 28, fz = -17;
+  const brickGeos = [
+    xformGeo(new THREE.CylinderGeometry(2.0, 2.5, 7.5, 9), fx, 3.75, fz - 1.2),
+    xformGeo(new THREE.BoxGeometry(4.2, 3.0, 4.4), fx, 1.5, fz + 0.6),
+    xformGeo(new THREE.BoxGeometry(0.5, 5.0, 0.9), fx - 2.2, 2.5, fz - 0.6),
+    xformGeo(new THREE.BoxGeometry(0.5, 5.0, 0.9), fx + 2.2, 2.5, fz - 0.6),
+    xformGeo(new THREE.CylinderGeometry(0.35, 0.45, 4.2, 7), fx + 2.6, 2.0, fz + 1.6, 0, 0, 0.22)
+  ];
+  mergedMesh(brickGeos, brickMat, true);
+  const mouth = new THREE.Mesh(new THREE.CircleGeometry(0.9, 8),
+    new THREE.MeshBasicMaterial({ color: 0x0a0705 }));
+  mouth.position.set(fx, 1.1, fz + 2.82); decorGroup.add(mouth);
+  const rungGeos = [];
+  for (let i = 0; i < 8; i++) rungGeos.push(xformGeo(
+    new THREE.BoxGeometry(0.55, 0.07, 0.07), fx - 1.4, 0.6 + i * 0.62, fz + 2.86));
+  mergedMesh(rungGeos, steelMat, false);
+  addBoxCollider(fx, fz, 2.6, 2.5, true);
+  // 4. Cable spools x3, one merged mesh.
+  const spoolGeos = [];
+  [[-25, -7, 0.4], [9, -16, 1.2], [26, -1, 2.2]].forEach(([x, z, ry]) => {
+    const dx = Math.sin(ry), dz = Math.cos(ry);
+    const axisQ = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx, 0, dz));
+    const spoolGeo = (geo, ox, oz) => {
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x + ox, 0.85, z + oz),
+        axisQ, new THREE.Vector3(1, 1, 1));
+      const g = geo.clone(); g.applyMatrix4(m); return g;
+    };
+    [-0.72, 0.72].forEach(off => spoolGeos.push(spoolGeo(
+      new THREE.CylinderGeometry(0.85, 0.85, 0.08, 14), dx * off, dz * off)));
+    spoolGeos.push(spoolGeo(new THREE.CylinderGeometry(0.35, 0.35, 1.5, 10), 0, 0));
+    colliders.push({ x, z, r: 1.0, decor: true });
+  });
+  mergedMesh(spoolGeos, std({ color: 0x8a7355, roughness: 0.9 }), true);
+  // 5. Mirror pan, walk-over, env reflection kept subtle for the storm.
+  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(9, 6),
+    std({ color: 0x9aa7b0, map: sheetTextures().mirror, roughness: 0.22,
+      metalness: 0.75, envMapIntensity: 0.35 }));
+  mirror.rotation.x = -Math.PI / 2; mirror.rotation.z = 0.12;
+  mirror.position.set(22, 0.07, -9);
+  decorGroup.add(mirror);
+  // 6. Cairns x3 marking the three richest treasures, offset 1.3 m so the
+  // dig spot itself stays clear of the cairn collider.
+  const cairnGeos = [];
+  [[2, -26], [24, -22], [-14, -22]].forEach(([x, z]) => {
+    const cx2 = x + 1.3, cz2 = z + 0.6;
+    for (let i = 0; i < 3; i++) cairnGeos.push(xformGeo(
+      new THREE.ConeGeometry(0.42 - i * 0.11, 0.34, 7),
+      cx2, 0.17 + i * 0.3, cz2, 0, i * 0.8, 0));
+    colliders.push({ x: cx2, z: cz2, r: 0.5, decor: true });
+  });
+  mergedMesh(cairnGeos, std({ color: 0x6a6157, roughness: 1 }), true);
+}
+function buildSignFrame() {
+  // STAGES-3-4 1.4 'signframe': west side of the gate.
+  const x = GATE.x - 3.4, z = GATE.z + 1.0;
+  const g = new THREE.Group();
+  const postMat = std({ color: 0x8a7355, roughness: 0.9 });
+  [-0.85, 0.85].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), postMat);
+    post.position.set(px, 1.3, 0); post.rotation.z = px < 0 ? 0.18 : -0.18;
+    post.castShadow = true; g.add(post);
+  });
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.95),
+    new THREE.MeshBasicMaterial({
+      map: plateTexture('NO DIGGING', '#111827', '#ffd94d', 'BEYOND') }));
+  plate.position.y = 1.7; g.add(plate);
+  g.position.set(x, 0, z);
+  decorGroup.add(g);
+  addBoxCollider(x, z, 1.0, 0.3, true);
+}
+
 /* Stage decorations from data: palms + lamps in a group that loadStage
    rebuilds per stage (props with gameplay roles arrive in Issue #18). */
 function buildDecorations(stage) {
@@ -1404,8 +1727,10 @@ function buildDecorations(stage) {
   decorGroup = new THREE.Group();
   scene.add(decorGroup);
   for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
-  (stage.decorations.palms || []).forEach(([x, z, s]) => makePalm(x, z, s));
-  (stage.decorations.lamps || []).forEach(([x, z]) => makeLamp(x, z));
+  for (let i = boxColliders.length - 1; i >= 0; i--) if (boxColliders[i].decor) boxColliders.splice(i, 1);
+  const decor = stage.decorations || {};
+  (decor.palms || []).forEach(([x, z, s]) => makePalm(x, z, s));
+  (decor.lamps || []).forEach(([x, z]) => makeLamp(x, z));
   // Issue #18: palms inside the lot's north corners, so the hub yard reads
   // as a planted work lot from spawn (rebuilt with the stage decor, so
   // their colliders are cleaned up with the rest).
@@ -1415,6 +1740,15 @@ function buildDecorations(stage) {
   // Phase 3 (هيرو): zone flags/signs + extra buried treasures for this stage.
   ensurePhase3Treasures(stage);
   buildZoneMarkers(stage);
+  // STAGES-3-4: per-area prop sets + gate dressing. The dressing key comes
+  // from stage.decorations.gateDressing (core data); the id fallback keeps
+  // the props verifiable before the core stage entries land.
+  if (stage.id === 'saltpan') buildSaltPanProps();
+  if (stage.id === 'glassflat') buildGlassFlatProps();
+  const dressing = decor.gateDressing ||
+    (stage.id === 'saltpan' ? 'weighhut' : stage.id === 'glassflat' ? 'signframe' : null);
+  if (dressing === 'weighhut') buildWeighHut();
+  if (dressing === 'signframe') buildSignFrame();
 }
 
 /* ---------------- Lot props (Issue #18) ----------------
@@ -1542,17 +1876,77 @@ const CONTRACTS = [
   { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },
   { id: 'clear-120', name: 'Big Haul',       goalKg: 120, reward: 230 }
 ];
-let contractState = { activeId: null, baseline: 0, completed: 0 };
+/* STAGES-3-4 3.2/3.4: per-stage lists for the new areas, all three open in
+   any order; glass flats pay XP as well as cash. Yard/wadi keep the legacy
+   sequential list and its existing progress untouched. */
+const STAGE_CONTRACTS = {
+  saltpan: [
+    { id: 'pan-crust', name: 'Crust Run',         goalKg: 600,  reward: 2100, anyOrder: true },
+    { id: 'pan-brine', name: 'Brine Haul',        goalKg: 1400, reward: 4600, anyOrder: true },
+    { id: 'pan-weigh', name: 'Weighbridge Ticket', goalKg: 2600, reward: 9400, anyOrder: true }
+  ],
+  glassflat: [
+    { id: 'glass-fused', name: 'Fused Run',  goalKg: 800,  reward: 1900, rewardXp: 900,  anyOrder: true },
+    { id: 'glass-sheet', name: 'Sheet Haul', goalKg: 2000, reward: 4400, rewardXp: 2600, anyOrder: true },
+    { id: 'glass-kiln',  name: 'Kiln Order', goalKg: 3600, reward: 7600, rewardXp: 5000, anyOrder: true }
+  ]
+};
+function contractList() {
+  return (currentStage && STAGE_CONTRACTS[currentStage.id]) || CONTRACTS;
+}
+function contractKey() {
+  return (currentStage && STAGE_CONTRACTS[currentStage.id]) ? currentStage.id : 'legacy';
+}
+function contractKeyOf(id) {
+  for (const key of Object.keys(STAGE_CONTRACTS)) {
+    if (STAGE_CONTRACTS[key].some(c => c.id === id)) return key;
+  }
+  return CONTRACTS.some(c => c.id === id) ? 'legacy' : null;
+}
+/* completed is keyed by contractKey(): legacy keeps its sequential count,
+   any-order lists keep the finished ids (a count cannot say which). */
+function emptyContractState() {
+  return { activeId: null, baseline: 0, completed: { legacy: 0 } };
+}
+function contractDone(c) {
+  const done = contractState.completed || {};
+  if (c.anyOrder) {
+    const list = done[contractKeyOf(c.id)];
+    return Array.isArray(list) && list.includes(c.id);
+  }
+  const i = CONTRACTS.indexOf(c);
+  return i >= 0 && i < (done.legacy || 0);
+}
+function contractRewardText(c) {
+  const cash = '$' + c.reward.toLocaleString('en-US');
+  return c.rewardXp ? cash + ' + ' + c.rewardXp.toLocaleString('en-US') + ' XP' : cash;
+}
+let contractState = emptyContractState();
 let contractsLoaded = false;
 let contractsOpen = false;
 let contractClaiming = false;
 let contractPanel = null;
 
-function contractById(id) { return CONTRACTS.find(c => c.id === id) || null; }
+function contractById(id) {
+  const key = contractKeyOf(id);
+  if (!key) return null;
+  const list = key === 'legacy' ? CONTRACTS : STAGE_CONTRACTS[key];
+  return list.find(c => c.id === id) || null;
+}
 function contractActive() { return contractById(contractState.activeId); }
 function contractNext() {
-  return contractState.completed < CONTRACTS.length
-    ? CONTRACTS[contractState.completed] : null;
+  const list = contractList();
+  if (list[0] && list[0].anyOrder) {
+    return list.find(c => !contractDone(c) && c.id !== contractState.activeId) || null;
+  }
+  const n = (contractState.completed && contractState.completed.legacy) || 0;
+  return n < CONTRACTS.length ? CONTRACTS[n] : null;
+}
+function contractAvailable(c) {
+  if (contractDone(c) || contractActive()) return false;
+  if (c.anyOrder) return contractList().includes(c);
+  const next = contractNext();
+  return !!next && next.id === c.id;
 }
 function contractProgressKg() {
   if (!contractActive()) return 0;
@@ -1577,17 +1971,38 @@ function saveContracts() {
    Anything else (hand-edited, outdated, corrupt) resets to no active
    contract rather than granting progress or a reward for free. */
 function sanitizeContracts(raw) {
-  const out = { activeId: null, baseline: 0, completed: 0 };
+  const out = emptyContractState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  /* Old shape: numeric completed becomes { legacy: n } (spec 3.4). New
+     shape: legacy count plus finished-id arrays filtered to known ids. */
   if (typeof raw.completed === 'number' && Number.isFinite(raw.completed)) {
-    out.completed = Math.min(CONTRACTS.length,
+    out.completed.legacy = Math.min(CONTRACTS.length,
       Math.max(0, Math.floor(raw.completed)));
+  } else if (raw.completed && typeof raw.completed === 'object' &&
+      !Array.isArray(raw.completed)) {
+    if (typeof raw.completed.legacy === 'number' &&
+        Number.isFinite(raw.completed.legacy)) {
+      out.completed.legacy = Math.min(CONTRACTS.length,
+        Math.max(0, Math.floor(raw.completed.legacy)));
+    }
+    for (const key of Object.keys(STAGE_CONTRACTS)) {
+      const list = raw.completed[key];
+      if (Array.isArray(list)) {
+        out.completed[key] = STAGE_CONTRACTS[key]
+          .filter(c => list.includes(c.id)).map(c => c.id);
+      }
+    }
   }
-  const next = out.completed < CONTRACTS.length ? CONTRACTS[out.completed] : null;
-  if (next && raw.activeId === next.id &&
+  const active = contractById(raw.activeId);
+  const legacyNext = out.completed.legacy < CONTRACTS.length
+    ? CONTRACTS[out.completed.legacy] : null;
+  const activeSane = active && (active.anyOrder
+    ? !(out.completed[contractKeyOf(active.id)] || []).includes(active.id)
+    : !!legacyNext && legacyNext.id === active.id);
+  if (activeSane &&
       typeof raw.baseline === 'number' && Number.isFinite(raw.baseline) &&
       raw.baseline >= 0 && raw.baseline <= 1e12) {
-    out.activeId = next.id;
+    out.activeId = active.id;
     out.baseline = raw.baseline;
   }
   return out;
@@ -1597,20 +2012,21 @@ async function loadContracts() {
     const raw = await SaveStore.get('contracts.v1');
     if (raw) contractState = sanitizeContracts(JSON.parse(raw));
   } catch (e) {
-    contractState = { activeId: null, baseline: 0, completed: 0 };
+    contractState = emptyContractState();
   }
   contractsLoaded = true;
   if (contractsOpen) renderContracts();
 }
 function acceptContract(id) {
   if (!contractsLoaded || contractActive()) return false;
-  const next = contractNext();
-  if (!next || next.id !== id) return false;
-  contractState.activeId = next.id;
+  const c = contractList().find(x => x.id === id) || null;
+  if (!c || !contractAvailable(c)) return false;
+  contractState.activeId = c.id;
   contractState.baseline = state.totalRemoved || 0;
   saveContracts();
   sfx.click();
-  toast('Contract accepted: remove ' + next.goalKg + ' kg for $' + next.reward);
+  toast('Contract accepted: remove ' + c.goalKg.toLocaleString('en-US') +
+    ' kg for ' + contractRewardText(c));
   renderContracts();
   return true;
 }
@@ -1623,8 +2039,20 @@ function claimContract() {
   try {
     contractState.activeId = null;
     contractState.baseline = 0;
-    contractState.completed = Math.min(CONTRACTS.length, contractState.completed + 1);
+    if (c.anyOrder) {
+      const key = contractKeyOf(c.id);
+      if (!Array.isArray(contractState.completed[key])) {
+        contractState.completed[key] = [];
+      }
+      if (!contractState.completed[key].includes(c.id)) {
+        contractState.completed[key].push(c.id);
+      }
+    } else {
+      contractState.completed.legacy = Math.min(CONTRACTS.length,
+        (contractState.completed.legacy || 0) + 1);
+    }
     state.money += c.reward;
+    if (c.rewardXp && typeof addXp === 'function') addXp(c.rewardXp);
     saveContracts();
     /* Persist the reward in the main save immediately, not via the
        400 ms saveSoon debounce: closing the tab in that window would
@@ -1632,7 +2060,7 @@ function claimContract() {
     if (typeof saveGame === 'function') saveGame();
     if (typeof updateHUD === 'function') updateHUD();
     sfx.buy();
-    toast('Contract complete: +$' + c.reward);
+    toast('Contract complete: +' + contractRewardText(c));
   } finally {
     contractClaiming = false; // never leave the guard stuck on a throw
   }
@@ -1645,7 +2073,7 @@ function claimContract() {
 const contractsBaseWipe = wipeSaveAndReset;
 wipeSaveAndReset = async function () {
   await contractsBaseWipe();
-  contractState = { activeId: null, baseline: 0, completed: 0 };
+  contractState = emptyContractState();
   try { await SaveStore.remove('contracts.v1'); } catch (e) {}
   if (contractsOpen) renderContracts();
 };
@@ -1694,11 +2122,10 @@ function renderContracts() {
     wrap.innerHTML = '<div style="font-size:13px;color:#93a4bd;">Loading contracts…</div>';
     return;
   }
-  CONTRACTS.forEach((c, i) => {
-    const done = i < contractState.completed;
+  contractList().forEach(c => {
+    const done = contractDone(c);
     const active = contractState.activeId === c.id;
-    const available = !active && !done && !contractActive() &&
-      contractNext() && contractNext().id === c.id;
+    const available = !active && contractAvailable(c);
     const progress = active ? Math.min(contractProgressKg(), c.goalKg) : 0;
     const ready = active && contractReady();
     const row = document.createElement('div');
@@ -1708,14 +2135,18 @@ function renderContracts() {
       ';border-radius:12px;padding:12px 14px;margin-bottom:10px;' +
       (done ? 'opacity:.6;' : '');
     let status = done ? 'Completed'
-      : active ? 'Progress: ' + progress.toFixed(1) + ' / ' + c.goalKg + ' kg'
-      : available ? 'Available' : 'Complete the previous contract first';
+      : active ? 'Progress: ' + progress.toFixed(1) + ' / ' +
+          c.goalKg.toLocaleString('en-US') + ' kg'
+      : available ? 'Available'
+      : contractActive() ? 'Finish the active contract first'
+      : 'Complete the previous contract first';
     row.innerHTML =
       '<div style="display:flex;justify-content:space-between;gap:8px;">' +
       '<b style="font-size:15px;">' + c.name + '</b>' +
-      '<span style="color:#facc15;font-weight:800;">$' + c.reward + '</span></div>' +
+      '<span style="color:#facc15;font-weight:800;">' + contractRewardText(c) +
+      '</span></div>' +
       '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">Remove ' +
-      c.goalKg + ' kg of sand</div>' +
+      c.goalKg.toLocaleString('en-US') + ' kg of sand</div>' +
       '<div style="font-size:12px;color:#93a4bd;">' + status + '</div>' +
       (active
         ? '<div style="height:8px;border-radius:999px;background:rgba(15,23,42,.7);' +
@@ -1731,7 +2162,7 @@ function renderContracts() {
         : available ? 'linear-gradient(180deg,#eab308,#ca8a04)' : '#374151') +
       ';cursor:' + (ready || available ? 'pointer' : 'default') + ';';
     btn.textContent = done ? 'DONE'
-      : ready ? 'CLAIM $' + c.reward
+      : ready ? 'CLAIM ' + contractRewardText(c)
       : active ? 'IN PROGRESS'
       : available ? 'ACCEPT CONTRACT' : 'LOCKED';
     btn.disabled = !(ready || available);
@@ -1786,18 +2217,19 @@ function contractsPromptHtml() {
       (typeof hubTarget === 'function' && hubTarget())) return '';
   const open = isTouch ? 'Tap <b>CONTRACTS</b>' : 'Press <b>E</b>';
   if (contractReady()) {
-    return open + ' — contract ready: claim <b>$' +
-      contractActive().reward + '</b> at the <b>CONTRACTS</b> board';
+    return open + ' — contract ready: claim <b>' +
+      contractRewardText(contractActive()) + '</b> at the <b>CONTRACTS</b> board';
   }
   if (contractActive()) {
     return 'Contract: ' +
       Math.min(contractProgressKg(), contractActive().goalKg).toFixed(1) +
-      ' / ' + contractActive().goalKg + ' kg · ' + open +
+      ' / ' + contractActive().goalKg.toLocaleString('en-US') + ' kg · ' + open +
       ' for the <b>CONTRACTS</b> board';
   }
   if (contractNext()) {
     return open + ' — <b>CONTRACTS</b> board: remove ' +
-      contractNext().goalKg + ' kg for <b>$' + contractNext().reward + '</b>';
+      contractNext().goalKg.toLocaleString('en-US') + ' kg for <b>' +
+      contractRewardText(contractNext()) + '</b>';
   }
   return open + ' — <b>CONTRACTS</b> board: all contracts done';
 }
@@ -1811,6 +2243,9 @@ if (document.readyState === 'loading') {
 /* Public surface for tests and the other agents' waves. */
 window.Contracts = {
   defs: CONTRACTS,
+  stageDefs: STAGE_CONTRACTS,
+  list: contractList,
+  key: contractKey,
   state: () => Object.assign({}, contractState),
   progressKg: contractProgressKg,
   ready: contractReady,
