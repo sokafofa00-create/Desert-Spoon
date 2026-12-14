@@ -1085,7 +1085,7 @@ class SandView {
 /* ---- sand + gold particles (pooled, zero per-frame allocation) ----
    B2: per-particle size/alpha/rotation in one small shader per system,
    so grains, dust puffs and tumbling clumps can mix sizes in a single
-   draw call each. Pools are fixed (240/160/96) and spawn reuses dead
+   draw call each. Pools are fixed (360/160/192) and spawn reuses dead
    slots round-robin: worst case the pool saturates, the frame rate
    never does. Kinds: 0 grain, 1 dust (slow, grows, fades),
    2 clump in flight, 3 clump rolling into the funnel. */
@@ -1096,8 +1096,9 @@ function grainSpriteTexture() {
   const g = c.getContext('2d');
   const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   rg.addColorStop(0, 'rgba(255,250,235,1)');
-  rg.addColorStop(0.55, 'rgba(245,220,175,0.9)');
-  rg.addColorStop(1, 'rgba(230,195,140,0)');
+  rg.addColorStop(0.72, 'rgba(245,220,175,1)');
+  rg.addColorStop(0.92, 'rgba(196,150,88,1)');
+  rg.addColorStop(1, 'rgba(176,132,74,0)');
   g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
   for (let i = 0; i < 26; i++) { // speckle so big grains are not plain discs
     g.fillStyle = Math.random() < 0.5 ? 'rgba(160,115,55,0.35)' : 'rgba(255,255,255,0.4)';
@@ -1118,8 +1119,9 @@ function clumpSpriteTexture() {
   for (const [x, y, r] of lobes) {
     const rg = g.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r);
     rg.addColorStop(0, 'rgba(255,240,205,1)');
-    rg.addColorStop(0.6, 'rgba(232,196,135,0.98)');
-    rg.addColorStop(1, 'rgba(176,132,74,0)');
+    rg.addColorStop(0.68, 'rgba(232,196,135,1)');
+    rg.addColorStop(0.9, 'rgba(168,122,64,1)');
+    rg.addColorStop(1, 'rgba(150,108,54,0)');
     g.fillStyle = rg;
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
   }
@@ -1179,9 +1181,9 @@ function makeParticleSystem(color, size, count, tex) {
 }
 let sandParticles = null, goldParticles = null, clumpParticles = null;
 function initParticles() {
-  sandParticles = makeParticleSystem(0xecac4c, 0.14, 240);
+  sandParticles = makeParticleSystem(0xecac4c, 0.14, 360);
   goldParticles = makeParticleSystem(0xffd94d, 0.2, 160);
-  clumpParticles = makeParticleSystem(0xe8bc7c, 0.3, 96, clumpSpriteTexture());
+  clumpParticles = makeParticleSystem(0xe8bc7c, 0.3, 192, clumpSpriteTexture());
   initSellFx(); // B2 numbers + SELLING above the funnel, hidden at rest
   initStormDust(); // built at load, hidden at rest (PHASE4-STORMS s.5)
 }
@@ -1340,64 +1342,77 @@ function spawnInto(sys, point, n, toward) {
 function spawnParticles(point, n) {
   if (!sandParticles) return;
   const sys = sandParticles;
-  const total = n + Math.ceil(n / 2);
+  const total = n * 2; // denser puff, still one capped pool
   const tx = player.pos.x - point.x, tz = player.pos.z - point.z;
   const tl = Math.hypot(tx, tz) || 1;
   for (let k = 0; k < total; k++) {
     const i = allocParticle(sys);
     if (i < 0) return;
     const a = Math.random() * Math.PI * 2;
-    const rr = Math.sqrt(Math.random()) * 0.38;
+    const rr = Math.sqrt(Math.random()) * 0.2; // hugs the dig point
     const x = point.x + Math.cos(a) * rr;
     const z = point.z + Math.sin(a) * rr;
     const y = point.y + 0.03 + Math.random() * 0.08;
-    if (k % 5 === 4) { // dust: large, faint, slow, grows as it billows
+    if (k % 7 === 6) { // dust: small share, faint, slow, slight growth
       setParticle(sys, i, x, y, z,
-        Math.cos(a) * (0.25 + Math.random() * 0.45),
-        0.5 + Math.random() * 0.9,
-        Math.sin(a) * (0.25 + Math.random() * 0.45),
-        0.7 + Math.random() * 0.45,
-        0.34 + Math.random() * 0.28, 0.16 + Math.random() * 0.1, 1, point.y - 0.04);
-      sys.data[i].grow = 0.55;
+        Math.cos(a) * (0.12 + Math.random() * 0.25),
+        0.4 + Math.random() * 0.7,
+        Math.sin(a) * (0.12 + Math.random() * 0.25),
+        0.6 + Math.random() * 0.35,
+        0.18 + Math.random() * 0.14, 0.2 + Math.random() * 0.08, 1, point.y - 0.04);
+      sys.data[i].grow = 0.25;
     } else { // grains: mostly fine, a few coarse, kicked up and outward
-      const out = 0.6 + Math.random() * 1.4;
+      const out = 0.35 + Math.random() * 0.9;
       setParticle(sys, i, x, y, z,
-        Math.cos(a) * out + (tx / tl) * 0.4,
-        1.2 + Math.random() * 1.9,
-        Math.sin(a) * out + (tz / tl) * 0.4,
-        0.45 + Math.random() * 0.4,
-        0.05 + Math.pow(Math.random(), 2) * 0.17, 0.95, 0, point.y - 0.04);
+        Math.cos(a) * out + (tx / tl) * 0.25,
+        1.0 + Math.random() * 1.5,
+        Math.sin(a) * out + (tz / tl) * 0.25,
+        0.45 + Math.random() * 0.35,
+        0.035 + Math.pow(Math.random(), 2) * 0.11, 0.98, 0, point.y - 0.04);
     }
   }
 }
 /* Ballistic stream (sell animation): grains leave `from` with exactly the
    velocity that lands them on `to` after T seconds under the same gravity
    updateParticles applies, plus a little jitter so it reads as a stream.
-   B2: ~30% of the stream is clumps of varied size (0.15-0.45 m) that
-   tumble in flight, land on the funnel mouth and roll/spiral down into
-   it (kind 3 in updateParticles); the rest is fine grain. */
+   B2 (revised after coordinator review): a narrow, dense column of
+   small hard-edged grains pouring into the mouth — ~45% are clumps in
+   clear size tiers (mostly 0.05-0.09 m, some 0.10-0.16 m, a few
+   0.18-0.26 m) that tumble in flight, land on the funnel mouth and
+   roll/spiral down into it (kind 3 in updateParticles); the rest is
+   fine grain (0.03-0.075 m). Aim is the mouth centre with only a few
+   cm of jitter, so it reads as a stream, not a cloud. */
 function spawnSandStream(from, to, n) {
   if (!sandParticles) return;
   const mouth = (typeof hubFx !== 'undefined' && hubFx.hopperMouth) ? hubFx.hopperMouth : to;
-  for (let spawned = 0; spawned < n; spawned++) {
-    const isClump = clumpParticles && Math.random() < 0.3;
+  const total = Math.ceil(n * 2.2); // denser column, pools sized for it
+  for (let spawned = 0; spawned < total; spawned++) {
+    const isClump = clumpParticles && Math.random() < 0.45;
     const sys = isClump ? clumpParticles : sandParticles;
     const i = allocParticle(sys);
     if (i < 0) continue;
-    const T = 0.48 + Math.random() * 0.18;
-    const jx = (Math.random() - 0.5) * (isClump ? 0.35 : 0.6);
-    const jz = (Math.random() - 0.5) * (isClump ? 0.35 : 0.6);
+    const T = 0.52 + Math.random() * 0.1;
+    const jx = (Math.random() - 0.5) * (isClump ? 0.16 : 0.22);
+    const jz = (Math.random() - 0.5) * (isClump ? 0.16 : 0.22);
+    let size;
+    if (isClump) {
+      const tier = Math.random();
+      size = tier < 0.55 ? 0.05 + Math.random() * 0.04
+           : tier < 0.88 ? 0.1 + Math.random() * 0.06
+           : 0.18 + Math.random() * 0.08;
+    } else {
+      size = 0.03 + Math.random() * 0.045;
+    }
     setParticle(sys, i,
-      from.x + (Math.random() - 0.5) * 0.12,
-      from.y + (Math.random() - 0.5) * 0.12,
-      from.z + (Math.random() - 0.5) * 0.12,
-      (to.x + jx - from.x) / T,
-      (to.y - from.y + 0.5 * 9.8 * T * T) / T,
-      (to.z + jz - from.z) / T,
+      from.x + (Math.random() - 0.5) * 0.05,
+      from.y + (Math.random() - 0.5) * 0.05,
+      from.z + (Math.random() - 0.5) * 0.05,
+      (mouth.x + jx - from.x) / T,
+      (mouth.y - from.y + 0.5 * 9.8 * T * T) / T,
+      (mouth.z + jz - from.z) / T,
       T + (isClump ? 0.75 : 0.05),
-      isClump ? 0.15 + Math.pow(Math.random(), 1.6) * 0.3
-              : 0.045 + Math.random() * 0.085,
-      0.98, isClump ? 2 : 0, 0);
+      size,
+      1, isClump ? 2 : 0, 0);
     if (isClump) {
       const d = sys.data[i];
       d.spin = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 6);
