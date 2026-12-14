@@ -1944,6 +1944,7 @@ let contractsOpen = false;
 let contractClaiming = false;
 let contractPanel = null;
 let contractRefreshAcc = 0;
+let contractRowCache = {}; // last values refreshContractsLive wrote, by contract id
 
 function contractById(id) {
   const key = contractKeyOf(id);
@@ -2284,25 +2285,55 @@ function refreshContractsLive() {
     const available = !active && contractAvailable(c);
     const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
     const ready = active && contractReady(c);
-    row.style.borderColor = ready ? 'rgba(74,222,128,.8)'
+    /* The world is paused while the board is open, so most refreshes
+       recompute the exact values already on screen. Compare against
+       the last values written for this contract and touch the DOM
+       only for a field that actually changed: a steady board costs
+       zero writes, and a fresh renderContracts() row already carries
+       any unchanged value, so skipping it stays correct. */
+    const prev = contractRowCache[c.id] || {};
+    const next = { ready: ready, active: active };
+    const borderColor = ready ? 'rgba(74,222,128,.8)'
       : active ? 'rgba(250,204,21,.65)' : 'rgba(148,163,184,.3)';
+    if (prev.borderColor !== borderColor) row.style.borderColor = borderColor;
+    next.borderColor = borderColor;
     const statusEl = row.querySelector('.ds-contract-status');
     if (statusEl) {
-      statusEl.textContent =
+      const statusText =
         contractStatusText(c, done, active, available, progress);
+      if (prev.statusText !== statusText) statusEl.textContent = statusText;
+      next.statusText = statusText;
     }
     const fill = row.querySelector('.ds-contract-bar-fill');
     if (fill) {
-      fill.style.width = Math.round(progress / c.goalKg * 100) + '%';
-      fill.style.background = ready ? '#4ade80' : '#facc15';
+      const barWidth = Math.round(progress / c.goalKg * 100) + '%';
+      if (prev.barWidth !== barWidth) fill.style.width = barWidth;
+      next.barWidth = barWidth;
+      const barBackground = ready ? '#4ade80' : '#facc15';
+      if (prev.barBackground !== barBackground) {
+        fill.style.background = barBackground;
+      }
+      next.barBackground = barBackground;
     }
     const btn = row.querySelector('.ds-contract-btn');
     if (btn) {
-      btn.textContent = contractButtonText(c, done, active, available, ready);
-      btn.disabled = !(ready || available);
-      btn.style.background = contractButtonBackground(available, ready);
-      btn.style.cursor = ready || available ? 'pointer' : 'default';
+      const buttonText =
+        contractButtonText(c, done, active, available, ready);
+      if (prev.buttonText !== buttonText) btn.textContent = buttonText;
+      next.buttonText = buttonText;
+      const disabled = !(ready || available);
+      if (prev.disabled !== disabled) btn.disabled = disabled;
+      next.disabled = disabled;
+      const buttonBackground = contractButtonBackground(available, ready);
+      if (prev.buttonBackground !== buttonBackground) {
+        btn.style.background = buttonBackground;
+      }
+      next.buttonBackground = buttonBackground;
+      const cursor = ready || available ? 'pointer' : 'default';
+      if (prev.cursor !== cursor) btn.style.cursor = cursor;
+      next.cursor = cursor;
     }
+    contractRowCache[c.id] = next;
   });
 }
 function openContracts() {
