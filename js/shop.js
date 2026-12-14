@@ -139,13 +139,21 @@ const AUDIO_FILES = {
   thud:    ['audio/thud.mp3']
 };
 const VOLUME_KEY = 'desert-spoon-volume';
-function loadMasterVolume() {
+const MUSIC_VOLUME_KEY = 'desert-spoon-music-volume';
+function loadStoredVolume(key, fallback) {
   try {
-    const v = parseFloat(localStorage.getItem(VOLUME_KEY));
+    const v = parseFloat(localStorage.getItem(key));
     if (Number.isFinite(v)) return Math.min(1, Math.max(0, v));
   } catch (e) {}
-  return 0.8;
+  return fallback;
 }
+function loadMasterVolume() { return loadStoredVolume(VOLUME_KEY, 0.8); }
+// B4: the music/ambience channel (today the wind loop; the deferred
+// music track plugs into the same channel) has its own level, as a
+// fraction of WIND_VOLUME, so 1 = exactly the pre-B4 loudness. It sits
+// UNDER the master volume and mute: effective music loudness is
+// WIND_VOLUME * musicVolume * (muted ? 0 : masterVolume).
+function loadMusicVolume() { return loadStoredVolume(MUSIC_VOLUME_KEY, 1); }
 /* Wind is a single ambient loop, not a variant sound: one Howl, one
    volume, started once by startWind(). Mute and the master slider both
    flow through the global Howler volume in applyVolume(), like every
@@ -153,8 +161,22 @@ function loadMasterVolume() {
 const WIND_VOLUME = 0.22;
 const AudioSys = {
   ready: false, useHowler: false, howls: {}, lastVariant: {}, windStarted: false,
-  masterVolume: loadMasterVolume(), lastDigAt: -1000,
+  masterVolume: loadMasterVolume(), musicVolume: loadMusicVolume(),
+  // B4: music never starts before a real user gesture. startWind()
+  // refuses until noteUserInteraction() has run (first pointer/key/
+  // touch, wired below); a programmatic startGame() therefore stays
+  // silent until the player's first input, which then starts it.
+  userInteracted: false, windId: null, onVolumeChange: null,
+  lastDigAt: -1000,
+  noteUserInteraction() {
+    if (this.userInteracted) return;
+    this.userInteracted = true;
+    // Game already running (started without a gesture): this first
+    // input is the moment music may begin.
+    if (typeof started !== 'undefined' && started) this.startWind();
+  },
   init() {
+    if (this.ready) { this.applyVolume(); return; } // never duplicate Howls on re-start
     if (typeof window.Howl === 'function') {
       this.useHowler = true;
       for (const key of Object.keys(AUDIO_FILES)) {
@@ -167,7 +189,7 @@ const AudioSys = {
             src: AUDIO_FILES.wind,
             preload: true,
             loop: true,
-            volume: WIND_VOLUME,
+            volume: WIND_VOLUME * this.musicVolume,
             onloaderror: () => {},
             onplayerror: () => {}
           })];
@@ -204,15 +226,32 @@ const AudioSys = {
     this.masterVolume = Math.min(1, Math.max(0, n));
     try { localStorage.setItem(VOLUME_KEY, String(this.masterVolume)); } catch (e) {}
     this.applyVolume();
+    if (typeof this.onVolumeChange === 'function') this.onVolumeChange('volume');
     return this.masterVolume;
+  },
+  // Music level only: never un-mutes and never touches SFX. Applies
+  // live to the running loop and persists like the master level.
+  setMusicVolume(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return this.musicVolume;
+    this.musicVolume = Math.min(1, Math.max(0, n));
+    try { localStorage.setItem(MUSIC_VOLUME_KEY, String(this.musicVolume)); } catch (e) {}
+    const list = this.howls.wind;
+    if (this.windStarted && list && list[0]) {
+      try { list[0].volume(WIND_VOLUME * this.musicVolume, this.windId); } catch (e) {}
+    }
+    if (typeof this.onVolumeChange === 'function') this.onVolumeChange('musicVolume');
+    return this.musicVolume;
   },
   startWind() {
     if (!this.useHowler || this.windStarted || state.muted) return;
+    if (!this.userInteracted) return; // B4: no music before a user gesture
     const list = this.howls.wind;
     if (list && list[0]) {
       try {
         const id = list[0].play();
-        list[0].fade(0, WIND_VOLUME, 1500, id); // gentle fade-in, once
+        this.windId = id;
+        list[0].fade(0, WIND_VOLUME * this.musicVolume, 1500, id); // gentle fade-in, once
         this.windStarted = true;
       } catch (e) {}
     }
@@ -341,7 +380,9 @@ const AudioSys = {
     setTimeout(() => this.play('thud', 0.10 + 0.22 * weight, { semitones: -4 }), 30);
   },
   state() {
-    const out = { useHowler: this.useHowler, ready: this.ready, masterVolume: this.masterVolume, muted: !!state.muted };
+    const out = { useHowler: this.useHowler, ready: this.ready, masterVolume: this.masterVolume,
+      musicVolume: this.musicVolume, windStarted: this.windStarted,
+      userInteracted: this.userInteracted, muted: !!state.muted };
     for (const k of Object.keys(AUDIO_FILES)) {
       const list = this.howls[k];
       if (!this.useHowler) { out[k] = 'synth-fallback'; continue; }
@@ -385,6 +426,17 @@ const sfx = {
   }
 };
 
+
+/* B4: the first real gesture unlocks music. Capture phase so the
+   flag is set before the PLAY/CONTINUE click handler runs startGame()
+   (pointerdown precedes click), and passive so input is never delayed.
+   Later gestures are no-ops inside noteUserInteraction(). */
+if (typeof document !== 'undefined' && document.addEventListener) {
+  for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
+    document.addEventListener(ev, () => AudioSys.noteUserInteraction(),
+      { capture: true, passive: true });
+  }
+}
 
 /* ---------------- Shop ----------------
    Supply terminal panel (docs/ART-DIRECTION.md section 4.11): three
@@ -607,7 +659,10 @@ function closeShop() {
 }
 $('shop-close').addEventListener('click', closeShop);
 
-/* ---------------- Mute ---------------- */
+/* ---------------- Mute ----------------
+   B4: no HUD sound widgets — the volume slider and SOUND button left
+   the play screen; sound/music/mute are controlled from Settings only.
+   toggleMute() stays for the M key (core.js) and the Settings panel. */
 function toggleMute() {
   state.muted = !state.muted;
   AudioSys.applyMute();
@@ -616,39 +671,8 @@ function toggleMute() {
   saveSoon();
 }
 function updateMuteBtn() {
-  const b = $('mute-btn');
-  if (b) b.textContent = state.muted ? 'SOUND: OFF' : 'SOUND: ON';
+  // Name kept for core.js callers; there is no HUD button any more, so
+  // this just keeps the Settings mute checkbox in step (e.g. M key).
+  const m = $('settings-mute');
+  if (m) m.checked = !!state.muted;
 }
-$('mute-btn').addEventListener('click', () => { toggleMute(); });
-
-/* Master volume slider, built here so index.html stays untouched.
-   Sits just above the mute button; dragging it also un-mutes, and the
-   chosen level survives reloads via VOLUME_KEY. */
-(function buildVolumeControl() {
-  const muteBtn = $('mute-btn');
-  if (!muteBtn || $('volume-wrap')) return;
-  const wrap = document.createElement('div');
-  wrap.id = 'volume-wrap';
-  wrap.style.cssText = 'position:absolute;right:12px;bottom:58px;display:flex;align-items:center;gap:8px;' +
-    'background:rgba(30,41,59,.88);border:1px solid rgba(148,163,184,.45);border-radius:10px;' +
-    'padding:7px 10px;pointer-events:auto;color:#e2e8f0;font:600 11px system-ui,sans-serif;letter-spacing:.06em;';
-  const label = document.createElement('label');
-  label.htmlFor = 'volume-slider';
-  label.textContent = 'VOLUME';
-  const slider = document.createElement('input');
-  slider.id = 'volume-slider';
-  slider.type = 'range';
-  slider.min = '0'; slider.max = '100'; slider.step = '1';
-  slider.value = String(Math.round(AudioSys.masterVolume * 100));
-  slider.style.cssText = 'width:110px;accent-color:#f59e0b;cursor:pointer;';
-  slider.setAttribute('aria-label', 'Master volume');
-  slider.addEventListener('input', () => {
-    AudioSys.setVolume(Number(slider.value) / 100);
-    if (state.muted && AudioSys.masterVolume > 0) toggleMute();
-  });
-  // Keep game keys (WASD/M) from firing while the slider has focus.
-  slider.addEventListener('keydown', e => e.stopPropagation());
-  wrap.appendChild(label);
-  wrap.appendChild(slider);
-  muteBtn.parentNode.appendChild(wrap);
-})();
