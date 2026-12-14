@@ -1,8 +1,12 @@
 /* Desert Spoon — settings & accessibility (Dave).
    Look sensitivity, sound (master volume + mute) and graphics quality
    (low / medium / high), applied immediately and persisted across
-   reloads. Sensitivity and quality live under their own localStorage
-   key; volume reuses shop.js's existing key through AudioSys.setVolume
+   reloads. Sensitivity and quality persist through SaveStore (save.js)
+   under their own key, like every other save — game code never touches
+   the storage backend directly, so the CrazyGames Data module swap
+   covers settings too. SaveStore is async, so the panel starts on the
+   defaults below and the stored values land a tick later. Volume
+   reuses shop.js's existing key through AudioSys.setVolume
    and mute reuses state.muted through toggleMute(), so the main save
    format is untouched and the HUD volume slider / SOUND button can
    never disagree with this panel.
@@ -12,7 +16,7 @@
    once. core.js reads window.GameSettings.sensitivity in applyLook(). */
 'use strict';
 
-const SETTINGS_KEY = 'desert-spoon-settings-v1';
+const SETTINGS_KEY = 'settings.v1'; // SaveStore adds its own prefix
 const QUALITY_PRESETS = {
   // pixelRatio cap, shadow map size (0 = shadows off), bloom on/off.
   // High matches the previous fixed behaviour on desktop; bloom stays
@@ -22,37 +26,57 @@ const QUALITY_PRESETS = {
   high:   { pixelRatio: 2,   shadow: 2048, bloom: true }
 };
 
-function loadSettings() {
+function defaultSettings() {
   // Default preserves the previous fixed behaviour: high on desktop,
   // medium (1024 shadow map) on touch / small screens, matching the
   // isMobile shadow choice initScene() used to make on its own.
   const smallScreen = (typeof isTouch !== 'undefined' && isTouch) || window.innerWidth < 820;
-  const out = { sensitivity: 1, quality: smallScreen ? 'medium' : 'high' };
-  try {
-    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
-    if (raw && typeof raw === 'object') {
-      const s = Number(raw.sensitivity);
-      if (Number.isFinite(s)) out.sensitivity = Math.min(2.5, Math.max(0.3, s));
-      if (Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, raw.quality)) {
-        out.quality = raw.quality;
-      }
-    }
-  } catch (e) { /* storage unavailable or corrupt: defaults */ }
-  return out;
+  return { sensitivity: 1, quality: smallScreen ? 'medium' : 'high' };
 }
 
-const GameSettings = loadSettings();
+const GameSettings = defaultSettings();
+// Fields the player changed before the async load landed: the stored
+// value must not overwrite a change made this session.
+const settingsChanged = { sensitivity: false, quality: false };
+let settingsLoaded = false; // no persist before the load lands (see below)
 let settingsPanel = null;
 let settingsOpen = false;
 let settingsResumeOnClose = false; // opened mid-game: unpause + relock on close
 
 function persistSettings() {
+  // Before the async load lands, a write would clobber the stored copy
+  // with defaults in the untouched field; loadSettings persists the
+  // merged pair instead. Fire and forget after that: settings already
+  // apply this session even if the backend write fails.
+  if (!settingsLoaded) return;
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+    Promise.resolve(SaveStore.set(SETTINGS_KEY, JSON.stringify({
       sensitivity: GameSettings.sensitivity,
       quality: GameSettings.quality
-    }));
+    }))).catch(() => {});
   } catch (e) { /* storage unavailable: settings still apply this session */ }
+}
+
+async function loadSettings() {
+  try {
+    const raw = JSON.parse((await SaveStore.get(SETTINGS_KEY)) || 'null');
+    if (raw && typeof raw === 'object') {
+      const s = Number(raw.sensitivity);
+      if (!settingsChanged.sensitivity && Number.isFinite(s)) {
+        GameSettings.sensitivity = Math.min(2.5, Math.max(0.3, s));
+      }
+      if (!settingsChanged.quality &&
+          Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, raw.quality)) {
+        GameSettings.quality = raw.quality;
+      }
+    }
+  } catch (e) { /* storage unavailable or corrupt: defaults */ }
+  settingsLoaded = true;
+  applyGraphicsQuality();
+  syncSettingsUI();
+  // Persist any change made before the load landed, now merged with
+  // the stored value of the untouched field.
+  if (settingsChanged.sensitivity || settingsChanged.quality) persistSettings();
 }
 
 /* Apply the quality preset to the live renderer. Safe before the scene
@@ -83,6 +107,7 @@ function setSensitivity(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return GameSettings.sensitivity;
   GameSettings.sensitivity = Math.min(2.5, Math.max(0.3, n));
+  settingsChanged.sensitivity = true;
   persistSettings();
   return GameSettings.sensitivity;
 }
@@ -90,6 +115,7 @@ function setSensitivity(v) {
 function setQuality(q) {
   if (!Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, q)) return GameSettings.quality;
   GameSettings.quality = q;
+  settingsChanged.quality = true;
   persistSettings();
   applyGraphicsQuality();
   return GameSettings.quality;
@@ -246,4 +272,5 @@ window.GameSettings = {
 };
 
 buildSettingsUI();
-applyGraphicsQuality();
+applyGraphicsQuality(); // defaults now; loadSettings re-applies stored quality
+loadSettings();
