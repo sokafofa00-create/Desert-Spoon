@@ -610,22 +610,35 @@ function miniTool(id) {
   const silver = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8 });
   const green = std({ color: 0x22c55e, roughness: 0.5 });
   const wood = std({ color: 0x8a5f36, roughness: 0.85 });
+  const sandMat = std({ color: 0xe8b977, roughness: 0.95 });
   if (id === 'spoon') {
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.85, 8), silver);
-    h.position.y = 0.42; g.add(h);
-    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), silver);
-    bowl.scale.set(1, 0.45, 1.35); bowl.position.y = 0.95; g.add(bowl);
+    // B3: a spoon, not a lollipop — flat handle, open concave bowl with a
+    // rolled rim, heaped with sand so the shelf model reads at a glance.
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.045, 0.85, 10), silver);
+    h.scale.z = 0.38; h.position.y = 0.42; g.add(h);
+    const shellMat = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide });
+    const bowl = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 20, 12, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48), shellMat);
+    bowl.scale.set(1, 0.62, 1.42); bowl.position.y = 1.02; g.add(bowl);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.012, 8, 28), silver);
+    rim.rotation.x = Math.PI / 2; rim.scale.set(1, 1.42, 1); rim.position.y = 1.015; g.add(rim);
+    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 9), sandMat);
+    heap.scale.set(1, 0.5, 1.35); heap.position.y = 1.03; g.add(heap);
   } else if (id === 'trowel') {
     const h = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 8), green);
     h.position.y = 0.25; g.add(h);
     const blade = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.55, 4), silver);
     blade.scale.z = 0.35; blade.position.y = 0.78; g.add(blade);
+    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 9), sandMat);
+    heap.scale.set(0.95, 1.7, 0.5); heap.position.set(0, 0.76, 0.05); g.add(heap);
   } else { // shovel
     const h = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.95, 8), wood);
     h.position.y = 0.48; g.add(h);
     const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.24, 0.5, 4),
       std({ color: 0x16a34a, roughness: 0.5 }));
     blade.scale.z = 0.45; blade.position.y = 1.18; g.add(blade);
+    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 9), sandMat);
+    heap.scale.set(1.1, 1.6, 0.5); heap.position.set(0, 1.16, 0.07); g.add(heap);
   }
   return g;
 }
@@ -2793,24 +2806,46 @@ function initScene() {
 }
 
 
-/* ---- floating tool (NO hand — the reference shows only the tool) ---- */
+/* ---- floating tool (NO hand — the reference shows only the tool) ----
+   B3: the spoon must read as a spoon (flat handle, open concave bowl with a
+   rolled rim — not a solid egg on a stick) and every tool must look full of
+   sand: the heap sits in the bowl / on the blade, sized to that tool, and
+   grows with the load (driven from animate() in core.js via baseScale).
+   The model comes from the catalog (TOOLS[].model), so the Golden Spoon is
+   a spoon too, and the scale from TOOLS[].modelScale. */
 function buildHandTool() {
   if (handTool) { camera.remove(handTool); }
   handTool = new THREE.Group();
-  const silver = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8 });
-  const white = std({ color: 0xf5f5f5, roughness: 0.4, metalness: 0.1 });
+  const tool = (typeof TOOLS !== 'undefined' && TOOLS[state.tool]) || null;
+  const model = (tool && tool.model) || state.tool;
+  const golden = state.tool === 'goldenSpoon';
+  const silver = std({ color: golden ? 0xf2c14e : 0xdfe3e8, roughness: 0.28, metalness: 0.85 });
   const steel = std({ color: 0xc0c8d0, roughness: 0.3, metalness: 0.8 });
   const green = std({ color: 0x22c55e, roughness: 0.5, metalness: 0.1 });
   const darkGreen = std({ color: 0x16a34a, roughness: 0.5, metalness: 0.1 });
-  if (state.tool === 'spoon') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.55, 8), white);
-    handle.position.y = -0.06; handTool.add(handle);
-    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), silver);
-    bowl.scale.set(1, 0.42, 1.35); bowl.position.y = 0.27; handTool.add(bowl);
-    // neck connecting handle to bowl
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.08, 8), silver);
-    neck.position.y = 0.22; handTool.add(neck);
-  } else if (state.tool === 'trowel') {
+  // where the sand heap sits and its full-load shape, per model
+  let moundPos = [0, 0.30, 0.005], moundBase = [1, 0.52, 1.38];
+  if (model === 'spoon') {
+    // flat, slightly tapered handle with a rounded end, like cutlery
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.023, 0.52, 10), silver);
+    handle.scale.z = 0.38; handle.position.y = -0.07; handTool.add(handle);
+    const end = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), silver);
+    end.scale.set(1, 1.3, 0.38); end.position.y = -0.33; handTool.add(end);
+    // flared neck where the handle widens into the bowl
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.015, 0.1, 10), silver);
+    neck.scale.z = 0.42; neck.position.y = 0.21; handTool.add(neck);
+    // open concave bowl: the lower shell of an ellipsoid, seen from inside
+    // and out, with a rolled rim so the opening catches the light
+    const shellMat = std({ color: golden ? 0xf2c14e : 0xdfe3e8, roughness: 0.28,
+      metalness: 0.85, side: THREE.DoubleSide });
+    const bowl = new THREE.Mesh(
+      new THREE.SphereGeometry(0.082, 22, 12, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48),
+      shellMat);
+    bowl.scale.set(1, 0.62, 1.42); bowl.position.y = 0.315; handTool.add(bowl);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.006, 8, 32), silver);
+    rim.rotation.x = Math.PI / 2; rim.scale.set(1, 1.42, 1);
+    rim.position.y = 0.312; handTool.add(rim);
+  } else if (model === 'trowel') {
     // one connected tool: grip -> handle -> ferrule -> flat blade, all on one axis
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.5, 8), green);
     handle.position.y = -0.08; handTool.add(handle);
@@ -2818,9 +2853,16 @@ function buildHandTool() {
     grip.position.y = -0.3; handTool.add(grip);
     const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.07, 8), steel);
     ferrule.position.y = 0.19; handTool.add(ferrule);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.018), steel);
-    blade.position.set(0, 0.35, 0); blade.rotation.x = -0.12; handTool.add(blade);
-  } else { // shovel
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.27, 0.016), steel);
+    blade.position.set(0, 0.36, 0); blade.rotation.x = -0.12; handTool.add(blade);
+    // raised side lips turn the flat blade into a scoop that can hold sand
+    for (const sx of [-1, 1]) {
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.26, 0.045), steel);
+      lip.position.set(sx * 0.055, 0.36, 0.018); lip.rotation.x = -0.12;
+      lip.rotation.z = sx * 0.18; handTool.add(lip);
+    }
+    moundPos = [0, 0.37, 0.028]; moundBase = [0.8, 1.9, 0.45];
+  } else { // shovel and every later scoop model
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.55, 8), green);
     handle.position.y = -0.05; handTool.add(handle);
     const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.08, 8), steel);
@@ -2829,17 +2871,36 @@ function buildHandTool() {
     blade.scale.set(1, 1, 0.45); blade.position.y = 0.42; blade.rotation.x = -0.1; handTool.add(blade);
     const edge = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.02, 0.05), steel);
     edge.position.set(0, 0.28, 0.03); edge.rotation.x = -0.1; handTool.add(edge);
+    // side walls so the blade reads as a scoop brimming with sand
+    for (const sx of [-1, 1]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.28, 0.06), darkGreen);
+      wall.position.set(sx * 0.075, 0.42, 0.02); wall.rotation.x = -0.1;
+      wall.rotation.z = sx * 0.22; handTool.add(wall);
+    }
+    moundPos = [0, 0.43, 0.035]; moundBase = [1.18, 1.95, 0.52];
   }
-  sandMound = new THREE.Mesh(
-    new THREE.SphereGeometry(0.06, 10, 8),
-    std({ color: 0xe8c37a, roughness: 0.95 })
-  );
-  sandMound.scale.set(1, 0.45, 1.25);
-  sandMound.position.set(0, 0.29, 0.01);
+  // the sand itself: a two-tone heap (lit top over a shadowed base, the
+  // ART-DIRECTION 4.8 colours) with a few grain bumps, proud of the rim
+  sandMound = new THREE.Group();
+  const heapBase = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
+    std({ color: 0xc99a5e, roughness: 0.95 }));
+  sandMound.add(heapBase);
+  const heapTop = new THREE.Mesh(new THREE.SphereGeometry(0.047, 12, 9),
+    std({ color: 0xe8b977, roughness: 0.95 }));
+  heapTop.position.set(0, 0.028, 0.004); heapTop.scale.set(0.92, 0.72, 0.92);
+  sandMound.add(heapTop);
+  const grainMat = std({ color: 0xf2cd8a, roughness: 0.95 });
+  for (const [gx, gy, gz, gr] of [[-0.03, 0.045, 0.02, 0.014], [0.026, 0.052, -0.014, 0.012],
+                                  [0.004, 0.062, 0.026, 0.011]]) {
+    const grain = new THREE.Mesh(new THREE.SphereGeometry(gr, 8, 6), grainMat);
+    grain.position.set(gx, gy, gz); sandMound.add(grain);
+  }
+  sandMound.userData.baseScale = moundBase;
+  sandMound.position.set(moundPos[0], moundPos[1], moundPos[2]);
   sandMound.visible = false;
   handTool.add(sandMound);
   handTool.position.set(0.38, -0.36, -0.62);
   handTool.rotation.set(0.35, 0, -0.25);
-  handTool.scale.setScalar(0.78);
+  handTool.scale.setScalar((tool && tool.modelScale) || 0.78);
   camera.add(handTool);
 }

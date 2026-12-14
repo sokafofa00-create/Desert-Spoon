@@ -1253,12 +1253,18 @@ function animate() {
     handTool.position.set(0.38, -0.36 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) + pour * 0.1, -0.62 - dip * 0.04 - swingDip * 0.05 - pour * 0.08);
     handTool.rotation.set(0.45 + dip * 0.3 + swingDip * 0.4 + pour * 0.85, 0, -0.35 - pour * 0.3);
     const squash = 1 - 0.1 * swingDip;
-    handTool.scale.set(0.78, 0.78 * squash, 0.78);
+    // B3: the catalog scale per tool (was pinned to the spoon's 0.78, so
+    // every later tool rendered spoon-sized); squash rides on top of it
+    const toolScale = (TOOLS[state.tool] && TOOLS[state.tool].modelScale) || 0.78;
+    handTool.scale.set(toolScale, toolScale * squash, toolScale);
     if (sandMound) {
       const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
       sandMound.visible = fill > 0.02;
       const ms = 0.4 + fill * 0.75;
-      sandMound.scale.set(ms, 0.45 * ms + 0.1, ms * 1.25);
+      // heap shape is per model (spoon bowl vs trowel/shovel blade);
+      // it grows with the load and drains with the pour via displayLoadKg
+      const b = sandMound.userData.baseScale || [1, 0.45, 1.25];
+      sandMound.scale.set(b[0] * ms, b[1] * (0.55 + fill * 0.65), b[2] * ms);
     }
   }
 
