@@ -41,10 +41,10 @@ const TOOLS = {
      so no tier is ever visible-but-ungated on the live build). */
   yardScraper:{ id: 'yardScraper',name: 'Yard Scraper',     icon: 'rake',     model: 'shovel', modelScale: 1.25, rate: 12.2, radius: 2.8, reach: 6.8, price: 2600,  area: 'yard',     special: 'wide',     desc: 'A wide blade for the last yard mounds. 12.2 kg/s, radius 2.8 m.' },
   channelCutter:{ id: 'channelCutter', name: 'Channel Cutter', icon: 'spade', model: 'shovel', modelScale: 1.28, rate: 13.4, radius: 2.0, reach: 7.4, price: 4600,  area: 'wadi',     special: 'deep',     desc: 'A narrow shaft for wadi walls. 13.4 kg/s, reach 7.4 m.' },
-  crustBreaker:{ id: 'crustBreaker', name: 'Crust Breaker', icon: 'scoop',   model: 'shovel', modelScale: 1.32, rate: 14.8, radius: 3.6, reach: 7.6, price: 7000,  area: 'saltpan',  special: 'wide',     desc: 'Cracks a whole salt ridge face at once. 14.8 kg/s, radius 3.6 m.' },
-  beltScoop:  { id: 'beltScoop',  name: 'Belt Scoop',       icon: 'shovel',   model: 'shovel', modelScale: 1.35, rate: 16.2, radius: 4.2, reach: 7.6, price: 10000, area: 'saltpan',  special: 'wide',     desc: 'The widest bowl on the pan. 16.2 kg/s, radius 4.2 m.' },
-  shardHook:  { id: 'shardHook',  name: 'Shard Hook',       icon: 'spade',    model: 'shovel', modelScale: 1.38, rate: 17.6, radius: 2.0, reach: 9.0, price: 13000, area: 'glassflat',special: 'deep',     desc: 'Works glass slots from the rim. 17.6 kg/s, reach 9.0 m.' },
-  kilnScoop:  { id: 'kilnScoop',  name: 'Kiln Scoop',       icon: 'scoop',    model: 'shovel', modelScale: 1.4,  rate: 19.2, radius: 2.4, reach: 9.8, price: 16000, area: 'glassflat',special: 'heavy',    desc: 'The last word in scoops. 19.2 kg/s, reach 9.8 m.' }
+  crustBreaker:{ id: 'crustBreaker', name: 'Crust Breaker', icon: 'scoop',   model: 'shovel', modelScale: 1.32, rate: 14.8, radius: 3.6, reach: 7.6, price: 9000,  area: 'saltpan',  special: 'wide',     desc: 'Cracks a whole salt ridge face at once. 14.8 kg/s, radius 3.6 m.' },
+  beltScoop:  { id: 'beltScoop',  name: 'Belt Scoop',       icon: 'shovel',   model: 'shovel', modelScale: 1.35, rate: 16.2, radius: 4.2, reach: 7.6, price: 13000, area: 'saltpan',  special: 'wide',     desc: 'The widest bowl on the pan. 16.2 kg/s, radius 4.2 m.' },
+  shardHook:  { id: 'shardHook',  name: 'Shard Hook',       icon: 'spade',    model: 'shovel', modelScale: 1.38, rate: 17.6, radius: 2.0, reach: 9.0, price: 14000, area: 'glassflat',special: 'deep',     desc: 'Works glass slots from the rim. 17.6 kg/s, reach 9.0 m.' },
+  kilnScoop:  { id: 'kilnScoop',  name: 'Kiln Scoop',       icon: 'scoop',    model: 'shovel', modelScale: 1.4,  rate: 19.2, radius: 2.4, reach: 9.8, price: 16500, area: 'glassflat',special: 'heavy',    desc: 'The last word in scoops. 19.2 kg/s, reach 9.8 m.' }
 };
 const BAGS = {
   spoonful:   { id: 'spoonful',   name: 'Spoonful',        icon: 'spoon', capacity: 0.5, price: 0,    special: 'starter', desc: 'Holds one scoop. 0.5 kg.' },
@@ -58,8 +58,8 @@ const BAGS = {
   barrow:     { id: 'barrow',     name: 'Two-Wheel Barrow',icon: 'cart',  capacity: 270, price: 1900,  area: 'yard',     special: 'heavy',   desc: 'Two wheels, fewer trips. 270 kg.' },
   framePack:  { id: 'framePack',  name: 'Frame Pack',      icon: 'pack',  capacity: 320, price: 3800,  area: 'wadi',     special: 'heavy',   desc: 'A rigid frame for wadi hauls. 320 kg.' },
   haulFrame:  { id: 'haulFrame',  name: 'Haul Frame',      icon: 'pack',  capacity: 380, price: 6000,  area: 'wadi',     special: 'heavy',   desc: 'Carry a channel wall in one trip. 380 kg.' },
-  weighBin:   { id: 'weighBin',   name: 'Weighbridge Bin', icon: 'cart',  capacity: 440, price: 8500,  area: 'saltpan',  special: 'heavy',   desc: 'Built for salt by the binful. 440 kg.' },
-  furnaceBin: { id: 'furnaceBin', name: 'Furnace Bin',     icon: 'sack',  capacity: 510, price: 14500, area: 'glassflat',special: 'heavy',   desc: 'Glass sand, half a tonne at a time. 510 kg.' },
+  weighBin:   { id: 'weighBin',   name: 'Weighbridge Bin', icon: 'cart',  capacity: 440, price: 11000,  area: 'saltpan',  special: 'heavy',   desc: 'Built for salt by the binful. 440 kg.' },
+  furnaceBin: { id: 'furnaceBin', name: 'Furnace Bin',     icon: 'sack',  capacity: 510, price: 15000, area: 'glassflat',special: 'heavy',   desc: 'Glass sand, half a tonne at a time. 510 kg.' },
   slagCart:   { id: 'slagCart',   name: 'Slag Cart',       icon: 'cart',  capacity: 590, price: 18000, area: 'glassflat',special: 'heavy',   desc: 'The biggest cart on the flats. 590 kg.' }
 };
 /* Previous tier in catalog order, or null for the starter tier. */
