@@ -46,11 +46,6 @@
   #xp-text { font-size:11px; color:#e2e8f0; margin-top:3px; font-weight:700; }
   #tool-line { font-size:13px; color:#ffd94d; margin-top:7px; font-weight:700; }
   #next-goal { font-size:12px; color:#a5f3fc; margin-top:5px; font-weight:700; }
-  #mute-btn { position:absolute; right:calc(12px + var(--safe-right)); bottom:calc(16px + var(--safe-bottom)); pointer-events:auto; background:rgba(30,41,59,.88);
-    border:1px solid rgba(255,255,255,.25); color:#fff; font-size:11px; font-weight:900; letter-spacing:1px;
-    border-radius:99px; padding:6px 12px; cursor:pointer; font-family:inherit; }
-  #mute-btn:hover { background:rgba(51,65,85,.95); }
-
   #hud-tr { position:absolute; top:calc(12px + var(--safe-top)); right:calc(12px + var(--safe-right)); text-align:right; min-width:200px; }
   #area-name { font-size:17px; font-weight:900; letter-spacing:2px; color:#fff; }
   #area-bar { height:9px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin:7px 0 5px; }
@@ -184,22 +179,11 @@
   #btn-shop { right:calc(22px + var(--safe-right)); bottom:calc(196px + var(--safe-bottom)); width:56px; height:56px; font-size:12px; display:none; }
   #btn-jump { right:calc(120px + var(--safe-right)); bottom:calc(150px + var(--safe-bottom)); width:62px; height:62px; font-size:12px; }
 
-  /* Volume slider (shop.js, inline right:12px/bottom:58px) and SKILLS
-     button (skills.js, inline left:12px/bottom:12px) carry inline
-     styles, so their safe-area offsets need !important. Values match
-     the inline ones, so nothing moves when the insets are 0. */
-  #volume-wrap { right:calc(12px + var(--safe-right)) !important; bottom:calc(58px + var(--safe-bottom)) !important; }
+  /* SKILLS button (skills.js, inline left:12px/bottom:12px) carries an
+     inline style, so its safe-area offset needs !important. Values match
+     the inline ones, so nothing moves when the insets are 0. Sound
+     controls live in Settings only (B4) — no HUD volume/SOUND widgets. */
   #skills-btn { left:calc(12px + var(--safe-left)) !important; bottom:calc(12px + var(--safe-bottom)) !important; }
-  /* Touch: sound controls leave the bottom-right corner (SELL/DIG live
-     there) and the top right (SHOP rises into them on short screens
-     with a top inset) for the empty strip at the top centre, between
-     the two HUD panels. Volume first, SOUND below it, both centred;
-     the toast stack starts at 88px, below both. */
-  body.touch #volume-wrap { top:calc(12px + var(--safe-top)) !important;
-    left:50% !important; right:auto !important; bottom:auto !important;
-    transform:translateX(-50%); }
-  body.touch #mute-btn { top:calc(56px + var(--safe-top));
-    left:50%; right:auto; bottom:auto; transform:translateX(-50%); }
 
   /* Full-screen panels built in JS (skills.js / world.js contracts):
      safe-area padding only, so their cards stay clear of a notch. */
@@ -224,22 +208,12 @@
     #bag-kg { font-size:15px; }
     #bag-value { font-size:14px; }
     #prompt { bottom:calc(124px + var(--safe-bottom)); max-width:92vw; white-space:normal; text-align:center; font-size:14px; }
-    #mute-btn { right:calc(8px + var(--safe-right)); bottom:auto; top:calc(112px + var(--safe-top)); }
-    /* Volume slider (shop.js, inline right:12px/bottom:58px) and SKILLS
-       button (skills.js, inline left:12px/bottom:12px) both sat on the bag
-       slab at 390px wide. Lift both into the row above the bag slab
-       (bag top edge is ~69px from the bottom), SKILLS left, volume right,
-       and the prompt above them at 124px so nothing overlaps. !important
-       because both carry inline styles. */
-    #volume-wrap { right:calc(8px + var(--safe-right)) !important; bottom:calc(78px + var(--safe-bottom)) !important; }
-    #volume-slider { width:72px !important; }
+    /* SKILLS button (skills.js, inline left:12px/bottom:12px) sat on the
+       bag slab at 390px wide. Lift it into the row above the bag slab
+       (bag top edge is ~69px from the bottom), and the prompt above it
+       at 124px so nothing overlaps. !important because it carries an
+       inline style. */
     #skills-btn { left:calc(8px + var(--safe-left)) !important; bottom:calc(78px + var(--safe-bottom)) !important; }
-    /* Touch on a small screen: the top-centre strip is too narrow for
-       the slider between the two half-width panels, so hide it and
-       leave SOUND alone centred, below the panels (~119px) and above
-       the toast stack (158px). */
-    body.touch #volume-wrap { display:none !important; }
-    body.touch #mute-btn { top:calc(124px + var(--safe-top)); }
   }
 </style>
 </head>
@@ -281,7 +255,6 @@
     <div id="storm-chevron" aria-hidden="true"><svg width="30" height="16" viewBox="0 0 30 16"><polyline points="3,13 15,3 27,13" fill="none" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
   </div>
   <div id="floaters"></div>
-  <button id="mute-btn">SOUND: ON</button>
 </div>
 
 <!-- Touch controls -->

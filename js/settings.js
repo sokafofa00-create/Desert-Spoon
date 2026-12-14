@@ -1,15 +1,18 @@
 /* Desert Spoon — settings & accessibility (Dave).
-   Look sensitivity, sound (master volume + mute) and graphics quality
+   Look sensitivity, sound (master volume, music volume + mute) and graphics quality
    (low / medium / high), applied immediately and persisted across
    reloads. Sensitivity and quality persist through SaveStore (save.js)
    under their own key, like every other save — game code never touches
    the storage backend directly, so the CrazyGames Data module swap
    covers settings too. SaveStore is async, so the panel starts on the
-   defaults below and the stored values land a tick later. Volume
-   reuses shop.js's existing key through AudioSys.setVolume
-   and mute reuses state.muted through toggleMute(), so the main save
-   format is untouched and the HUD volume slider / SOUND button can
-   never disagree with this panel.
+   defaults below and the stored values land a tick later. Sound and
+   music volume persist here (settings.v1, via SaveStore) and apply
+   through AudioSys.setVolume / setMusicVolume; shop.js's localStorage
+   keys remain the pre-load cache and the migration source for players
+   from before B4. Mute reuses state.muted through toggleMute(), so the main save
+   format is untouched. This panel is the only sound control surface:
+   the HUD volume slider / SOUND button were removed from the play
+   screen (B4), leaving the M key as the only in-game mute shortcut.
    Loaded last (after skills.js, which calls boot()): boot() builds the
    scene synchronously before its first await, so renderer / sun /
    postFX already exist here and the saved quality can be applied at
@@ -37,7 +40,7 @@ function defaultSettings() {
 const GameSettings = defaultSettings();
 // Fields the player changed before the async load landed: the stored
 // value must not overwrite a change made this session.
-const settingsChanged = { sensitivity: false, quality: false };
+const settingsChanged = { sensitivity: false, quality: false, volume: false, musicVolume: false };
 let settingsLoaded = false; // no persist before the load lands (see below)
 let settingsPanel = null;
 let settingsOpen = false;
@@ -52,12 +55,15 @@ function persistSettings() {
   try {
     Promise.resolve(SaveStore.set(SETTINGS_KEY, JSON.stringify({
       sensitivity: GameSettings.sensitivity,
-      quality: GameSettings.quality
+      quality: GameSettings.quality,
+      volume: AudioSys.masterVolume,
+      musicVolume: AudioSys.musicVolume
     }))).catch(() => {});
   } catch (e) { /* storage unavailable: settings still apply this session */ }
 }
 
 async function loadSettings() {
+  let migrated = false; // stored settings predate B4 volume fields
   try {
     const raw = JSON.parse((await SaveStore.get(SETTINGS_KEY)) || 'null');
     if (raw && typeof raw === 'object') {
@@ -69,14 +75,27 @@ async function loadSettings() {
           Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, raw.quality)) {
         GameSettings.quality = raw.quality;
       }
-    }
+      // B4: stored volume wins over the localStorage cache; a missing
+      // field keeps the cached level (old players keep their volume)
+      // and is written back below so settings.v1 is complete.
+      const volumeChanged = settingsChanged.volume;
+      const musicChanged = settingsChanged.musicVolume;
+      if (raw.volume != null && Number.isFinite(Number(raw.volume))) {
+        if (!volumeChanged) AudioSys.setVolume(Number(raw.volume));
+      } else migrated = true;
+      if (raw.musicVolume != null && Number.isFinite(Number(raw.musicVolume))) {
+        if (!musicChanged) AudioSys.setMusicVolume(Number(raw.musicVolume));
+      } else migrated = true;
+    } else migrated = true;
   } catch (e) { /* storage unavailable or corrupt: defaults */ }
   settingsLoaded = true;
   applyGraphicsQuality();
   syncSettingsUI();
   // Persist any change made before the load landed, now merged with
-  // the stored value of the untouched field.
-  if (settingsChanged.sensitivity || settingsChanged.quality) persistSettings();
+  // the stored value of the untouched field; also complete a pre-B4
+  // settings record with the migrated volume levels.
+  if (migrated || settingsChanged.sensitivity || settingsChanged.quality ||
+      settingsChanged.volume || settingsChanged.musicVolume) persistSettings();
 }
 
 /* Apply the quality preset to the live renderer. Safe before the scene
@@ -121,6 +140,29 @@ function setQuality(q) {
   return GameSettings.quality;
 }
 
+function setVolumeSetting(v) {
+  const before = AudioSys.masterVolume;
+  const out = AudioSys.setVolume(v);
+  if (out !== before) settingsChanged.volume = true;
+  return out;
+}
+
+function setMusicVolumeSetting(v) {
+  const before = AudioSys.musicVolume;
+  const out = AudioSys.setMusicVolume(v);
+  if (out !== before) settingsChanged.musicVolume = true;
+  return out;
+}
+
+// Any volume change (HUD slider included) persists into settings.v1,
+// not only changes made inside this panel. persistSettings() itself
+// no-ops until the async load has landed.
+AudioSys.onVolumeChange = kind => {
+  if (kind === 'musicVolume') settingsChanged.musicVolume = true;
+  else settingsChanged.volume = true;
+  persistSettings();
+};
+
 /* ---- Panel (DOM built here, same pattern as skills.js / shop.js) ---- */
 function buildSettingsUI() {
   if (settingsPanel) return;
@@ -159,6 +201,13 @@ function buildSettingsUI() {
     '<output id="settings-volume-val" style="min-width:38px;text-align:right;font:700 12px system-ui,sans-serif;"></output>' +
     '</span></div>' +
     '<div style="' + row + '">' +
+    '<label for="settings-music-volume" style="' + label + '">MUSIC VOLUME</label>' +
+    '<span style="display:flex;align-items:center;gap:8px;">' +
+    '<input id="settings-music-volume" type="range" min="0" max="100" step="1" ' +
+    'style="width:140px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music volume">' +
+    '<output id="settings-music-volume-val" style="min-width:38px;text-align:right;font:700 12px system-ui,sans-serif;"></output>' +
+    '</span></div>' +
+    '<div style="' + row + '">' +
     '<label for="settings-mute" style="' + label + '">MUTE</label>' +
     '<input id="settings-mute" type="checkbox" style="width:20px;height:20px;accent-color:#f59e0b;cursor:pointer;" aria-label="Mute sound">' +
     '</div>' +
@@ -175,6 +224,7 @@ function buildSettingsUI() {
 
   const sens = $('settings-sensitivity'), sensVal = $('settings-sensitivity-val');
   const vol = $('settings-volume'), volVal = $('settings-volume-val');
+  const musicVol = $('settings-music-volume'), musicVolVal = $('settings-music-volume-val');
   const mute = $('settings-mute'), quality = $('settings-quality');
 
   sens.addEventListener('input', () => {
@@ -184,11 +234,14 @@ function buildSettingsUI() {
   vol.addEventListener('input', () => {
     AudioSys.setVolume(Number(vol.value) / 100);
     volVal.textContent = Math.round(AudioSys.masterVolume * 100) + '%';
-    // Keep the HUD slider in step, and dragging up from mute un-mutes,
-    // exactly like the HUD slider itself does.
-    const hudSlider = $('volume-slider');
-    if (hudSlider) hudSlider.value = String(Math.round(AudioSys.masterVolume * 100));
+    // Dragging up from mute un-mutes.
     if (state.muted && AudioSys.masterVolume > 0) { toggleMute(); mute.checked = false; }
+  });
+  musicVol.addEventListener('input', () => {
+    // Music level only: dragging it never un-mutes (mute is master)
+    // and never starts the loop before the game/a gesture does.
+    setMusicVolumeSetting(Number(musicVol.value) / 100);
+    musicVolVal.textContent = Math.round(AudioSys.musicVolume * 100) + '%';
   });
   mute.addEventListener('change', () => {
     if (!!state.muted !== mute.checked) toggleMute();
@@ -224,6 +277,11 @@ function syncSettingsUI() {
   const vol = $('settings-volume');
   vol.value = String(Math.round(AudioSys.masterVolume * 100));
   $('settings-volume-val').textContent = Math.round(AudioSys.masterVolume * 100) + '%';
+  const musicVol = $('settings-music-volume');
+  if (musicVol) {
+    musicVol.value = String(Math.round(AudioSys.musicVolume * 100));
+    $('settings-music-volume-val').textContent = Math.round(AudioSys.musicVolume * 100) + '%';
+  }
   $('settings-mute').checked = !!state.muted;
   $('settings-quality').value = GameSettings.quality;
 }
@@ -266,8 +324,11 @@ document.addEventListener('keydown', e => {
 window.GameSettings = {
   get sensitivity() { return GameSettings.sensitivity; },
   get quality() { return GameSettings.quality; },
+  get volume() { return AudioSys.masterVolume; },
+  get musicVolume() { return AudioSys.musicVolume; },
   get open() { return settingsOpen; },
   setSensitivity, setQuality, applyGraphicsQuality,
+  setVolume: setVolumeSetting, setMusicVolume: setMusicVolumeSetting,
   openSettings, closeSettings
 };
 
