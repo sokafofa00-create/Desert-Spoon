@@ -63,13 +63,16 @@ Verified against the code on `main`, not the plan:
   a backup copy, so a corrupt save does not black-screen the game. Play
   starts fresh; Continue restores money, level, gear, skills, contracts
   and the dug field.
+- **Settings and accessibility** (`js/settings.js`): look sensitivity,
+  sound volume/mute, and graphics quality (low / medium / high), applied
+  immediately and persisted across reloads.
 
 ## What is NOT in yet
 
 Honest list, so nobody demos a feature that does not exist:
 
-- No stages 3 and 4 — their spec is still to be written and reviewed
-  before any code.
+- No stages 3 and 4 in the build yet — their design spec is written
+  (`docs/STAGES-3-4.md`), but no code for them exists yet.
 - No catalog expansion or collectibles beyond the 8 tools / 7 bags and
   the buried treasures above.
 - No CrazyGames SDK integration: saves are localStorage only, there are
@@ -93,14 +96,16 @@ the plan disagree about what exists, this README describes the code.
 - `js/shop.js` — tool/bag catalog, shop UI, audio system.
 - `js/ui.js` — HUD and prompts.
 - `js/save.js` — `SaveStore` adapter, save validation and persistence.
-- `js/skills.js` — skill tree; loaded last, invokes `boot()`.
+- `js/skills.js` — skill tree; invokes `boot()`.
+- `js/settings.js` — settings and accessibility panel; loaded last,
+  after `js/skills.js`.
 - `vendor/` — Three.js and Howler.js, vendored on purpose (no CDN).
 - `audio/` — recorded sounds; see `audio/CREDITS.md`.
-- `docs/` — art direction and storm design documents.
+- `docs/` — art direction, storm design, and stages 3-4 spec documents.
 - `tests/` — automated tests, see below.
 
-Script order in `index.html` matters: the files share globals and
-`js/skills.js` boots the game after everything else has loaded.
+Script order in `index.html` matters: the files share globals,
+`js/skills.js` invokes `boot()`, and `js/settings.js` loads after it.
 
 ## Tests
 
