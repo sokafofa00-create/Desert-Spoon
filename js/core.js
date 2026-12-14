@@ -186,6 +186,10 @@ function stormDebugOverlay() {
    the shop never becomes a shelter (s.2). */
 function updateStormClock(dt) {
   if (!stormState.enabled || !started) return;
+  // B1: the pause screen (P / pointer-lock loss) freezes every timer,
+  // storm included, so resume continues from the same moment. Shop and
+  // skill menus keep the s.2 design below (a running storm is no shelter).
+  if (pauseScreenUp) return;
   const menuUp = shopOpen || paused || overlayOpen();
   if (!menuUp) stormState.playTime += dt;
   if (stormState.phase === 'calm') {
@@ -306,6 +310,7 @@ const DEFAULT_STATE = {
 };
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
 let started = false, paused = false, shopOpen = false;
+let pauseScreenUp = false, pausedAt = 0; // P / pause screen only (B1)
 let bootDone = false; // PLAY stays locked until boot() finishes loading the save
 let playStartTs = 0;
 // Phase 0: stage gate + save hygiene
@@ -577,8 +582,10 @@ function payGateFee() {
 /* ---------------- Player controller ---------------- */
 const player = {
   pos: new THREE.Vector3(0, 0, 14), yaw: 0, pitch: 0,
-  walkTime: 0, moving: false
+  walkTime: 0, moving: false,
+  jumpY: 0, vy: 0, grounded: true, jumpHeld: false // B1 jump: height above groundY, transient (never saved)
 };
+const JUMP_V = 4.4, JUMP_GRAV = 12.5; // apex ~0.74 m, airtime ~0.70 s
 const keys = {};
 let pointerLocked = false, hadLock = false;
 let lockFailed = false, lockHintShown = false;
@@ -612,7 +619,7 @@ let displayedMoney = 0;
 let scoopAcc = 0;
 
 function groundY(x, z) { return field ? field.height(x, z) : 0; }
-function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7; }
+function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7 + player.jumpY; }
 function applyLook(dx, dy) {
   // Look sensitivity from the settings panel (js/settings.js, loaded
   // last, so read it at call time; 1 = the original fixed rate).
@@ -672,6 +679,13 @@ document.addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
   if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
   if (e.repeat) return; // holding E must never repeat an interaction
+  // B1: P pauses and resumes. Handled before the paused guard so the
+  // same key resumes; never over the shop or a stage/confirm overlay.
+  if ((e.key === 'p' || e.key === 'P') && started && !shopOpen && !overlayOpen()) {
+    if (pauseScreenUp) resumeGame();
+    else if (!paused) showPause();
+    return;
+  }
   if (!started || paused) return; // no interaction before starting or while paused
   if (e.key === 'e' || e.key === 'E') {
     if (shopOpen) closeShop();
@@ -697,7 +711,8 @@ function initTouch() {
     '<div><span class="k">DIG</span> Hold <b>DIG</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>joystick</b> to move</div>' +
     '<div><span class="k">SELL</span> Walk to the yellow <b>Hopper</b> and tap <b>SELL</b> to sell sand by the kilo</div>' +
     '<div><span class="k">SHOP</span> At the blue <b>Supply Terminal</b> tap <b>SHOP</b> to buy better tools &amp; bags</div>' +
-    '<div><span class="k">LOOK</span> <b>Drag</b> on the screen to look around</div>';
+    '<div><span class="k">LOOK</span> <b>Drag</b> on the screen to look around</div>' +
+    '<div><span class="k">JUMP</span> Tap <b>JUMP</b> to hop</div>';
   if (note) note.innerHTML =
     'Touch controls ready &middot; Progress saves automatically &middot; v0.6 &mdash; Phase 2';
   const zone = $('stick-zone'), knob = $('stick-knob');
@@ -744,6 +759,10 @@ function initTouch() {
     }
   }, { passive: false });
   $('btn-shop').addEventListener('touchstart', e => { e.preventDefault(); openShop(); }, { passive: false });
+  // B1: touch jump rides the same keys[' '] the Space bar sets.
+  $('btn-jump').addEventListener('touchstart', e => { e.preventDefault(); keys[' '] = true; }, { passive: false });
+  $('btn-jump').addEventListener('touchend', e => { e.preventDefault(); keys[' '] = false; }, { passive: false });
+  $('btn-jump').addEventListener('touchcancel', () => { keys[' '] = false; });
 }
 function moveStick(t, zone, knob) {
   const r = zone.getBoundingClientRect();
@@ -1165,7 +1184,7 @@ function animate() {
     player.walkTime += dt * (sprint > 1 ? 11 : 8);
     // footsteps, surface-matched (sand vs asphalt)
     stepAcc += dt * (sprint > 1 ? 3.1 : 2.2);
-    if (stepAcc > 1) {
+    if (stepAcc > 1 && player.grounded) {
       stepAcc = 0;
       if (onLot(player.pos.x, player.pos.z)) sfx.stepHard(); else sfx.stepSand();
     }
@@ -1182,15 +1201,30 @@ function animate() {
       player.pos.z += (player.pos.z - c.z) / d * push;
     }
   }
-  // rectangular colliders: fence panels, buildings, closed gate span
+  // rectangular colliders: fence panels, buildings, closed gate span.
+  // B1: resolved at every jump height, so a hop can never clear the
+  // fence or a building — jumping is vertical only, on sand and asphalt.
   resolveBoxColliders();
   player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
   player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
-  const bob = player.moving ? Math.sin(player.walkTime) * 0.045 : 0;
+  // B1 jump (Space / touch JUMP): simple ballistic hop over groundY.
+  // Landing sets no shakeT and bob is grounded-only: no camera shake.
+  // Edge-triggered: holding Space (or touch JUMP) never re-jumps on
+  // landing; each hop needs a fresh press after releasing the key.
+  if (keys[' '] && !player.jumpHeld) {
+    player.jumpHeld = true;
+    if (player.grounded) { player.vy = JUMP_V; player.grounded = false; }
+  } else if (!keys[' ']) player.jumpHeld = false;
+  if (!player.grounded) {
+    player.vy -= JUMP_GRAV * dt;
+    player.jumpY += player.vy * dt;
+    if (player.jumpY <= 0) { player.jumpY = 0; player.vy = 0; player.grounded = true; }
+  }
+  const bob = (player.moving && player.grounded) ? Math.sin(player.walkTime) * 0.045 : 0;
   if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
   const shX = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
   const shY = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
-  camera.position.set(player.pos.x, groundY(player.pos.x, player.pos.z) + 1.7 + bob, player.pos.z);
+  camera.position.set(player.pos.x, groundY(player.pos.x, player.pos.z) + 1.7 + bob + player.jumpY, player.pos.z);
   camera.rotation.set(player.pitch + shY, player.yaw + shX, 0);
   // sun follows the player so the shadow frustum stays fitted
   if (sun) {
@@ -1335,6 +1369,8 @@ function animate() {
 function startGame() {
   if (!bootDone) return; // never start on DEFAULT_STATE before boot() loads the save
   started = true; paused = false;
+  pauseScreenUp = false; pausedAt = 0;
+  player.jumpY = 0; player.vy = 0; player.grounded = true; player.jumpHeld = false;
   playStartTs = Date.now();
   $('start-screen').classList.add('hidden');
   $('pause-screen').classList.add('hidden');
@@ -1348,14 +1384,21 @@ function startGame() {
   toast('Dig a sand pile — hold mouse to dig');
 }
 function showPause() {
-  if (!started || overlayOpen()) return;
+  if (!started || overlayOpen() || pauseScreenUp) return;
   paused = true;
+  pauseScreenUp = true;
+  pausedAt = Date.now();
   saveGame();
   $('pause-screen').classList.remove('hidden');
 }
 function resumeGame() {
   paused = false;
-  playStartTs = Date.now();
+  pauseScreenUp = false;
+  // B1: shift the play clock by the paused span so playSeconds (and the
+  // stage timer) resume from the paused moment; position, jump state
+  // and every dt timer were frozen by animate()'s paused return.
+  if (pausedAt) { playStartTs += Date.now() - pausedAt; pausedAt = 0; }
+  else playStartTs = Date.now();
   $('pause-screen').classList.add('hidden');
   AudioSys.startWind();
   lockPointer();
@@ -1433,6 +1476,9 @@ async function boot() {
       version: '0.6-phase2-hub',
       get state() { return state; },
       get started() { return started; },
+      get paused() { return paused; },
+      get jump() { return { y: player.jumpY, vy: player.vy, grounded: player.grounded }; },
+      togglePause: () => { if (pauseScreenUp) resumeGame(); else showPause(); },
       get isTouch() { return isTouch; },
       get pointerLocked() { return pointerLocked; },
       get dragging() { return dragging; },
