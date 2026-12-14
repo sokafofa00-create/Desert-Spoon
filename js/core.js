@@ -412,7 +412,7 @@ const STAGES = [
     name: 'DARK WADI',
     fieldGen: 4,
     sellPrice: 1.50, // darker wadi sand sells for more (wave-2 pacing, see ECONOMY)
-    totalSandKg: 19000,
+    totalSandKg: 24300, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
     spawn: { x: 0, z: 14 },
     layout: {
@@ -452,8 +452,8 @@ const STAGES = [
     name: 'SALT PAN',
     fieldGen: 5,
     sellPrice: 2.20,
-    totalSandKg: 14700,
-    entryFee: 12000,
+    totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
+    entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
     spawn: { x: 0, z: 14 },
     layout: {
@@ -483,8 +483,8 @@ const STAGES = [
     name: 'GLASS FLATS',
     fieldGen: 6,
     sellPrice: 3.00,
-    totalSandKg: 15700,
-    entryFee: 22000,
+    totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
+    entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
     spawn: { x: 0, z: 14 },
     layout: {
