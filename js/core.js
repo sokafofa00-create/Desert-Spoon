@@ -584,23 +584,24 @@ let pointerLocked = false, hadLock = false;
 let lockFailed = false, lockHintShown = false;
 let dragging = false, dragLastX = 0, dragLastY = 0;
 let digHeld = false;
-/* Touch detection: trust CgSdk.systemInfo.device.type when the
-   CrazyGames wrapper (js/cg.js) is present -- 'mobile'/'tablet' mean
-   touch, 'desktop' means no touch even on a touchscreen laptop where
-   ontouchstart lies. Without CgSdk (GitHub Pages) fall back to the
-   original pointer/ontouchstart check, unchanged. systemInfo may be a
-   plain object or a function returning one; anything unrecognised
-   falls through to the fallback instead of throwing. */
+/* Touch detection: the CgSdk condition is added in front of the two
+   original conditions, never instead of them. CgSdk.systemInfo.device
+   .type 'mobile'/'tablet' means touch; anything else (no CgSdk on
+   GitHub Pages, 'desktop', unrecognised, or a throw) falls through to
+   the original check unchanged -- pointer: coarse, or ontouchstart
+   with maxTouchPoints > 0 -- so a tablet reporting pointer: coarse
+   stays touch and Pages behaviour does not change at all. systemInfo
+   may be a plain object or a function returning one. */
 function detectTouch() {
+  let sdkTouch = false;
   try {
     const sdk = window.CgSdk;
     let info = sdk && sdk.systemInfo;
     if (typeof info === 'function') info = info.call(sdk);
     const type = info && info.device && info.device.type;
-    if (type === 'mobile' || type === 'tablet') return true;
-    if (type === 'desktop') return false;
+    sdkTouch = (type === 'mobile' || type === 'tablet');
   } catch (e) { /* fall through to the legacy check */ }
-  return !!((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+  return sdkTouch || !!((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
     (('ontouchstart' in window) && navigator.maxTouchPoints > 0));
 }
 let isTouch = detectTouch();
