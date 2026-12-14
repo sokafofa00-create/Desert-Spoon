@@ -306,6 +306,7 @@ const DEFAULT_STATE = {
 };
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
 let started = false, paused = false, shopOpen = false;
+let bootDone = false; // PLAY stays locked until boot() finishes loading the save
 let playStartTs = 0;
 // Phase 0: stage gate + save hygiene
 let gateOpen = false, gateAnim = 0, finalShown = false;
@@ -328,6 +329,18 @@ let cachedProgress = { pct: 0, removedKg: 0 };
 
 /* ---------------- DOM ---------------- */
 const $ = id => document.getElementById(id);
+/* Lock the start buttons from the moment core.js loads (the buttons are
+   already in the DOM: every script sits at the end of <body>), so a fast
+   click can never start the game on DEFAULT_STATE while boot() is still
+   awaiting the save. boot() unlocks them only on success; startGame()
+   also refuses to run before then, in case a click slips through. */
+function setStartButtonsLocked(locked) {
+  for (const id of ['play-btn', 'continue-btn']) {
+    const btn = $(id);
+    if (btn) btn.disabled = locked;
+  }
+}
+setStartButtonsLocked(true);
 const canvas = $('game-canvas');
 const hud = $('hud'), promptEl = $('prompt'), toastsEl = $('toasts');
 const crosshair = $('crosshair');
@@ -571,8 +584,27 @@ let pointerLocked = false, hadLock = false;
 let lockFailed = false, lockHintShown = false;
 let dragging = false, dragLastX = 0, dragLastY = 0;
 let digHeld = false;
-let isTouch = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-  (('ontouchstart' in window) && navigator.maxTouchPoints > 0);
+/* Touch detection: the CgSdk condition is added in front of the two
+   original conditions, never instead of them. CgSdk.systemInfo.device
+   .type 'mobile'/'tablet' means touch; anything else (no CgSdk on
+   GitHub Pages, 'desktop', unrecognised, or a throw) falls through to
+   the original check unchanged -- pointer: coarse, or ontouchstart
+   with maxTouchPoints > 0 -- so a tablet reporting pointer: coarse
+   stays touch and Pages behaviour does not change at all. systemInfo
+   may be a plain object or a function returning one. */
+function detectTouch() {
+  let sdkTouch = false;
+  try {
+    const sdk = window.CgSdk;
+    let info = sdk && sdk.systemInfo;
+    if (typeof info === 'function') info = info.call(sdk);
+    const type = info && info.device && info.device.type;
+    sdkTouch = (type === 'mobile' || type === 'tablet');
+  } catch (e) { /* fall through to the legacy check */ }
+  return sdkTouch || !!((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+    (('ontouchstart' in window) && navigator.maxTouchPoints > 0));
+}
+let isTouch = detectTouch();
 let swing = 1; // tool swing progress 0..1 (1 = at rest)
 let shakeT = 0;
 let stepAcc = 0;
@@ -1301,6 +1333,7 @@ function animate() {
 
 /* ---------------- Flow: start / pause ---------------- */
 function startGame() {
+  if (!bootDone) return; // never start on DEFAULT_STATE before boot() loads the save
   started = true; paused = false;
   playStartTs = Date.now();
   $('start-screen').classList.add('hidden');
@@ -1363,6 +1396,8 @@ async function wipeSaveAndReset() {
 
 /* ---------------- Boot ---------------- */
 async function boot() {
+  bootDone = false;
+  setStartButtonsLocked(true);
   try {
     currentStage = STAGES[0];
     GATE = { x: currentStage.gate.x, z: currentStage.gate.z, half: currentStage.gate.half };
@@ -1372,6 +1407,7 @@ async function boot() {
     kgPerM3 = currentStage.totalSandKg / field.plotStart;
     initScene();
     updateGateSign();
+    isTouch = detectTouch(); // re-read now CgSdk (if any) has loaded, before wiring touch UI
     initTouch();
     rawSaveExists = (await SaveStore.get('save.v2')) !== null || (await SaveStore.get('save.v1')) !== null;
     if (typeof loadContracts === 'function') await loadContracts();
@@ -1477,6 +1513,8 @@ async function boot() {
       }
     };
     }
+    bootDone = true;
+    setStartButtonsLocked(false);
   } catch (err) {
     $('loading-note').textContent = 'Failed to start WebGL: ' + err.message;
     console.error(err);

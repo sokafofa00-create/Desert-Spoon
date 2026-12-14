@@ -355,7 +355,13 @@ function addXp(amount) {
 }
 
 
+/* PLAY/CONTINUE are bound here at load, before boot() (called at the
+   end of this file) has loaded the save, so the lock lives in these
+   handlers too: no click, sfx, or wipe-save confirm before bootDone.
+   core.js also disables both buttons until boot() succeeds and
+   startGame() refuses to run early. */
 $('play-btn').addEventListener('click', () => {
+  if (!bootDone) return;
   sfx.click();
   if (rawSaveExists && saveHasProgress()) {
     showConfirm('Start a new game?',
@@ -365,7 +371,7 @@ $('play-btn').addEventListener('click', () => {
     startGame();
   }
 });
-$('continue-btn').addEventListener('click', () => { sfx.click(); startGame(); });
+$('continue-btn').addEventListener('click', () => { if (!bootDone) return; sfx.click(); startGame(); });
 $('resume-btn').addEventListener('click', resumeGame);
 $('restart-btn').addEventListener('click', () => { location.reload(); });
 $('reset-save-btn').addEventListener('click', () => {
