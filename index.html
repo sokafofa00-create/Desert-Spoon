@@ -126,6 +126,11 @@
     font-size:22px; font-weight:900; letter-spacing:1px; padding:14px 46px; cursor:pointer;
     font-family:inherit; box-shadow:0 8px 24px rgba(0,0,0,.45); }
   .big-btn:active { transform:translateY(2px); border-bottom-width:2px; }
+  /* Locked while boot() runs (Dave's guard disables PLAY/CONTINUE):
+     visibly faded and unpressable, same palette, no press shift. */
+  .big-btn:disabled { opacity:.55; filter:saturate(.55); cursor:not-allowed;
+    box-shadow:none; }
+  .big-btn:disabled:active { transform:none; border-bottom-width:4px; }
   .big-btn.secondary { background:linear-gradient(180deg,#4b5563,#374151); color:#fff;
     border-bottom-color:#111827; font-size:17px; padding:11px 30px; }
   .small-note { margin-top:14px; font-size:12px; color:#9ca3af; }
