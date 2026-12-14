@@ -458,7 +458,7 @@ function renderShop() {
 
   const sub = document.createElement('div');
   sub.className = 'ds-subtitle';
-  sub.textContent = 'Tools and bags for the yard, priced in plain dollars.';
+  sub.textContent = 'Tools and bags for the Sand Yard, Dark Wadi, Salt Pan and Glass Flats, priced in plain dollars.';
   wrap.appendChild(sub);
 
   const tabs = document.createElement('div');
