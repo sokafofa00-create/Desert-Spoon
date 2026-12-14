@@ -306,6 +306,11 @@ const DEFAULT_STATE = {
 };
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
 let started = false, paused = false, shopOpen = false;
+/* B1: pauseMenuOpen distinguishes the P/Esc pause menu from the other
+   states that borrow `paused` (contracts board, skill tree, settings,
+   stage cards). Only the pause menu freezes the storm clock and the
+   play timer; a running storm still runs behind the shop/panels. */
+let pauseMenuOpen = false, pausedAtTs = 0;
 let bootDone = false; // PLAY stays locked until boot() finishes loading the save
 let playStartTs = 0;
 // Phase 0: stage gate + save hygiene
@@ -577,8 +582,15 @@ function payGateFee() {
 /* ---------------- Player controller ---------------- */
 const player = {
   pos: new THREE.Vector3(0, 0, 14), yaw: 0, pitch: 0,
-  walkTime: 0, moving: false
+  walkTime: 0, moving: false,
+  /* B1 jump: jumpY is height above the heightfield at the player's
+     feet, so the same jump works on sand and on the asphalt lot.
+     Colliders stay 2D and resolve while airborne, so a jump can
+     never carry the player over a fence or through a building. */
+  jumpY: 0, jumpV: 0, grounded: true
 };
+const JUMP_VELOCITY = 5.0;  // ~0.96 m apex with the gravity below
+const JUMP_GRAVITY = 13.0;
 const keys = {};
 let pointerLocked = false, hadLock = false;
 let lockFailed = false, lockHintShown = false;
@@ -612,7 +624,7 @@ let displayedMoney = 0;
 let scoopAcc = 0;
 
 function groundY(x, z) { return field ? field.height(x, z) : 0; }
-function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7; }
+function eyeY() { return groundY(player.pos.x, player.pos.z) + player.jumpY + 1.7; }
 function applyLook(dx, dy) {
   // Look sensitivity from the settings panel (js/settings.js, loaded
   // last, so read it at call time; 1 = the original fixed rate).
@@ -672,7 +684,19 @@ document.addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
   if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
   if (e.repeat) return; // holding E must never repeat an interaction
+  /* B1: P toggles the pause menu. While another panel borrows `paused`
+     (contracts/skills/settings/stage card) P does nothing, so it can
+     never unpause the world behind that panel. */
+  if ((e.key === 'p' || e.key === 'P') && started) {
+    if (paused && pauseMenuOpen) resumeGame();
+    else if (!paused) showPause();
+    return;
+  }
   if (!started || paused) return; // no interaction before starting or while paused
+  if (e.key === ' ' && !shopOpen && !overlayOpen() && player.grounded) {
+    player.grounded = false;
+    player.jumpV = JUMP_VELOCITY;
+  }
   if (e.key === 'e' || e.key === 'E') {
     if (shopOpen) closeShop();
     else if (hubTarget() === 'terminal') openShop();
@@ -1041,6 +1065,7 @@ function loadStage(stage, opts) {
   finalShown = false;
   player.pos.set(stage.spawn.x, 0, stage.spawn.z);
   player.yaw = 0; player.pitch = 0;
+  player.jumpY = 0; player.jumpV = 0; player.grounded = true;
   forceCalm(); /* a stage change never inherits a half-finished storm */
   stormState.suppressLeft = stormDur(90);
   refreshProgress();
@@ -1123,11 +1148,17 @@ let fpsAcc = 0, fpsFrames = 0, fpsAvg = 60, lastFpsCheck = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
-  try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
+  /* B1: the pause menu freezes the storm clock (calm schedule and a
+     storm already running) and the contracts live tick. Other paused
+     states and the shop keep the old behaviour. */
+  const pauseFrozen = paused && pauseMenuOpen;
+  if (!pauseFrozen) {
+    try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
+  }
   if (!started || paused || shopOpen) {
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer
-    if (typeof tickContractsLive === 'function') tickContractsLive(dt);
+    if (!pauseFrozen && typeof tickContractsLive === 'function') tickContractsLive(dt);
     if (postFX) postFX.render(scene, camera);
     else renderer.render(scene, camera);
     return;
@@ -1162,9 +1193,9 @@ function animate() {
     const mx = (-sin * fwd + cos * str) * speed * dt;
     const mz = (-cos * fwd - sin * str) * speed * dt;
     player.pos.x += mx; player.pos.z += mz;
-    player.walkTime += dt * (sprint > 1 ? 11 : 8);
-    // footsteps, surface-matched (sand vs asphalt)
-    stepAcc += dt * (sprint > 1 ? 3.1 : 2.2);
+    if (player.grounded) player.walkTime += dt * (sprint > 1 ? 11 : 8);
+    // footsteps, surface-matched (sand vs asphalt); silent while airborne
+    if (player.grounded) stepAcc += dt * (sprint > 1 ? 3.1 : 2.2);
     if (stepAcc > 1) {
       stepAcc = 0;
       if (onLot(player.pos.x, player.pos.z)) sfx.stepHard(); else sfx.stepSand();
@@ -1186,11 +1217,21 @@ function animate() {
   resolveBoxColliders();
   player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
   player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
-  const bob = player.moving ? Math.sin(player.walkTime) * 0.045 : 0;
+  /* B1 jump physics, after the 2D colliders above have resolved, so
+     airborne movement is fenced exactly like walking. Landing just
+     zeroes the offset: no camera shake, no dip. */
+  if (!player.grounded) {
+    player.jumpV -= JUMP_GRAVITY * dt;
+    player.jumpY += player.jumpV * dt;
+    if (player.jumpY <= 0) {
+      player.jumpY = 0; player.jumpV = 0; player.grounded = true;
+    }
+  }
+  const bob = (player.moving && player.grounded) ? Math.sin(player.walkTime) * 0.045 : 0;
   if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
   const shX = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
   const shY = shakeT > 0 ? (Math.random() - 0.5) * 0.02 * shakeT : 0;
-  camera.position.set(player.pos.x, groundY(player.pos.x, player.pos.z) + 1.7 + bob, player.pos.z);
+  camera.position.set(player.pos.x, eyeY() + bob, player.pos.z);
   camera.rotation.set(player.pitch + shY, player.yaw + shX, 0);
   // sun follows the player so the shadow frustum stays fitted
   if (sun) {
@@ -1335,6 +1376,8 @@ function animate() {
 function startGame() {
   if (!bootDone) return; // never start on DEFAULT_STATE before boot() loads the save
   started = true; paused = false;
+  pauseMenuOpen = false; pausedAtTs = 0;
+  player.jumpY = 0; player.jumpV = 0; player.grounded = true;
   playStartTs = Date.now();
   $('start-screen').classList.add('hidden');
   $('pause-screen').classList.add('hidden');
@@ -1348,14 +1391,29 @@ function startGame() {
   toast('Dig a sand pile — hold mouse to dig');
 }
 function showPause() {
-  if (!started || overlayOpen()) return;
+  if (!started || overlayOpen() || pauseMenuOpen) return;
   paused = true;
+  pauseMenuOpen = true;
+  pausedAtTs = Date.now();
+  // No stuck keys or held dig waiting on the other side of the pause.
+  for (const k in keys) keys[k] = false;
+  digHeld = false;
   saveGame();
   $('pause-screen').classList.remove('hidden');
+  // P can open this while the pointer is captured; free the cursor so
+  // RESUME is clickable. paused is already true, so the pointerlock
+  // handler does not re-enter showPause.
+  if (document.pointerLockElement) document.exitPointerLock();
 }
 function resumeGame() {
   paused = false;
-  playStartTs = Date.now();
+  pauseMenuOpen = false;
+  /* Shift the play-timer start forward by the paused span, so paused
+     time never counts as play time and pre-pause time is kept. Stage
+     cards resume with pausedAtTs 0 and keep their start untouched. */
+  if (pausedAtTs && playStartTs) playStartTs += Date.now() - pausedAtTs;
+  else if (!playStartTs) playStartTs = Date.now();
+  pausedAtTs = 0;
   $('pause-screen').classList.add('hidden');
   AudioSys.startWind();
   lockPointer();
@@ -1436,7 +1494,9 @@ async function boot() {
       get isTouch() { return isTouch; },
       get pointerLocked() { return pointerLocked; },
       get dragging() { return dragging; },
-      get playerPos() { return { x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch, groundY: groundY(player.pos.x, player.pos.z) }; },
+      get playerPos() { return { x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch, groundY: groundY(player.pos.x, player.pos.z), jumpY: player.jumpY, grounded: player.grounded }; },
+      get paused() { return paused; },
+      get pauseMenuOpen() { return pauseMenuOpen; },
       get digHeld() { return digHeld; },
       get kgPerM3() { return kgPerM3; },
       aim: () => { const h = aimField(); return h ? { x: h.x, y: h.y, z: h.z, t: h.t, depth: field.depthAt(h.x, h.z) } : null; },
