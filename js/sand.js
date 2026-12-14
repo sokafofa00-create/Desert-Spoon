@@ -865,6 +865,19 @@ sandCol *= (0.93 + 0.14 * nBig) * (0.96 + 0.08 * nMid);
 vec3 earth = uTintB * 0.52 * (0.75 + 0.5 * nMid);
 float groundK = mix(thinK, 1.0, inLotK);
 sandCol = mix(earth, sandCol, groundK);
+// B2 wind-ripple lines: warped crest/trough bands across the surface
+// (~0.45 m wavelength), strongest on untouched sand, fading with
+// distance so they never shimmer or cost anything far away. Reuses
+// nBig/nMid, so this is a handful of ALU ops, no extra texture fetch.
+float rippleFade = (1.0 - smoothstep(14.0, 34.0, length(cameraPosition - vW)))
+                 * groundK * (1.0 - dugK * 0.55);
+float ripplePhase = (wuv.x * 0.82 + wuv.y * 0.57) * 14.0
+                  + (nBig - 0.5) * 6.0 + (nMid - 0.5) * 1.8;
+float rippleSin = sin(ripplePhase);
+float rippleCos = cos(ripplePhase);
+float crest = smoothstep(0.45, 0.95, rippleSin);
+float trough = 1.0 - smoothstep(-0.95, -0.45, rippleSin);
+sandCol *= 1.0 + (crest * 0.11 - trough * 0.09) * rippleFade;
 float rd = length(vW.xz - uRing.xy);
 float near = (1.0 - smoothstep(0.12, 0.4, abs(vW.y - uRingY))) * smoothstep(0.35, 0.7, normalize(vNW).y);
 float ring = (1.0 - smoothstep(0.012, 0.03, abs(rd - uRing.z))) * uRing.w * near;
@@ -887,6 +900,9 @@ const SAND_FRAG_NORMAL = `
   float slopeK = clamp(1.0 - Nw.y, 0.0, 1.0);
   Nw = normalize(Nw + (T * nGx + B * nGz) * (0.55 + 1.15 * slopeK)
                      * (0.35 + 0.65 * groundK));
+  // B2: ripple crests catch the light, troughs shade (same phase as
+  // the albedo bands; B points along -Z, hence the +0.57 component).
+  Nw = normalize(Nw + (T * 0.82 + B * 0.57) * rippleCos * 0.16 * rippleFade);
   vec3 nR = texture2D(uRippleN, wuv * 0.22).xyz * 2.0 - 1.0;
   vec3 nL = texture2D(uLooseN, wuv * 0.45).xyz * 2.0 - 1.0;
   vec3 nt = normalize(mix(nR * vec3(1.15, 1.15, 1.0), nL * vec3(0.9, 0.9, 1.0), dugK));
@@ -903,13 +919,22 @@ const SAND_FRAG_EMISSIVE = `
   // sparkle is a small point inside the 1.43 cm cell, not the whole
   // cell lighting up as a hard white square.
   float gMask = 1.0 - smoothstep(0.08, 0.34, length(fract(vW.xz * 70.0) - 0.5));
-  if (g > 0.986 && gMask > 0.001) {
+  if (g > 0.982 && gMask > 0.001) {
     vec3 gn = normalize(vec3(h21(gp + 1.7) - 0.5, 0.6, h21(gp + 3.1) - 0.5));
     vec3 V = normalize(cameraPosition - vW);
     vec3 Hh = normalize(V + uSunDir);
     float sp = pow(max(dot(gn, Hh), 0.0), 60.0);
     float dist = length(cameraPosition - vW);
-    totalEmissiveRadiance += vec3(1.0, 0.93, 0.75) * sp * gMask * 1.5 * uSparkle * (1.0 - smoothstep(4.0, 16.0, dist)) * (1.0 - dugK * 0.6);
+    totalEmissiveRadiance += vec3(1.0, 0.93, 0.75) * sp * gMask * 2.0 * uSparkle * (1.0 - smoothstep(5.0, 20.0, dist)) * (1.0 - dugK * 0.6);
+  }
+  // B2 broad sheen: a soft sun glint at grazing angles over the ripple
+  // field, so the surface shines as you move, not only in single grains.
+  {
+    vec3 Vv = normalize(cameraPosition - vW);
+    vec3 Nv = normalize(vNW);
+    float sheen = pow(1.0 - max(dot(Nv, Vv), 0.0), 3.0)
+                * pow(max(dot(Nv, normalize(Vv + uSunDir)), 0.0), 20.0);
+    totalEmissiveRadiance += vec3(1.0, 0.9, 0.7) * sheen * 0.30 * uSparkle * rippleFade;
   }
   totalEmissiveRadiance += uRingCol * ring * 0.45;
 }
@@ -989,7 +1014,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v6'; // +uCrust/uCrustK overlay
+    this.material.customProgramCacheKey = () => 'sand-v7'; // +B2 ripple lines/sheen
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
@@ -1057,26 +1082,128 @@ class SandView {
 }
 
 
-/* ---- sand + gold particles (pooled, zero per-frame allocation) ---- */
-function makeParticleSystem(color, size) {
-  const N = 240;
+/* ---- sand + gold particles (pooled, zero per-frame allocation) ----
+   B2: per-particle size/alpha/rotation in one small shader per system,
+   so grains, dust puffs and tumbling clumps can mix sizes in a single
+   draw call each. Pools are fixed (240/160/96) and spawn reuses dead
+   slots round-robin: worst case the pool saturates, the frame rate
+   never does. Kinds: 0 grain, 1 dust (slow, grows, fades),
+   2 clump in flight, 3 clump rolling into the funnel. */
+let _grainTex = null, _clumpTex = null;
+function grainSpriteTexture() {
+  if (_grainTex) return _grainTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  rg.addColorStop(0, 'rgba(255,250,235,1)');
+  rg.addColorStop(0.55, 'rgba(245,220,175,0.9)');
+  rg.addColorStop(1, 'rgba(230,195,140,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 26; i++) { // speckle so big grains are not plain discs
+    g.fillStyle = Math.random() < 0.5 ? 'rgba(160,115,55,0.35)' : 'rgba(255,255,255,0.4)';
+    g.beginPath();
+    g.arc(14 + Math.random() * 36, 14 + Math.random() * 36, 1 + Math.random() * 2.4, 0, Math.PI * 2);
+    g.fill();
+  }
+  _grainTex = new THREE.CanvasTexture(c);
+  return _grainTex;
+}
+function clumpSpriteTexture() {
+  if (_clumpTex) return _clumpTex;
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const g = c.getContext('2d');
+  // Irregular multi-lobe lump, lit from the top-left, darker underside:
+  // rotating this sprite (aRot) reads as a clump tumbling/rolling.
+  const lobes = [[48, 44, 30], [30, 56, 20], [66, 58, 21], [42, 30, 18], [62, 34, 16]];
+  for (const [x, y, r] of lobes) {
+    const rg = g.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r);
+    rg.addColorStop(0, 'rgba(255,240,205,1)');
+    rg.addColorStop(0.6, 'rgba(232,196,135,0.98)');
+    rg.addColorStop(1, 'rgba(176,132,74,0)');
+    g.fillStyle = rg;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * Math.PI * 2, rr = Math.random() * 30;
+    g.fillStyle = Math.random() < 0.5 ? 'rgba(140,100,48,0.4)' : 'rgba(255,252,240,0.45)';
+    g.beginPath();
+    g.arc(48 + Math.cos(a) * rr, 48 + Math.sin(a) * rr * 0.85, 0.8 + Math.random() * 2, 0, Math.PI * 2);
+    g.fill();
+  }
+  _clumpTex = new THREE.CanvasTexture(c);
+  return _clumpTex;
+}
+function makeParticleSystem(color, size, count, tex) {
+  const N = count || 240;
   const geo = new THREE.BufferGeometry();
   const arr = new Float32Array(N * 3);
+  const sizes = new Float32Array(N), alphas = new Float32Array(N), rots = new Float32Array(N);
   geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-  const points = new THREE.Points(geo, new THREE.PointsMaterial({
-    color, size, transparent: true, opacity: 0.95, sizeAttenuation: true
-  }));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+  geo.setAttribute('aRot', new THREE.BufferAttribute(rots, 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uMap: { value: tex || grainSpriteTexture() },
+      uScale: { value: 450 }
+    },
+    vertexShader:
+      'attribute float aSize; attribute float aAlpha; attribute float aRot;\n' +
+      'uniform float uScale; varying float vAlpha; varying float vRot;\n' +
+      'void main() { vAlpha = aAlpha; vRot = aRot;\n' +
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);\n' +
+      '  gl_PointSize = clamp(aSize * uScale / max(0.1, -mv.z), 1.0, 180.0);\n' +
+      '  gl_Position = projectionMatrix * mv; }',
+    fragmentShader:
+      'uniform vec3 uColor; uniform sampler2D uMap;\n' +
+      'varying float vAlpha; varying float vRot;\n' +
+      'void main() { vec2 uv = gl_PointCoord - 0.5;\n' +
+      '  float c = cos(vRot), s = sin(vRot);\n' +
+      '  uv = mat2(c, -s, s, c) * uv + 0.5;\n' +
+      '  vec4 tex = texture2D(uMap, uv);\n' +
+      '  float a = tex.a * vAlpha; if (a < 0.01) discard;\n' +
+      '  gl_FragColor = vec4(uColor * tex.rgb, a); }',
+    transparent: true, depthWrite: false
+  });
+  const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   scene.add(points);
-  const data = Array.from({ length: N }, () => ({ life: 0, vx: 0, vy: 0, vz: 0 }));
+  const data = Array.from({ length: N }, () => ({
+    life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, size: size, alpha: 0.95,
+    grow: 0, kind: 0, floorY: 0.03, rot: 0, spin: 0,
+    rollT: 0, rollDur: 0.5, rollSpin: 0, ang: 0, rad: 0, cx: 0, cy: 0, cz: 0
+  }));
   for (let i = 0; i < N; i++) arr[i * 3 + 1] = -10;
-  return { points, data };
+  return { points, data, baseSize: size, cursor: 0 };
 }
-let sandParticles = null, goldParticles = null;
+let sandParticles = null, goldParticles = null, clumpParticles = null;
 function initParticles() {
-  sandParticles = makeParticleSystem(0xecac4c, 0.14);
-  goldParticles = makeParticleSystem(0xffd94d, 0.2);
+  sandParticles = makeParticleSystem(0xecac4c, 0.14, 240);
+  goldParticles = makeParticleSystem(0xffd94d, 0.2, 160);
+  clumpParticles = makeParticleSystem(0xe8bc7c, 0.3, 96, clumpSpriteTexture());
+  initSellFx(); // B2 numbers + SELLING above the funnel, hidden at rest
   initStormDust(); // built at load, hidden at rest (PHASE4-STORMS s.5)
+}
+/* Next dead slot, round-robin so a busy pool spreads evenly. -1 = full. */
+function allocParticle(sys) {
+  const n = sys.data.length;
+  for (let k = 0; k < n; k++) {
+    const i = (sys.cursor + k) % n;
+    if (sys.data[i].life <= 0) { sys.cursor = i + 1; return i; }
+  }
+  return -1;
+}
+function setParticle(sys, i, x, y, z, vx, vy, vz, life, size, alpha, kind, floorY) {
+  const d = sys.data[i], arr = sys.points.geometry.attributes.position.array;
+  d.life = life; d.maxLife = life;
+  d.vx = vx; d.vy = vy; d.vz = vz;
+  d.size = size; d.alpha = alpha; d.grow = 0; d.kind = kind; d.floorY = floorY;
+  d.rot = Math.random() * Math.PI * 2; d.spin = 0; d.rollT = 0;
+  arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
+  sys.points.geometry.attributes.aSize.array[i] = size;
+  sys.points.geometry.attributes.aAlpha.array[i] = 0;
+  sys.points.geometry.attributes.aRot.array[i] = d.rot;
 }
 
 /* ---- Phase 4 airborne dust + swept ground (Hero, PHASE4-STORMS
@@ -1186,66 +1313,235 @@ function updateStormSand(dt) {
   stormDust.points.geometry.attributes.position.needsUpdate = true;
 }
 function spawnInto(sys, point, n, toward) {
-  const arr = sys.points.geometry.attributes.position.array;
-  let spawned = 0;
-  for (let i = 0; i < sys.data.length && spawned < n; i++) {
-    if (sys.data[i].life <= 0) {
-      sys.data[i].life = 0.5 + Math.random() * 0.3;
-      if (toward) {
-        const dx = toward.x - point.x, dz = toward.z - point.z;
-        const dl = Math.hypot(dx, dz) || 1;
-        sys.data[i].vx = (dx / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
-        sys.data[i].vy = 1.6 + Math.random() * 2.0;
-        sys.data[i].vz = (dz / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
-      } else {
-        sys.data[i].vx = (Math.random() - .5) * 2.4;
-        sys.data[i].vy = 2.0 + Math.random() * 2.6;
-        sys.data[i].vz = (Math.random() - .5) * 2.4;
-      }
-      arr[i * 3] = point.x; arr[i * 3 + 1] = point.y; arr[i * 3 + 2] = point.z;
-      spawned++;
+  for (let spawned = 0; spawned < n; spawned++) {
+    const i = allocParticle(sys);
+    if (i < 0) return;
+    let vx, vy, vz;
+    if (toward) {
+      const dx = toward.x - point.x, dz = toward.z - point.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      vx = (dx / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
+      vy = 1.6 + Math.random() * 2.0;
+      vz = (dz / dl) * (0.8 + Math.random() * 1.4) + (Math.random() - .5) * 1.2;
+    } else {
+      vx = (Math.random() - .5) * 2.4;
+      vy = 2.0 + Math.random() * 2.6;
+      vz = (Math.random() - .5) * 2.4;
+    }
+    setParticle(sys, i, point.x, point.y, point.z, vx, vy, vz,
+      0.5 + Math.random() * 0.3,
+      sys.baseSize * (0.6 + Math.random() * 0.9), 0.95, 0, 0.03);
+  }
+}
+/* B2 dig puff: every scoop kicks a puff of grains up out of the ground
+   at the dig point — fine grains mostly, a few bigger ones, plus soft
+   dust that billows and fades — instead of uniform square points
+   flying at the player. Same pool, capped count, no allocation. */
+function spawnParticles(point, n) {
+  if (!sandParticles) return;
+  const sys = sandParticles;
+  const total = n + Math.ceil(n / 2);
+  const tx = player.pos.x - point.x, tz = player.pos.z - point.z;
+  const tl = Math.hypot(tx, tz) || 1;
+  for (let k = 0; k < total; k++) {
+    const i = allocParticle(sys);
+    if (i < 0) return;
+    const a = Math.random() * Math.PI * 2;
+    const rr = Math.sqrt(Math.random()) * 0.38;
+    const x = point.x + Math.cos(a) * rr;
+    const z = point.z + Math.sin(a) * rr;
+    const y = point.y + 0.03 + Math.random() * 0.08;
+    if (k % 5 === 4) { // dust: large, faint, slow, grows as it billows
+      setParticle(sys, i, x, y, z,
+        Math.cos(a) * (0.25 + Math.random() * 0.45),
+        0.5 + Math.random() * 0.9,
+        Math.sin(a) * (0.25 + Math.random() * 0.45),
+        0.7 + Math.random() * 0.45,
+        0.34 + Math.random() * 0.28, 0.16 + Math.random() * 0.1, 1, point.y - 0.04);
+      sys.data[i].grow = 0.55;
+    } else { // grains: mostly fine, a few coarse, kicked up and outward
+      const out = 0.6 + Math.random() * 1.4;
+      setParticle(sys, i, x, y, z,
+        Math.cos(a) * out + (tx / tl) * 0.4,
+        1.2 + Math.random() * 1.9,
+        Math.sin(a) * out + (tz / tl) * 0.4,
+        0.45 + Math.random() * 0.4,
+        0.05 + Math.pow(Math.random(), 2) * 0.17, 0.95, 0, point.y - 0.04);
     }
   }
 }
-function spawnParticles(point, n) { if (sandParticles) spawnInto(sandParticles, point, n, player.pos); }
 /* Ballistic stream (sell animation): grains leave `from` with exactly the
    velocity that lands them on `to` after T seconds under the same gravity
-   updateParticles applies, plus a little jitter so it reads as a stream. */
+   updateParticles applies, plus a little jitter so it reads as a stream.
+   B2: ~30% of the stream is clumps of varied size (0.15-0.45 m) that
+   tumble in flight, land on the funnel mouth and roll/spiral down into
+   it (kind 3 in updateParticles); the rest is fine grain. */
 function spawnSandStream(from, to, n) {
   if (!sandParticles) return;
-  const sys = sandParticles;
-  const arr = sys.points.geometry.attributes.position.array;
-  const T = 0.5 + Math.random() * 0.15;
-  let spawned = 0;
-  for (let i = 0; i < sys.data.length && spawned < n; i++) {
-    if (sys.data[i].life <= 0) {
-      sys.data[i].life = T + 0.05;
-      sys.data[i].vx = (to.x - from.x) / T + (Math.random() - 0.5) * 0.5;
-      sys.data[i].vy = (to.y - from.y + 0.5 * 9.8 * T * T) / T + (Math.random() - 0.5) * 0.5;
-      sys.data[i].vz = (to.z - from.z) / T + (Math.random() - 0.5) * 0.5;
-      arr[i * 3] = from.x + (Math.random() - 0.5) * 0.12;
-      arr[i * 3 + 1] = from.y + (Math.random() - 0.5) * 0.12;
-      arr[i * 3 + 2] = from.z + (Math.random() - 0.5) * 0.12;
-      spawned++;
+  const mouth = (typeof hubFx !== 'undefined' && hubFx.hopperMouth) ? hubFx.hopperMouth : to;
+  for (let spawned = 0; spawned < n; spawned++) {
+    const isClump = clumpParticles && Math.random() < 0.3;
+    const sys = isClump ? clumpParticles : sandParticles;
+    const i = allocParticle(sys);
+    if (i < 0) continue;
+    const T = 0.48 + Math.random() * 0.18;
+    const jx = (Math.random() - 0.5) * (isClump ? 0.35 : 0.6);
+    const jz = (Math.random() - 0.5) * (isClump ? 0.35 : 0.6);
+    setParticle(sys, i,
+      from.x + (Math.random() - 0.5) * 0.12,
+      from.y + (Math.random() - 0.5) * 0.12,
+      from.z + (Math.random() - 0.5) * 0.12,
+      (to.x + jx - from.x) / T,
+      (to.y - from.y + 0.5 * 9.8 * T * T) / T,
+      (to.z + jz - from.z) / T,
+      T + (isClump ? 0.75 : 0.05),
+      isClump ? 0.15 + Math.pow(Math.random(), 1.6) * 0.3
+              : 0.045 + Math.random() * 0.085,
+      0.98, isClump ? 2 : 0, 0);
+    if (isClump) {
+      const d = sys.data[i];
+      d.spin = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 6);
+      d.cx = mouth.x; d.cy = mouth.y; d.cz = mouth.z;
     }
   }
 }
 function spawnGold(point, n) { if (goldParticles) spawnInto(goldParticles, point, n, null); }
+
+/* ---- B2 sell readout: counting numbers + SELLING line above the funnel ----
+   One canvas sprite, redrawn at most every 80 ms and only when the
+   displayed cents change, so the texture upload never hitches a frame.
+   sellFxTick is fed by the single js/core.js line in updateSellAnim;
+   the fade/linger runs on accumulated dt, so pausing freezes it too. */
+let sellFx = null;
+function initSellFx() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, transparent: true, depthWrite: false
+  }));
+  sprite.scale.set(2.7, 1.35, 1);
+  sprite.visible = false;
+  scene.add(sprite);
+  sellFx = { sprite, canvas: c, ctx: c.getContext('2d'), tex, text: '', clock: 0, lastTick: -10, lastDraw: -10 };
+}
+function drawSellFx(kg, cash) {
+  const g = sellFx.ctx;
+  g.clearRect(0, 0, 512, 256);
+  g.beginPath(); // rounded pill, drawn by hand (no roundRect dependency)
+  const x = 56, y = 18, w = 400, h = 220, r = 36;
+  g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r);
+  g.lineTo(x + w, y + h - r); g.arcTo(x + w, y + h, x + w - r, y + h, r);
+  g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r);
+  g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r); g.closePath();
+  g.fillStyle = 'rgba(24,20,14,0.72)'; g.fill();
+  g.strokeStyle = 'rgba(255,217,77,0.9)'; g.lineWidth = 5; g.stroke();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ffd94d'; g.font = '900 40px Trebuchet MS, sans-serif';
+  g.fillText('S E L L I N G', 256, 66);
+  g.fillStyle = '#4ade80'; g.font = '900 88px Trebuchet MS, sans-serif';
+  g.fillText('+$' + cash.toFixed(2), 256, 138);
+  g.fillStyle = '#f2ecdc'; g.font = '700 42px Trebuchet MS, sans-serif';
+  g.fillText(kg.toFixed(2) + ' kg', 256, 202);
+  sellFx.tex.needsUpdate = true;
+}
+function sellFxTick(anim) {
+  if (!sellFx || !anim) return;
+  const p = Math.min(1, anim.t / anim.dur);
+  const e = 1 - Math.pow(1 - p, 3); // same easing as the money counter
+  const cash = anim.cash * e, kg = anim.kg * e;
+  sellFx.lastTick = sellFx.clock;
+  sellFx.sprite.visible = true;
+  sellFx.sprite.material.opacity = 1;
+  const mouth = (typeof hubFx !== 'undefined' && hubFx.hopperMouth) ? hubFx.hopperMouth : null;
+  if (mouth) sellFx.sprite.position.set(mouth.x, mouth.y + 1.18, mouth.z);
+  const text = cash.toFixed(2) + '/' + kg.toFixed(2);
+  if (text !== sellFx.text && (p >= 1 || sellFx.clock - sellFx.lastDraw >= 0.08)) {
+    sellFx.text = text;
+    sellFx.lastDraw = sellFx.clock;
+    drawSellFx(kg, cash);
+  }
+}
+function updateSellFx(dt) {
+  if (!sellFx) return;
+  sellFx.clock += dt;
+  if (!sellFx.sprite.visible) return;
+  const age = sellFx.clock - sellFx.lastTick;
+  const mouth = (typeof hubFx !== 'undefined' && hubFx.hopperMouth) ? hubFx.hopperMouth : null;
+  if (mouth) sellFx.sprite.position.y = mouth.y + 1.18 + Math.sin(sellFx.clock * 3) * 0.04;
+  if (age > 0.85) { sellFx.sprite.visible = false; sellFx.text = ''; }
+  else if (age > 0.3) sellFx.sprite.material.opacity = Math.max(0, 1 - (age - 0.3) / 0.55);
+}
 function updateParticles(dt) {
   updateStormSand(dt); // storm dust + uWindOffset ride this per-frame hook
-  for (const sys of [sandParticles, goldParticles]) {
+  updateSellFx(dt);
+  const scale = (typeof renderer !== 'undefined' && renderer && renderer.domElement)
+    ? renderer.domElement.height * 0.5 : 450;
+  for (const sys of [sandParticles, goldParticles, clumpParticles]) {
     if (!sys) continue;
-    const arr = sys.points.geometry.attributes.position.array;
+    if (sys.points.material.uniforms.uScale.value !== scale) {
+      sys.points.material.uniforms.uScale.value = scale;
+    }
+    const geo = sys.points.geometry;
+    const arr = geo.attributes.position.array;
+    const sizeArr = geo.attributes.aSize.array;
+    const alphaArr = geo.attributes.aAlpha.array;
+    const rotArr = geo.attributes.aRot.array;
     for (let i = 0; i < sys.data.length; i++) {
-      if (sys.data[i].life > 0) {
-        sys.data[i].life -= dt;
-        sys.data[i].vy -= 9.8 * dt;
-        arr[i * 3] += sys.data[i].vx * dt;
-        arr[i * 3 + 1] += sys.data[i].vy * dt;
-        arr[i * 3 + 2] += sys.data[i].vz * dt;
-        if (arr[i * 3 + 1] < 0.03 || sys.data[i].life <= 0) { sys.data[i].life = 0; arr[i * 3 + 1] = -10; }
+      const d = sys.data[i];
+      if (d.life <= 0) continue;
+      d.life -= dt;
+      if (d.life <= 0) { d.life = 0; arr[i * 3 + 1] = -10; alphaArr[i] = 0; continue; }
+      const fadeIn = Math.min(1, (d.maxLife - d.life) / 0.05);
+      const fadeOut = Math.min(1, d.life / 0.22);
+      alphaArr[i] = d.alpha * fadeIn * fadeOut;
+      d.rot += d.spin * dt;
+      rotArr[i] = d.rot;
+      if (d.kind === 3) { // rolling into the funnel: spiral in and sink
+        d.rollT += dt;
+        const k = Math.min(1, d.rollT / d.rollDur);
+        d.ang += d.rollSpin * dt;
+        const rad = d.rad * (1 - k) + 0.03 * k;
+        arr[i * 3] = d.cx + Math.cos(d.ang) * rad;
+        arr[i * 3 + 1] = d.cy + 0.02 - 0.42 * k * k;
+        arr[i * 3 + 2] = d.cz + Math.sin(d.ang) * rad;
+        sizeArr[i] = d.size * (1 - 0.35 * k);
+        continue;
+      }
+      if (d.kind === 1) { // dust: gentle gravity, drag, billowing growth
+        d.vy -= 2.0 * dt;
+        const drag = Math.max(0, 1 - 2.2 * dt);
+        d.vx *= drag; d.vz *= drag;
+        if (d.grow) { d.size += d.grow * dt; sizeArr[i] = d.size; }
+      } else {
+        d.vy -= 9.8 * dt;
+      }
+      arr[i * 3] += d.vx * dt;
+      arr[i * 3 + 1] += d.vy * dt;
+      arr[i * 3 + 2] += d.vz * dt;
+      if (d.kind === 2 && d.vy < 0 && arr[i * 3 + 1] <= d.cy + 0.06) {
+        const dx = arr[i * 3] - d.cx, dz = arr[i * 3 + 2] - d.cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.9) { // landed on the mouth: start rolling in
+          d.kind = 3;
+          d.rollT = 0;
+          d.rollDur = 0.38 + Math.random() * 0.25;
+          d.rollSpin = (d.spin < 0 ? -1 : 1) * (5 + Math.random() * 4);
+          d.ang = Math.atan2(dz, dx);
+          d.rad = Math.max(0.12, dist);
+          d.life = d.rollDur;
+          d.maxLife = d.rollDur;
+          arr[i * 3 + 1] = d.cy + 0.02;
+          continue;
+        }
+        if (arr[i * 3 + 1] < d.cy - 0.5) { d.life = 0; arr[i * 3 + 1] = -10; alphaArr[i] = 0; }
+      } else if (d.kind !== 2 && d.vy < 0 && arr[i * 3 + 1] < d.floorY) {
+        d.life = 0; arr[i * 3 + 1] = -10; alphaArr[i] = 0;
       }
     }
-    sys.points.geometry.attributes.position.needsUpdate = true;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aRot.needsUpdate = true;
   }
 }
