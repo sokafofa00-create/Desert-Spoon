@@ -36,7 +36,9 @@ const TOOLS = {
   goldenSpoon:{ id: 'goldenSpoon',name: 'Golden Spoon',     icon: 'gold',      model: 'spoon',  modelScale: 0.95, rate: 7.5,  radius: 1.6, reach: 6.2, price: 1100, special: 'treasure', desc: 'Legendary scoop; wide bite finds buried treasure sooner. 7.5 kg/s.' },
   excavator:  { id: 'excavator',  name: 'Mini Excavator',   icon: 'excavator', model: 'shovel', modelScale: 1.2,  rate: 11.0, radius: 2.4, reach: 6.8, price: 2400, special: 'heavy',    desc: 'A machine in your hands. 11 kg/s, radius 2.4 m.' },
   /* Shop ladder (docs/SHOP-LADDER.md section 2.2): six tools gated by
-     area in a later step; `area` is the stage id that unlocks the tier. */
+     area; `area` is the stage id that unlocks the tier (see
+     areaReached() below — the gate ships in the same PR as the field,
+     so no tier is ever visible-but-ungated on the live build). */
   yardScraper:{ id: 'yardScraper',name: 'Yard Scraper',     icon: 'rake',     model: 'shovel', modelScale: 1.25, rate: 12.2, radius: 2.8, reach: 6.8, price: 2600,  area: 'yard',     special: 'wide',     desc: 'A wide blade for the last yard mounds. 12.2 kg/s, radius 2.8 m.' },
   channelCutter:{ id: 'channelCutter', name: 'Channel Cutter', icon: 'spade', model: 'shovel', modelScale: 1.28, rate: 13.4, radius: 2.0, reach: 7.4, price: 4600,  area: 'wadi',     special: 'deep',     desc: 'A narrow shaft for wadi walls. 13.4 kg/s, reach 7.4 m.' },
   crustBreaker:{ id: 'crustBreaker', name: 'Crust Breaker', icon: 'scoop',   model: 'shovel', modelScale: 1.32, rate: 14.8, radius: 3.6, reach: 7.6, price: 7000,  area: 'saltpan',  special: 'wide',     desc: 'Cracks a whole salt ridge face at once. 14.8 kg/s, radius 3.6 m.' },
@@ -66,13 +68,36 @@ function prevTierId(catalog, id) {
   const i = ids.indexOf(id);
   return i > 0 ? ids[i - 1] : null;
 }
+/* Shop ladder area gate (docs/SHOP-LADDER.md section 2.1 rule 3): a
+   tier with an `area` unlocks once that stage is reached — it is the
+   current stage, a later stage is current, or it was already cleared
+   — so a skipped tier stays buyable from any later area and the gate
+   never strands a purchase. Derived from saved state only
+   (state.stageId + state.stagesCleared); no new save field. Items
+   without an `area` (the original catalog) are never area-locked. */
+function areaReached(area) {
+  if (!area) return true;
+  if (state.stagesCleared.includes(area)) return true;
+  const stages = typeof STAGES !== 'undefined' ? STAGES : [];
+  const want = stages.findIndex(s => s.id === area);
+  const cur = stages.findIndex(s => s.id === state.stageId);
+  return want !== -1 && cur !== -1 && cur >= want;
+}
 /* Lock reason for an unowned item, or null when it can be bought.
    kind is 'tool' or 'bag' (string, not a boolean, so a third shop
-   category can slot in without another flag). */
+   category can slot in without another flag). The area gate is
+   checked before the previous-tier gate so a tier from an unreached
+   area reads as area-locked, not merely price/sequence-locked. */
 function lockReason(id, kind) {
   const catalog = kind === 'tool' ? TOOLS : BAGS;
   const ownedList = kind === 'tool' ? state.ownedTools : state.ownedBags;
   if (ownedList.includes(id)) return null;
+  const item = catalog[id];
+  if (item && item.area && !areaReached(item.area)) {
+    const stages = typeof STAGES !== 'undefined' ? STAGES : [];
+    const stage = stages.find(s => s.id === item.area);
+    return 'Reach ' + (stage ? stage.name : item.area) + ' to unlock';
+  }
   const prev = prevTierId(catalog, id);
   if (prev && !ownedList.includes(prev)) return 'Own the ' + catalog[prev].name + ' first';
   return null;
