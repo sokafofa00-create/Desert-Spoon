@@ -525,6 +525,102 @@ function stripeTexture(colorA, colorB) {
     }
   });
 }
+/* Stages 3-4 ground overlays (docs/STAGES-3-4.md s.1.3): two 512px
+   canvas textures, drawn once and cached for the session (SandView is
+   rebuilt on every loadStage, so the cache is what makes them boot-only
+   instead of per-stage). Both are opaque and repeat; every mark is
+   drawn at all 9 wrap offsets, like ripple/loose, so the tile repeats
+   with no seam. Seeded, so every boot draws the same crust/glass. */
+let _white1x1 = null, _crustTex = null, _glassTex = null;
+function white1x1() {
+  if (!_white1x1) _white1x1 = canvasTexture(1, (g) => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1, 1); });
+  return _white1x1;
+}
+function crustTexture() {
+  if (_crustTex) return _crustTex;
+  _crustTex = canvasTexture(512, (g, s) => {
+    const rand = mulberry32(24601);
+    const wrapped = (draw) => {
+      for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) draw(ox, oy);
+    };
+    g.fillStyle = '#f2ece0'; g.fillRect(0, 0, s, s);
+    // ~90 jittered 5-7 sided crust plates, 2px shade cracks between them
+    const fills = ['#f7f3ea', '#f2ece0', '#ece3d0', '#f4efe2'];
+    for (let i = 0; i < 90; i++) {
+      const cx = rand() * s, cy = rand() * s, r = 26 + rand() * 26;
+      const sides = 5 + ((rand() * 3) | 0), rot = rand() * Math.PI * 2;
+      const pts = [];
+      for (let v = 0; v < sides; v++) {
+        const a = rot + v / sides * Math.PI * 2 + (rand() - 0.5) * 0.45;
+        const rr = r * (0.72 + rand() * 0.45);
+        pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+      }
+      g.fillStyle = fills[(rand() * fills.length) | 0];
+      g.strokeStyle = '#d9d0bd'; g.lineWidth = 2;
+      wrapped((ox, oy) => {
+        g.beginPath();
+        pts.forEach((p, v) => v ? g.lineTo(p[0] + ox, p[1] + oy) : g.moveTo(p[0] + ox, p[1] + oy));
+        g.closePath(); g.fill(); g.stroke();
+      });
+    }
+    // 3 wide straight bund ridges, drawn into the texture (s.1.1: bunds
+    // are ground, not geometry, so they get no collider). Horizontal
+    // full-width bands tile seamlessly in x and never cross the y edge.
+    for (const fy of [0.2, 0.53, 0.86]) {
+      const y = s * fy, h = 11 + rand() * 4;
+      g.fillStyle = '#d9d0bd'; g.fillRect(0, y - h / 2, s, h);
+      g.fillStyle = '#f7f3ea'; g.fillRect(0, y - 1.5, s, 3);
+      g.fillStyle = 'rgba(138,115,85,0.35)'; g.fillRect(0, y + h / 2 - 2, s, 2);
+    }
+    for (let i = 0; i < 300; i++) {
+      const x = rand() * s, y = rand() * s, r = 0.6 + rand() * 1.6;
+      g.fillStyle = rand() < 0.5 ? 'rgba(217,208,189,0.8)' : 'rgba(255,255,255,0.85)';
+      wrapped((ox, oy) => { g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill(); });
+    }
+  });
+  return _crustTex;
+}
+function glassTexture() {
+  if (_glassTex) return _glassTex;
+  _glassTex = canvasTexture(512, (g, s) => {
+    const rand = mulberry32(31415);
+    const wrapped = (draw) => {
+      for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) draw(ox, oy);
+    };
+    g.fillStyle = '#3a2a1e'; g.fillRect(0, 0, s, s);
+    // one soft amber gradient per tile
+    const grad = g.createRadialGradient(s * 0.38, s * 0.42, 0, s * 0.38, s * 0.42, s * 0.62);
+    grad.addColorStop(0, 'rgba(184,121,42,0.34)');
+    grad.addColorStop(0.55, 'rgba(122,90,66,0.16)');
+    grad.addColorStop(1, 'rgba(58,42,30,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, s, s);
+    // ~40 long straight fracture lines, 1-2px
+    g.strokeStyle = '#8a6a3a'; g.lineCap = 'butt';
+    for (let i = 0; i < 40; i++) {
+      const x = rand() * s, y = rand() * s, a = rand() * Math.PI * 2;
+      const len = 120 + rand() * 260, dx = Math.cos(a) * len / 2, dy = Math.sin(a) * len / 2;
+      g.lineWidth = 1 + rand();
+      wrapped((ox, oy) => {
+        g.beginPath(); g.moveTo(x - dx + ox, y - dy + oy); g.lineTo(x + dx + ox, y + dy + oy); g.stroke();
+      });
+    }
+    // 8 bright chips
+    for (let i = 0; i < 8; i++) {
+      const cx = rand() * s, cy = rand() * s, r = 5 + rand() * 9, rot = rand() * Math.PI * 2;
+      g.fillStyle = '#c98a2e';
+      wrapped((ox, oy) => {
+        g.beginPath();
+        for (let v = 0; v < 5; v++) {
+          const a = rot + v / 5 * Math.PI * 2, rr = r * (0.6 + ((v * 37) % 10) / 16);
+          const px = cx + Math.cos(a) * rr + ox, py = cy + Math.sin(a) * rr + oy;
+          v ? g.lineTo(px, py) : g.moveTo(px, py);
+        }
+        g.closePath(); g.fill();
+      });
+    }
+  });
+  return _glassTex;
+}
 function signTexture(text, bg, fg) {
   return canvasTexture(256, (g, s) => {
     g.fillStyle = bg; g.fillRect(0, 0, s, s);
@@ -705,6 +801,8 @@ uniform vec3 uSunDir;
 uniform float uTime;
 uniform float uSparkle;
 uniform vec2 uWindOffset;
+uniform sampler2D uCrust;
+uniform float uCrustK;
 varying float vDepth;
 varying float vDug;
 varying float vPlot;
@@ -772,6 +870,11 @@ float near = (1.0 - smoothstep(0.12, 0.4, abs(vW.y - uRingY))) * smoothstep(0.35
 float ring = (1.0 - smoothstep(0.012, 0.03, abs(rd - uRing.z))) * uRing.w * near;
 float inside = (1.0 - smoothstep(uRing.z * 0.5, uRing.z, rd)) * uRing.w * near;
 sandCol = mix(sandCol, sandCol * 1.1 + 0.03, inside * 0.45);
+// Stages 3-4 ground overlay (STAGES-3-4 s.1.3): at uCrustK = 0 (yard,
+// wadi, and every stage until loadStage opts in) this mix is a no-op,
+// so those grounds stay pixel-identical. Salt pan sets 0.85, glass 0.75.
+vec3 crust = texture2D(uCrust, suv * 0.30).rgb;
+sandCol = mix(sandCol, sandCol * crust * 1.25, uCrustK * groundK);
 diffuseColor.rgb = sandCol;
 `;
 const SAND_FRAG_NORMAL = `
@@ -837,7 +940,9 @@ class SandView {
       uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
       uTime: { value: 0 },
       uSparkle: { value: 1 },
-      uWindOffset: { value: new THREE.Vector2(0, 0) }
+      uWindOffset: { value: new THREE.Vector2(0, 0) },
+      uCrust: { value: white1x1() },
+      uCrustK: { value: 0 }
     };
     const u = this.uniforms;
     // 2x render subdivision (0.25 m verts over the 0.5 m CPU cells):
@@ -879,7 +984,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v5'; // +uWindOffset
+    this.material.customProgramCacheKey = () => 'sand-v6'; // +uCrust/uCrustK overlay
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
@@ -927,6 +1032,17 @@ class SandView {
     this.material.dispose();
     if (this.mesh.customDepthMaterial) this.mesh.customDepthMaterial.dispose();
     this.tex.dispose();
+  }
+  /* Stages 3-4 overlay switch (STAGES-3-4 s.1.3): loadStage calls this
+     from the stage palette. tex is a texture, 'salt'/'glass', or
+     null/'none' for the white no-op; k is clamped to 0..1. The two
+     overlay textures are drawn once at first use and cached above. */
+  setCrust(tex, k) {
+    if (tex === 'salt' || tex === 'crust') tex = crustTexture();
+    else if (tex === 'glass') tex = glassTexture();
+    else if (!tex || tex === 'none') tex = white1x1();
+    this.uniforms.uCrust.value = tex;
+    this.uniforms.uCrustK.value = Math.max(0, Math.min(1, k || 0));
   }
   setRing(x, z, y, radius, strength) {
     this.uniforms.uRing.value.set(x, z, radius, strength);
