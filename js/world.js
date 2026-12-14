@@ -1906,7 +1906,24 @@ function contractKeyOf(id) {
 /* completed is keyed by contractKey(): legacy keeps its sequential count,
    any-order lists keep the finished ids (a count cannot say which). */
 function emptyContractState() {
-  return { activeId: null, baseline: 0, completed: { legacy: 0 } };
+  /* actives maps every accepted contract id to its accept-time baseline:
+     the any-order stage lists can hold all three at once, while the
+     legacy list stays sequential (one at a time). activeId/baseline
+     mirror the first active entry so older saves and readers that only
+     know the single-active shape keep working. */
+  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 } };
+}
+function contractIsActive(c) {
+  return !!c && !!contractState.actives &&
+    Object.prototype.hasOwnProperty.call(contractState.actives, c.id);
+}
+function contractBaseline(c) {
+  return contractIsActive(c) ? contractState.actives[c.id] : 0;
+}
+function syncContractMirror() {
+  const ids = Object.keys(contractState.actives || {});
+  contractState.activeId = ids.length ? ids[0] : null;
+  contractState.baseline = ids.length ? contractState.actives[ids[0]] : 0;
 }
 function contractDone(c) {
   const done = contractState.completed || {};
@@ -1926,6 +1943,7 @@ let contractsLoaded = false;
 let contractsOpen = false;
 let contractClaiming = false;
 let contractPanel = null;
+let contractRefreshAcc = 0;
 
 function contractById(id) {
   const key = contractKeyOf(id);
@@ -1933,28 +1951,49 @@ function contractById(id) {
   const list = key === 'legacy' ? CONTRACTS : STAGE_CONTRACTS[key];
   return list.find(c => c.id === id) || null;
 }
-function contractActive() { return contractById(contractState.activeId); }
+function contractActives() {
+  return Object.keys(contractState.actives || {})
+    .map(id => contractById(id)).filter(Boolean);
+}
+/* The headline active contract: the first active one on the current
+   board's list, else any active contract (saveHasProgress in core.js
+   only needs existence). With several any-order contracts accepted at
+   once this is just the first of them; per-contract state goes through
+   contractIsActive / contractProgressKg(c) / contractReady(c). */
+function contractActive() {
+  const actives = contractActives();
+  return contractList().find(c => contractIsActive(c)) || actives[0] || null;
+}
 function contractNext() {
   const list = contractList();
   if (list[0] && list[0].anyOrder) {
-    return list.find(c => !contractDone(c) && c.id !== contractState.activeId) || null;
+    return list.find(c => !contractDone(c) && !contractIsActive(c)) || null;
   }
   const n = (contractState.completed && contractState.completed.legacy) || 0;
   return n < CONTRACTS.length ? CONTRACTS[n] : null;
 }
 function contractAvailable(c) {
-  if (contractDone(c) || contractActive()) return false;
+  if (!c || contractDone(c) || contractIsActive(c)) return false;
+  /* Any-order contracts stay acceptable while siblings are active: all
+     three can be held at once. The legacy list stays one-at-a-time and
+     strictly in order. */
   if (c.anyOrder) return contractList().includes(c);
+  if (CONTRACTS.some(x => contractIsActive(x))) return false;
   const next = contractNext();
   return !!next && next.id === c.id;
 }
-function contractProgressKg() {
-  if (!contractActive()) return 0;
-  return Math.max(0, (state.totalRemoved || 0) - contractState.baseline);
+function contractProgressKg(c) {
+  const target = c || contractActive();
+  if (!target || !contractIsActive(target)) return 0;
+  return Math.max(0, (state.totalRemoved || 0) - contractBaseline(target));
 }
-function contractReady() {
-  const c = contractActive();
-  return !!c && contractProgressKg() >= c.goalKg;
+function contractReady(c) {
+  if (c) return contractIsActive(c) && contractProgressKg(c) >= c.goalKg;
+  return contractList().some(x => contractReady(x));
+}
+function contractReadyOne() {
+  return contractList().find(c => contractReady(c)) ||
+    contractActives().find(c => contractReady(c)) || null;
 }
 function nearContractsBoard() {
   return dist2d(player.pos.x, player.pos.z, CONTRACT_BOARD.x, CONTRACT_BOARD.z) <
@@ -1993,18 +2032,36 @@ function sanitizeContracts(raw) {
       }
     }
   }
-  const active = contractById(raw.activeId);
   const legacyNext = out.completed.legacy < CONTRACTS.length
     ? CONTRACTS[out.completed.legacy] : null;
-  const activeSane = active && (active.anyOrder
-    ? !(out.completed[contractKeyOf(active.id)] || []).includes(active.id)
-    : !!legacyNext && legacyNext.id === active.id);
-  if (activeSane &&
-      typeof raw.baseline === 'number' && Number.isFinite(raw.baseline) &&
-      raw.baseline >= 0 && raw.baseline <= 1e12) {
-    out.activeId = active.id;
-    out.baseline = raw.baseline;
+  /* Candidates: the actives map (any-order lists hold several at once)
+     plus the old single activeId/baseline pair, which older saves carry
+     and the mirror still writes. Each entry must be a known, unfinished
+     contract with a sane baseline; a legacy entry must be the next one
+     in line, which also caps legacy at one active. */
+  const candidates = [];
+  if (raw.actives && typeof raw.actives === 'object' &&
+      !Array.isArray(raw.actives)) {
+    for (const id of Object.keys(raw.actives)) {
+      candidates.push([id, raw.actives[id]]);
+    }
   }
+  if (raw.activeId &&
+      !candidates.some(([id]) => id === raw.activeId)) {
+    candidates.push([raw.activeId, raw.baseline]);
+  }
+  for (const [id, baseline] of candidates) {
+    const c = contractById(id);
+    if (!c || typeof baseline !== 'number' || !Number.isFinite(baseline) ||
+        baseline < 0 || baseline > 1e12) continue;
+    const sane = c.anyOrder
+      ? !(out.completed[contractKeyOf(c.id)] || []).includes(c.id)
+      : !!legacyNext && legacyNext.id === c.id;
+    if (sane) out.actives[c.id] = baseline;
+  }
+  const ids = Object.keys(out.actives);
+  out.activeId = ids.length ? ids[0] : null;
+  out.baseline = ids.length ? out.actives[ids[0]] : 0;
   return out;
 }
 async function loadContracts() {
@@ -2018,11 +2075,12 @@ async function loadContracts() {
   if (contractsOpen) renderContracts();
 }
 function acceptContract(id) {
-  if (!contractsLoaded || contractActive()) return false;
+  if (!contractsLoaded) return false;
   const c = contractList().find(x => x.id === id) || null;
   if (!c || !contractAvailable(c)) return false;
-  contractState.activeId = c.id;
-  contractState.baseline = state.totalRemoved || 0;
+  if (!contractState.actives) contractState.actives = {};
+  contractState.actives[c.id] = state.totalRemoved || 0;
+  syncContractMirror();
   saveContracts();
   sfx.click();
   toast('Contract accepted: remove ' + c.goalKg.toLocaleString('en-US') +
@@ -2030,15 +2088,20 @@ function acceptContract(id) {
   renderContracts();
   return true;
 }
-function claimContract() {
-  const c = contractActive();
-  /* The guard plus clearing the active contract synchronously, before
+function claimContract(id) {
+  /* No id claims the first ready contract (the old single-active call);
+     the board passes the row's id so each ready contract claims alone
+     and its active siblings keep their progress. */
+  const c = id ? contractById(id) : contractReadyOne();
+  /* The guard plus clearing the claimed contract synchronously, before
      any reward is paid, makes a double click / double E pay once only. */
-  if (!contractsLoaded || contractClaiming || !c || !contractReady()) return false;
+  if (!contractsLoaded || contractClaiming || !c || !contractReady(c)) {
+    return false;
+  }
   contractClaiming = true;
   try {
-    contractState.activeId = null;
-    contractState.baseline = 0;
+    delete contractState.actives[c.id];
+    syncContractMirror();
     if (c.anyOrder) {
       const key = contractKeyOf(c.id);
       if (!Array.isArray(contractState.completed[key])) {
@@ -2113,6 +2176,25 @@ function buildContractsUI() {
   document.getElementById('ds-contracts-close')
     .addEventListener('click', closeContracts);
 }
+function contractStatusText(c, done, active, available, progress) {
+  return done ? 'Completed'
+    : active ? 'Progress: ' + progress.toFixed(1) + ' / ' +
+        c.goalKg.toLocaleString('en-US') + ' kg'
+    : available ? 'Available'
+    : CONTRACTS.some(x => contractIsActive(x))
+      ? 'Finish the active contract first'
+      : 'Complete the previous contract first';
+}
+function contractButtonText(c, done, active, available, ready) {
+  return done ? 'DONE'
+    : ready ? 'CLAIM ' + contractRewardText(c)
+    : active ? 'IN PROGRESS'
+    : available ? 'ACCEPT CONTRACT' : 'LOCKED';
+}
+function contractButtonBackground(available, ready) {
+  return ready ? 'linear-gradient(180deg,#22c55e,#16a34a)'
+    : available ? 'linear-gradient(180deg,#eab308,#ca8a04)' : '#374151';
+}
 function renderContracts() {
   buildContractsUI();
   const wrap = document.getElementById('ds-contracts-list');
@@ -2124,22 +2206,18 @@ function renderContracts() {
   }
   contractList().forEach(c => {
     const done = contractDone(c);
-    const active = contractState.activeId === c.id;
+    const active = contractIsActive(c);
     const available = !active && contractAvailable(c);
-    const progress = active ? Math.min(contractProgressKg(), c.goalKg) : 0;
-    const ready = active && contractReady();
+    const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
+    const ready = active && contractReady(c);
     const row = document.createElement('div');
+    row.dataset.contractId = c.id;
     row.style.cssText = 'background:rgba(255,255,255,.06);border:1px solid ' +
       (ready ? 'rgba(74,222,128,.8)' : active ? 'rgba(250,204,21,.65)'
         : 'rgba(148,163,184,.3)') +
       ';border-radius:12px;padding:12px 14px;margin-bottom:10px;' +
       (done ? 'opacity:.6;' : '');
-    let status = done ? 'Completed'
-      : active ? 'Progress: ' + progress.toFixed(1) + ' / ' +
-          c.goalKg.toLocaleString('en-US') + ' kg'
-      : available ? 'Available'
-      : contractActive() ? 'Finish the active contract first'
-      : 'Complete the previous contract first';
+    const status = contractStatusText(c, done, active, available, progress);
     row.innerHTML =
       '<div style="display:flex;justify-content:space-between;gap:8px;">' +
       '<b style="font-size:15px;">' + c.name + '</b>' +
@@ -2147,29 +2225,84 @@ function renderContracts() {
       '</span></div>' +
       '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">Remove ' +
       c.goalKg.toLocaleString('en-US') + ' kg of sand</div>' +
-      '<div style="font-size:12px;color:#93a4bd;">' + status + '</div>' +
+      '<div class="ds-contract-status" style="font-size:12px;color:#93a4bd;">' +
+      status + '</div>' +
       (active
         ? '<div style="height:8px;border-radius:999px;background:rgba(15,23,42,.7);' +
-          'margin-top:8px;overflow:hidden;"><div style="height:100%;width:' +
+          'margin-top:8px;overflow:hidden;">' +
+          '<div class="ds-contract-bar-fill" style="height:100%;width:' +
           Math.round(progress / c.goalKg * 100) + '%;background:' +
           (ready ? '#4ade80' : '#facc15') + ';"></div></div>'
         : '');
     const btn = document.createElement('button');
+    btn.className = 'ds-contract-btn';
     btn.style.cssText = 'margin-top:10px;width:100%;pointer-events:auto;border:0;' +
       'border-radius:9px;padding:9px 0;font:800 13px system-ui,sans-serif;' +
       'letter-spacing:.04em;color:#fff;background:' +
-      (ready ? 'linear-gradient(180deg,#22c55e,#16a34a)'
-        : available ? 'linear-gradient(180deg,#eab308,#ca8a04)' : '#374151') +
+      contractButtonBackground(available, ready) +
       ';cursor:' + (ready || available ? 'pointer' : 'default') + ';';
-    btn.textContent = done ? 'DONE'
-      : ready ? 'CLAIM ' + contractRewardText(c)
-      : active ? 'IN PROGRESS'
-      : available ? 'ACCEPT CONTRACT' : 'LOCKED';
+    btn.textContent = contractButtonText(c, done, active, available, ready);
     btn.disabled = !(ready || available);
-    if (ready) btn.addEventListener('click', claimContract);
-    else if (available) btn.addEventListener('click', () => acceptContract(c.id));
+    /* One handler for the row's whole life: the live refresh below can
+       turn IN PROGRESS into CLAIM while the board stays open, and the
+       button must already know how to claim this contract then. */
+    btn.addEventListener('click', () => {
+      if (contractReady(c)) claimContract(c.id);
+      else if (contractAvailable(c)) acceptContract(c.id);
+    });
     row.appendChild(btn);
     wrap.appendChild(row);
+  });
+}
+/* The board freezes the world (paused), but progress can still move
+   under it (a claim-ready total reached as it opened, debug/test hooks,
+   another system crediting removed sand), so while it is open the rows
+   refresh in place: progress text, bar, and the CLAIM button appear
+   without closing and reopening. Nodes are updated, never replaced, so
+   a click already landing on a button is not lost to a re-render.
+   Driven from core's animate() loop (ART-DIRECTION: no interval timer
+   for moving/updating things), throttled here to ~10 refreshes a second. */
+function tickContractsLive(dt) {
+  if (!contractsOpen) { contractRefreshAcc = 0; return; }
+  contractRefreshAcc += dt;
+  if (contractRefreshAcc < 0.1) return;
+  contractRefreshAcc = 0;
+  refreshContractsLive();
+}
+function refreshContractsLive() {
+  if (!contractsOpen || !contractPanel) return;
+  const rows = contractPanel.querySelectorAll('[data-contract-id]');
+  if (!rows.length || rows.length !== contractList().length) {
+    renderContracts();
+    return;
+  }
+  rows.forEach(row => {
+    const c = contractById(row.dataset.contractId);
+    if (!c) return;
+    const done = contractDone(c);
+    const active = contractIsActive(c);
+    const available = !active && contractAvailable(c);
+    const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
+    const ready = active && contractReady(c);
+    row.style.borderColor = ready ? 'rgba(74,222,128,.8)'
+      : active ? 'rgba(250,204,21,.65)' : 'rgba(148,163,184,.3)';
+    const statusEl = row.querySelector('.ds-contract-status');
+    if (statusEl) {
+      statusEl.textContent =
+        contractStatusText(c, done, active, available, progress);
+    }
+    const fill = row.querySelector('.ds-contract-bar-fill');
+    if (fill) {
+      fill.style.width = Math.round(progress / c.goalKg * 100) + '%';
+      fill.style.background = ready ? '#4ade80' : '#facc15';
+    }
+    const btn = row.querySelector('.ds-contract-btn');
+    if (btn) {
+      btn.textContent = contractButtonText(c, done, active, available, ready);
+      btn.disabled = !(ready || available);
+      btn.style.background = contractButtonBackground(available, ready);
+      btn.style.cursor = ready || available ? 'pointer' : 'default';
+    }
   });
 }
 function openContracts() {
@@ -2183,10 +2316,12 @@ function openContracts() {
   if (document.pointerLockElement) document.exitPointerLock();
   sfx.click();
   renderContracts();
+  contractRefreshAcc = 0;
 }
 function closeContracts() {
   if (!contractsOpen) return;
   contractsOpen = false;
+  contractRefreshAcc = 0;
   if (contractPanel) contractPanel.style.display = 'none';
   paused = false;
   playStartTs = Date.now();
@@ -2216,14 +2351,21 @@ function contractsPromptHtml() {
   if (!started || paused || shopOpen || contractsOpen || !nearContractsBoard() ||
       (typeof hubTarget === 'function' && hubTarget())) return '';
   const open = isTouch ? 'Tap <b>CONTRACTS</b>' : 'Press <b>E</b>';
-  if (contractReady()) {
+  const readyOne = contractList().find(c => contractReady(c));
+  if (readyOne) {
     return open + ' — contract ready: claim <b>' +
-      contractRewardText(contractActive()) + '</b> at the <b>CONTRACTS</b> board';
+      contractRewardText(readyOne) + '</b> at the <b>CONTRACTS</b> board';
   }
-  if (contractActive()) {
+  const activesHere = contractList().filter(c => contractIsActive(c));
+  if (activesHere.length > 1) {
+    return 'Contracts: ' + activesHere.length + ' active · ' + open +
+      ' for the <b>CONTRACTS</b> board';
+  }
+  if (activesHere.length === 1) {
+    const c = activesHere[0];
     return 'Contract: ' +
-      Math.min(contractProgressKg(), contractActive().goalKg).toFixed(1) +
-      ' / ' + contractActive().goalKg.toLocaleString('en-US') + ' kg · ' + open +
+      Math.min(contractProgressKg(c), c.goalKg).toFixed(1) +
+      ' / ' + c.goalKg.toLocaleString('en-US') + ' kg · ' + open +
       ' for the <b>CONTRACTS</b> board';
   }
   if (contractNext()) {
@@ -2246,7 +2388,11 @@ window.Contracts = {
   stageDefs: STAGE_CONTRACTS,
   list: contractList,
   key: contractKey,
-  state: () => Object.assign({}, contractState),
+  state: () => Object.assign({}, contractState,
+    { actives: Object.assign({}, contractState.actives) }),
+  actives: () => contractActives().map(c => c.id),
+  isActive: id => contractIsActive(contractById(id)),
+  available: id => contractAvailable(contractById(id)),
   progressKg: contractProgressKg,
   ready: contractReady,
   accept: acceptContract,
