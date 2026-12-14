@@ -15,7 +15,7 @@ const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const exists = p => fs.existsSync(path.join(ROOT, p));
 
 const GAME_SCRIPTS = [
-  'js/core.js', 'js/sand.js', 'js/world.js', 'js/shop.js',
+  'js/cg.js', 'js/core.js', 'js/sand.js', 'js/world.js', 'js/shop.js',
   'js/ui.js', 'js/save.js', 'js/skills.js', 'js/settings.js'
 ];
 
