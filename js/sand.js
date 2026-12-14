@@ -918,6 +918,11 @@ const SAND_FRAG_EMISSIVE = `
 class SandView {
   constructor(field) {
     this.field = field;
+    // STAGES-3-4 s.1.3: both overlay textures are drawn once at boot.
+    // Warm the cache on the first SandView so the first setCrust on a
+    // stage 3/4 load never pays the draw; later rebuilds hit the cache.
+    crustTexture();
+    glassTexture();
     const { nx, nz } = field;
     this.data = new Float32Array(nx * nz * 4);
     this.tex = new THREE.DataTexture(this.data, nx, nz, THREE.RGBAFormat, THREE.FloatType);
@@ -1036,7 +1041,8 @@ class SandView {
   /* Stages 3-4 overlay switch (STAGES-3-4 s.1.3): loadStage calls this
      from the stage palette. tex is a texture, 'salt'/'glass', or
      null/'none' for the white no-op; k is clamped to 0..1. The two
-     overlay textures are drawn once at first use and cached above. */
+     overlay textures are drawn once at boot (warmed in the constructor
+     above) and cached, so this only swaps the uniform. */
   setCrust(tex, k) {
     if (tex === 'salt' || tex === 'crust') tex = crustTexture();
     else if (tex === 'glass') tex = glassTexture();
