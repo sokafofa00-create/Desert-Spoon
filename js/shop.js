@@ -431,6 +431,7 @@ function ensureShopStyles() {
     '.ds-afford{background:#f7d117;color:#1e293b;font-size:15px;}' +
     '.ds-pricey{background:#2f4767;color:#f7d117;cursor:default;}' +
     '.ds-lockbtn{background:#48586d;color:#cbd5e1;cursor:default;}' +
+    '.ds-btn .ds-lockprice{display:block;font-size:12px;font-weight:800;margin-top:2px;color:#94a3b8;}' +
     '.ds-footer{font-size:11px;color:#93a4bd;margin-top:10px;text-align:center;}' +
     '.ds-balance{display:flex;align-items:center;gap:8px;color:#ffd94d;}' +
     '.ds-coin{width:24px;height:24px;border-radius:50%;background:#ffd94d;color:#92400e;' +
@@ -519,7 +520,10 @@ function renderShop() {
       btn.className = 'ds-btn ds-equip'; btn.textContent = 'EQUIP';
       btn.onclick = () => equip(item.id, kind);
     } else if (lock) {
-      btn.className = 'ds-btn ds-lockbtn'; btn.textContent = 'LOCKED';
+      // Locked rows still show the price (grey, same $ formatting as
+      // open rows) so the player can save toward it; buy stays locked.
+      btn.className = 'ds-btn ds-lockbtn';
+      btn.innerHTML = 'LOCKED<span class="ds-lockprice">$' + item.price + '</span>';
       btn.disabled = true; btn.title = lock;
     } else if (state.money >= item.price) {
       btn.className = 'ds-btn ds-afford'; btn.textContent = '$' + item.price;
