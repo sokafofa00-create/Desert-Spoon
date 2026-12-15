@@ -2899,8 +2899,13 @@ function buildHandTool() {
   sandMound.position.set(moundPos[0], moundPos[1], moundPos[2]);
   sandMound.visible = false;
   handTool.add(sandMound);
-  handTool.position.set(0.38, -0.36, -0.62);
-  handTool.rotation.set(0.35, 0, -0.25);
-  handTool.scale.setScalar((tool && tool.modelScale) || 0.78);
+  // Same B3 framing as animate() in core.js (which overwrites this every
+  // frame): bigger tools sit farther back, higher, a touch left and
+  // straighter, so the whole tool stays inside a 16:9 frame.
+  const toolScale = (tool && tool.modelScale) || 0.78;
+  const over = Math.max(0, toolScale - 0.78);
+  handTool.position.set(0.34 - over * 0.14, -0.27 + over * 0.14, -0.72 - over * 0.85);
+  handTool.rotation.set(0.40 - over * 0.10, 0, -0.28 + over * 0.18);
+  handTool.scale.setScalar(toolScale);
   camera.add(handTool);
 }
