@@ -1029,15 +1029,17 @@ class SandView {
     this.mesh.receiveShadow = true;
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
-    /* B5 ground ring: the shader ring lives in the sand surface, so on
-       the asphalt lot it is buried under the lot plane (and feather-
-       discarded on thin sand) — the aiming ring simply vanished there.
-       This flat ring + centre dot floats just above the surface for
-       non-diggable ground, so the ring is always visible; on diggable
-       sand the conforming shader ring takes over and this hides. */
+    /* B5 aiming ring overlay: the shader ring lives in the sand
+       surface, so on the asphalt lot it is buried under the lot plane
+       (and feather-discarded on thin sand) — the ring simply vanished
+       there; on a pile its near half is covered by the sand in front
+       of it, leaving a broken arc. This flat ring + centre dot floats
+       just above the surface with depthTest off, so it always draws
+       as one full, unbroken circle over the sand/asphalt; the shader
+       ring underneath still tints the diggable area inside it. */
     this.ringMat = new THREE.MeshBasicMaterial({
       color: 0xffb03a, transparent: true, opacity: 0.55,
-      depthWrite: false, side: THREE.DoubleSide
+      depthWrite: false, depthTest: false, side: THREE.DoubleSide
     });
     this.ringMesh = new THREE.Group();
     const ringBand = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.0, 48), this.ringMat);
@@ -1046,9 +1048,9 @@ class SandView {
     ringDot.rotation.x = -Math.PI / 2;
     this.ringMesh.add(ringBand);
     this.ringMesh.add(ringDot);
-    this.ringMesh.renderOrder = 10;
-    ringBand.renderOrder = 10;
-    ringDot.renderOrder = 10;
+    this.ringMesh.renderOrder = 999;
+    ringBand.renderOrder = 999;
+    ringDot.renderOrder = 999;
     this.ringMesh.visible = false;
     this.mesh.add(this.ringMesh);
   }
@@ -1101,28 +1103,30 @@ class SandView {
     this.uniforms.uCrust.value = tex;
     this.uniforms.uCrustK.value = Math.max(0, Math.min(1, k || 0));
   }
-  /* mode 'dig': bright shader ring conforming to the sand at the dig
-     point. mode 'ground': dimmer floating ring on non-diggable ground
-     (asphalt, feather edge, clamped horizon point) so the aiming ring
-     never disappears. No mode / strength 0 hides both (legacy callers). */
+  /* mode 'dig': bright full-circle overlay at the dig point, shader
+     tint inside it. mode 'ground': dimmer overlay on non-diggable
+     ground (asphalt, feather edge, clamped horizon point), exactly
+     under the crosshair, so the aiming ring never disappears and
+     never breaks into an arc on a pile. Strength 0 hides both. */
   setRing(x, z, y, radius, strength, mode) {
-    if (mode === 'ground' && strength > 0 && radius > 0) {
+    if (!(strength > 0 && radius > 0)) {
+      this.ringMesh.visible = false;
       this.uniforms.uRing.value.set(x, z, radius, 0);
       this.uniforms.uRingY.value = y;
-      const f = this.field, e = 0.35;
-      const gx = (f.height(x + e, z) - f.height(x - e, z)) / (2 * e);
-      const gz = (f.height(x, z + e) - f.height(x, z - e)) / (2 * e);
-      const n = new THREE.Vector3(-gx, 1, -gz).normalize();
-      this.ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-      this.ringMesh.position.set(x, y + 0.09, z);
-      this.ringMesh.scale.set(radius, 1, radius);
-      this.ringMat.opacity = Math.max(0.3, Math.min(0.75, strength));
-      this.ringMesh.visible = true;
       return;
     }
-    this.ringMesh.visible = false;
-    this.uniforms.uRing.value.set(x, z, radius, strength);
+    this.uniforms.uRing.value.set(x, z, radius, mode === 'dig' ? strength : 0);
     this.uniforms.uRingY.value = y;
+    const f = this.field, e = 0.35;
+    const gx = (f.height(x + e, z) - f.height(x - e, z)) / (2 * e);
+    const gz = (f.height(x, z + e) - f.height(x, z - e)) / (2 * e);
+    const n = new THREE.Vector3(-gx, 1, -gz).normalize();
+    this.ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    this.ringMesh.position.set(x, y + 0.09, z);
+    this.ringMesh.scale.set(radius, 1, radius);
+    this.ringMat.opacity = mode === 'dig' ? 0.95
+      : Math.max(0.3, Math.min(0.75, strength));
+    this.ringMesh.visible = true;
   }
 }
 

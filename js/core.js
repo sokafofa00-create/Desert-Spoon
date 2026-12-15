@@ -818,9 +818,14 @@ function aimField(groundOpt) {
   /* Forgiving edge dig: aiming at the shallow skirt of a pile, or just
      off it on the asphalt, used to refuse the dig entirely — the centre
      had to sit on deep sand. Snap the bowl to the best nearby plot cell
-     instead: within the tool's radius plus a hand's breadth, preferring
-     close and deep, still inside reach and never through a solid. */
-  const searchR = Math.max(1.0, tool.radius + 0.5);
+     instead, but only a small step: at most 0.75 m from the crosshair,
+     whatever the tool radius (a shovel used to jump ~1.8 m sideways, so
+     the ring sat somewhere the player was not looking). Preferring
+     close and deep, still inside reach and never through a solid. If
+     no diggable sand lies inside that step, there is no dig: the dim
+     ground ring stays exactly under the crosshair and the prompt says
+     so. */
+  const searchR = 0.75;
   const c = field.cell;
   const i0 = Math.max(1, Math.floor((hit.x - searchR - field.x0) / c));
   const i1 = Math.min(field.nx - 2, Math.ceil((hit.x + searchR - field.x0) / c));
@@ -1402,6 +1407,9 @@ function animate() {
     setPrompt(contractsPrompt); // contracts board (world.js), same pill
   } else if (hit) {
     setPrompt(isTouch ? 'Hold <b>DIG</b> to dig' : 'Hold <b>mouse</b> to dig');
+  } else if (ground) {
+    // dim ring under the crosshair, no diggable sand within the snap step
+    setPrompt('Not diggable here — aim at a sand pile to dig');
   } else if (onLot(player.pos.x, player.pos.z)) {
     setPrompt('Walk to the sand piles at the lot edge to dig');
   } else {
