@@ -1250,15 +1250,33 @@ function animate() {
     const idle = Math.sin(performance.now() * 0.0016) * 0.004;
     const pourP = sellProgress();
     const pour = sellAnim ? Math.max(0, Math.min(1, pourP / 0.15, (1 - pourP) / 0.15)) : 0;
-    handTool.position.set(0.38, -0.36 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) + pour * 0.1, -0.62 - dip * 0.04 - swingDip * 0.05 - pour * 0.08);
-    handTool.rotation.set(0.45 + dip * 0.3 + swingDip * 0.4 + pour * 0.85, 0, -0.35 - pour * 0.3);
     const squash = 1 - 0.1 * swingDip;
-    handTool.scale.set(0.78, 0.78 * squash, 0.78);
+    // B3: the catalog scale per tool (was pinned to the spoon's 0.78, so
+    // every later tool rendered spoon-sized); squash rides on top of it
+    const toolScale = (TOOLS[state.tool] && TOOLS[state.tool].modelScale) || 0.78;
+    // B3 framing: at the old fixed spot the bigger tools ran off the
+    // right edge and the spoon's handle end fell below the frame. As
+    // modelScale grows past the spoon's 0.78, pull the tool back, lift
+    // it, ease it left and straighten the sideways tilt, so the whole
+    // tool — blade head to handle end — stays inside a 16:9 frame even
+    // for the largest tool (1.4), while still reading bigger on screen
+    // than the spoon. The pour also shifts left so its extra tilt does
+    // not push the blade out of the right edge.
+    const over = Math.max(0, toolScale - 0.78);
+    handTool.position.set(0.34 - over * 0.14 - pour * 0.05,
+      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) + pour * 0.1,
+      -0.72 - over * 0.85 - dip * 0.04 - swingDip * 0.05 - pour * 0.08);
+    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 + swingDip * 0.4 + pour * 0.85,
+      0, -0.28 + over * 0.18 - pour * 0.3);
+    handTool.scale.set(toolScale, toolScale * squash, toolScale);
     if (sandMound) {
       const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
       sandMound.visible = fill > 0.02;
       const ms = 0.4 + fill * 0.75;
-      sandMound.scale.set(ms, 0.45 * ms + 0.1, ms * 1.25);
+      // heap shape is per model (spoon bowl vs trowel/shovel blade);
+      // it grows with the load and drains with the pour via displayLoadKg
+      const b = sandMound.userData.baseScale || [1, 0.45, 1.25];
+      sandMound.scale.set(b[0] * ms, b[1] * (0.55 + fill * 0.65), b[2] * ms);
     }
   }
 
