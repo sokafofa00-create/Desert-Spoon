@@ -790,18 +790,67 @@ function hubTarget() {
   return null;
 }
 function onLot(x, z) { return lotMask(x, z) > 0.5; }
-function aimField() {
+/* B5: the ground under the crosshair, whatever it is — sand, asphalt,
+   thin feather edge. The aiming ring rides this point so it never
+   vanishes just because the surface is not diggable; aimField() below
+   decides separately whether (and where) a dig actually lands. */
+function aimGround() {
   const eye = new THREE.Vector3(player.pos.x, eyeY(), player.pos.z);
   const dir = new THREE.Vector3(0, 0, -1)
     .applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ'));
   const reach = TOOLS[state.tool].reach;
   const hit = field.raycast(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, reach);
   if (!hit) return null;
-  if (!field.inPlot(hit.x, hit.z)) return null;
-  if (field.depthAt(hit.x, hit.z) < 0.03) return null;
-  // no digging through buildings or the fence: both are solid boxes
-  if (segmentBlocked(eye.x, eye.z, hit.x, hit.z)) return null;
+  hit.eyeX = eye.x; hit.eyeZ = eye.z; hit.reach = reach;
   return hit;
+}
+function aimField(groundOpt) {
+  const hit = groundOpt || aimGround();
+  if (!hit) return null;
+  const tool = TOOLS[state.tool];
+  // no digging through buildings or the fence: both are solid boxes
+  const direct = field.inPlot(hit.x, hit.z) && field.depthAt(hit.x, hit.z) >= 0.03 &&
+    !segmentBlocked(hit.eyeX, hit.eyeZ, hit.x, hit.z);
+  if (direct && field.depthAt(hit.x, hit.z) >= 0.12) {
+    hit.diggable = true; hit.snapped = false;
+    return hit;
+  }
+  /* Forgiving edge dig: aiming at the shallow skirt of a pile, or just
+     off it on the asphalt, used to refuse the dig entirely — the centre
+     had to sit on deep sand. Snap the bowl to the best nearby plot cell
+     instead: within the tool's radius plus a hand's breadth, preferring
+     close and deep, still inside reach and never through a solid. */
+  const searchR = Math.max(1.0, tool.radius + 0.5);
+  const c = field.cell;
+  const i0 = Math.max(1, Math.floor((hit.x - searchR - field.x0) / c));
+  const i1 = Math.min(field.nx - 2, Math.ceil((hit.x + searchR - field.x0) / c));
+  const j0 = Math.max(1, Math.floor((hit.z - searchR - field.z0) / c));
+  const j1 = Math.min(field.nz - 2, Math.ceil((hit.z + searchR - field.z0) / c));
+  let best = null, bestScore = Infinity;
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const k = j * field.nx + i;
+      if (!field.plot[k]) continue;
+      const depth = field.top[k] - field.base[k];
+      if (depth < 0.06) continue;
+      const x = field.x0 + i * c, z = field.z0 + j * c;
+      const d = Math.hypot(x - hit.x, z - hit.z);
+      if (d > searchR) continue;
+      if (Math.hypot(x - hit.eyeX, z - hit.eyeZ) > hit.reach + 0.6) continue;
+      if (segmentBlocked(hit.eyeX, hit.eyeZ, x, z)) continue;
+      const score = d - Math.min(depth, 0.6) * 0.35;
+      if (score < bestScore) { bestScore = score; best = { x, z }; }
+    }
+  }
+  if (best) {
+    return {
+      x: best.x, z: best.z, y: field.height(best.x, best.z), t: hit.t,
+      eyeX: hit.eyeX, eyeZ: hit.eyeZ, reach: hit.reach,
+      diggable: true, snapped: true, aimX: hit.x, aimZ: hit.z
+    };
+  }
+  if (direct) { hit.diggable = true; hit.snapped = false; return hit; }
+  return null;
 }
 /* 2D slab test: does the eye->hit segment cross a building or fence
    panel footprint? The eye is always below their tops, so a crossing means
@@ -1235,10 +1284,24 @@ function animate() {
   }
 
   // aiming (once per frame, reused for digging, tool anim, prompt, ring)
-  const hit = aimField();
+  const ground = aimGround();
+  const hit = aimField(ground);
   const full = state.loadKg >= bagCapacity();
-  if (hit) sandView.setRing(hit.x, hit.z, hit.y, TOOLS[state.tool].radius, 1);
-  else sandView.setRing(0, 0, 0, 0, 0);
+  /* B5: the ring never disappears. On diggable sand (including a
+     snapped edge dig) it is the bright shader ring at the dig point;
+     on asphalt or any other non-diggable ground it stays as a dimmer
+     ground ring under the crosshair; looking at the horizon it clamps
+     to max reach in the facing direction instead of switching off. */
+  if (hit) {
+    sandView.setRing(hit.x, hit.z, hit.y, TOOLS[state.tool].radius, 1, 'dig');
+  } else if (ground) {
+    sandView.setRing(ground.x, ground.z, ground.y, TOOLS[state.tool].radius, 0.55, 'ground');
+  } else {
+    const r = TOOLS[state.tool].reach * 0.92;
+    const rx = player.pos.x - Math.sin(player.yaw) * r;
+    const rz = player.pos.z - Math.cos(player.yaw) * r;
+    sandView.setRing(rx, rz, field.height(rx, rz), TOOLS[state.tool].radius, 0.4, 'ground');
+  }
 
   // floating tool: walk bob + digging dip + swing arc; bowl fills with load
   if (handTool) {
@@ -1504,7 +1567,7 @@ async function boot() {
       get playerPos() { return { x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch, groundY: groundY(player.pos.x, player.pos.z) }; },
       get digHeld() { return digHeld; },
       get kgPerM3() { return kgPerM3; },
-      aim: () => { const h = aimField(); return h ? { x: h.x, y: h.y, z: h.z, t: h.t, depth: field.depthAt(h.x, h.z) } : null; },
+      aim: () => { const g = aimGround(); const h = aimField(g); return h ? { x: h.x, y: h.y, z: h.z, t: h.t, depth: field.depthAt(h.x, h.z), snapped: !!h.snapped, aimX: h.aimX, aimZ: h.aimZ } : (g ? { x: g.x, y: g.y, z: g.z, t: g.t, depth: field.depthAt(g.x, g.z), diggable: false } : null); },
       start: startGame,
       teleport: (x, z) => { player.pos.x = x; player.pos.z = z; },
       lookAt: (x, z) => { player.yaw = Math.atan2(-(x - player.pos.x), -(z - player.pos.z)); player.pitch = -0.1; },
