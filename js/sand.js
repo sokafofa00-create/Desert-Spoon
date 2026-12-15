@@ -880,7 +880,7 @@ float trough = 1.0 - smoothstep(-0.95, -0.45, rippleSin);
 sandCol *= 1.0 + (crest * 0.11 - trough * 0.09) * rippleFade;
 float rd = length(vW.xz - uRing.xy);
 float near = (1.0 - smoothstep(0.12, 0.4, abs(vW.y - uRingY))) * smoothstep(0.35, 0.7, normalize(vNW).y);
-float ring = (1.0 - smoothstep(0.012, 0.03, abs(rd - uRing.z))) * uRing.w * near;
+float ring = (1.0 - smoothstep(0.006, 0.016, abs(rd - uRing.z))) * uRing.w * near;
 float inside = (1.0 - smoothstep(uRing.z * 0.5, uRing.z, rd)) * uRing.w * near;
 sandCol = mix(sandCol, sandCol * 1.1 + 0.03, inside * 0.45);
 // Stages 3-4 ground overlay (STAGES-3-4 s.1.3): at uCrustK = 0 (yard,
@@ -936,7 +936,7 @@ const SAND_FRAG_EMISSIVE = `
                 * pow(max(dot(Nv, normalize(Vv + uSunDir)), 0.0), 20.0);
     totalEmissiveRadiance += vec3(1.0, 0.9, 0.7) * sheen * 0.30 * uSparkle * rippleFade;
   }
-  totalEmissiveRadiance += uRingCol * ring * 0.45;
+  totalEmissiveRadiance += uRingCol * ring * 0.35;
 }
 `;
 
@@ -965,7 +965,7 @@ class SandView {
       uTintA: { value: new THREE.Color('#e8b977') },
       uTintB: { value: new THREE.Color('#c99a5e') },
       uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
-      uRingCol: { value: new THREE.Color(1, 0.62, 0.1) },
+      uRingCol: { value: new THREE.Color(1, 0.45, 0.08) },
       uRingY: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
       uTime: { value: 0 },
@@ -1032,25 +1032,26 @@ class SandView {
     /* B5 aiming ring overlay: the shader ring lives in the sand
        surface, so on the asphalt lot it is buried under the lot plane
        (and feather-discarded on thin sand) — the ring simply vanished
-       there; on a pile its near half is covered by the sand in front
-       of it, leaving a broken arc. This flat ring + centre dot floats
-       just above the surface with depthTest off, so it always draws
-       as one full, unbroken circle over the sand/asphalt; the shader
-       ring underneath still tints the diggable area inside it. */
+       there. This thin flat ring + tiny centre dot sits just above
+       the surface (see setRing) so the mark shows on asphalt too,
+       but depthTest stays ON and renderOrder stays normal: the ring
+       is a mark on the ground, so the shop counter, the fence, the
+       tool in hand and the near lip of a pile all cover it exactly
+       like anything else lying on the ground. (depthTest off drew it
+       over everything, floating rings included — reverted.) The
+       shader ring underneath still tints the diggable area inside. */
     this.ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffb03a, transparent: true, opacity: 0.55,
-      depthWrite: false, depthTest: false, side: THREE.DoubleSide
+      color: 0xf97316, transparent: true, opacity: 0.55,
+      depthWrite: false, depthTest: true, side: THREE.DoubleSide
     });
     this.ringMesh = new THREE.Group();
-    const ringBand = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.0, 48), this.ringMat);
-    const ringDot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 20), this.ringMat);
+    // inner 0.97: a truly thin line (~2 cm at spoon radius), not a band
+    const ringBand = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 64), this.ringMat);
+    const ringDot = new THREE.Mesh(new THREE.CircleGeometry(0.03, 20), this.ringMat);
     ringBand.rotation.x = -Math.PI / 2;
     ringDot.rotation.x = -Math.PI / 2;
     this.ringMesh.add(ringBand);
     this.ringMesh.add(ringDot);
-    this.ringMesh.renderOrder = 999;
-    ringBand.renderOrder = 999;
-    ringDot.renderOrder = 999;
     this.ringMesh.visible = false;
     this.mesh.add(this.ringMesh);
   }
@@ -1103,11 +1104,14 @@ class SandView {
     this.uniforms.uCrust.value = tex;
     this.uniforms.uCrustK.value = Math.max(0, Math.min(1, k || 0));
   }
-  /* mode 'dig': bright full-circle overlay at the dig point, shader
-     tint inside it. mode 'ground': dimmer overlay on non-diggable
-     ground (asphalt, feather edge, clamped horizon point), exactly
-     under the crosshair, so the aiming ring never disappears and
-     never breaks into an arc on a pile. Strength 0 hides both. */
+  /* mode 'dig': thin orange line at the dig point, shader tint
+     inside it. mode 'ground': dimmer line on non-diggable ground
+     (asphalt, feather edge, clamped horizon point), exactly under
+     the crosshair, so the aiming ring never disappears. The line
+     lifts only 0.06 m off the surface (clear of the 0.05 asphalt
+     plane, under the 0.1 cap) and depthTest occludes it naturally:
+     on a pile the near lip covering part of it is correct, not a
+     bug to draw over. Strength 0 hides both. */
   setRing(x, z, y, radius, strength, mode) {
     if (!(strength > 0 && radius > 0)) {
       this.ringMesh.visible = false;
@@ -1122,7 +1126,7 @@ class SandView {
     const gz = (f.height(x, z + e) - f.height(x, z - e)) / (2 * e);
     const n = new THREE.Vector3(-gx, 1, -gz).normalize();
     this.ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-    this.ringMesh.position.set(x, y + 0.09, z);
+    this.ringMesh.position.set(x, y + 0.06, z);
     this.ringMesh.scale.set(radius, 1, radius);
     this.ringMat.opacity = mode === 'dig' ? 0.95
       : Math.max(0.3, Math.min(0.75, strength));
