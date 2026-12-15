@@ -2740,10 +2740,12 @@ function initScene() {
   camera.position.set(0, 1.7, 14);
   scene.add(camera);
 
-  // B6 lighting: one strong low warm sun (long soft shadows), a weak
-  // hemisphere with warm ground bounce so shadowed sand stays warm brown
-  // (not grey), plus one cool fill from the north with no shadow.
-  scene.add(new THREE.HemisphereLight(0xe8dcca, 0xc98a54, 0.55));
+  // B6 lighting: one strong low warm sun (long soft shadows) and a weak
+  // hemisphere with a warm-brown ground bounce so shadowed sand stays
+  // warm brown (not grey, not green). No cool fill: blue fill over the
+  // warm ground bounce turned the shadows olive/green (coordinator
+  // review), so the hemisphere alone carries the shadow side.
+  scene.add(new THREE.HemisphereLight(0xe8dcca, 0x9a6b45, 0.65));
   sun = new THREE.DirectionalLight(0xffe0b8, 3.2);
   sun.castShadow = true;
   const isMobile = (window.devicePixelRatio || 1) > 1.5 || (window.innerWidth < 820);
@@ -2755,11 +2757,6 @@ function initScene() {
   sun.shadow.radius = 2;
   scene.add(sun);
   scene.add(sun.target);
-  const fill = new THREE.DirectionalLight(0xbfd9ff, 0.15);
-  fill.position.set(0, 18, -30); // from the north (-z), opposite the sun
-  fill.castShadow = false;
-  scene.add(fill);
-  scene.add(fill.target);
 
   // the sand terrain (heightfield) — the ground itself
   sandView = new SandView(field);

@@ -29,7 +29,7 @@ const stormState = {
   baseColor: new THREE.Color('#7fb6e8'), dustColor: new THREE.Color('#c9a071'),
   fromDust: new THREE.Color('#c9a071'), toDust: new THREE.Color('#c9a071'),
   skyColor: new THREE.Color('#7fb6e8'),
-  cur: { near: 65, far: 190, mix: 0, sun: 3.2, hemi: 0.55, windVol: 0.22, windRate: 1 }
+  cur: { near: 65, far: 190, mix: 0, sun: 3.2, hemi: 0.65, windVol: 0.22, windRate: 1 }
 };
 /* Seeded RNG (mulberry32) so ?stormseed=N reproduces the same schedule. */
 let stormRngState = stormState.seed >>> 0;
@@ -43,8 +43,8 @@ function stormRand() {
 function stormRange(lo, hi) { return stormDur(lo + stormRand() * (hi - lo)); }
 /* Phase endpoints (s.3.2 + s.4). Each phase lerps from the previous key. */
 const STORM_KEYS = {
-  calm:  { near: 65, far: 190, mix: 0,    dust: '#c9a071', sun: 3.2,  hemi: 0.55, windVol: 0.22, windRate: 1 },
-  watch: { near: 65, far: 190, mix: 0.12, dust: '#c9a071', sun: 3.0,  hemi: 0.55, windVol: 0.34, windRate: 0.92 },
+  calm:  { near: 65, far: 190, mix: 0,    dust: '#c9a071', sun: 3.2,  hemi: 0.65, windVol: 0.22, windRate: 1 },
+  watch: { near: 65, far: 190, mix: 0.12, dust: '#c9a071', sun: 3.0,  hemi: 0.65, windVol: 0.34, windRate: 0.92 },
   wall:  { near: 40, far: 110, mix: 0.45, dust: '#c39a6a', sun: 1.9,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 },
   pass:  { near: 30, far: 85,  mix: 0.7,  dust: '#b98f60', sun: 1.4,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 }
 };
