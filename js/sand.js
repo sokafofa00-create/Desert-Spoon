@@ -255,12 +255,26 @@ function lotMask(x, z) {
   const d = Math.hypot(dx, dz);
   return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
 }
+function yardMask(x, z) {
+  // B7a: 1 inside the fenced yard (|x| <= 33, |z| <= 30), 0 outside,
+  // smoothstep over 1.5 m outside the fence line, so the base is flat
+  // asphalt level everywhere inside and dunes only rise beyond it.
+  const dx = Math.max(Math.abs(x) - 33, 0);
+  const dz = Math.max(Math.abs(z) - 30, 0);
+  const d = Math.hypot(dx, dz);
+  const t = Math.min(1, Math.max(0, d / 1.5));
+  return 1 - t * t * (3 - 2 * t);
+}
 function buildField(stage) {
   const L = stage.layout, FD = stage.bounds.field;
   const f = new SandField(FD.nx, FD.nz, FD.cell, FD.x0, FD.z0, 34);
   const fbm = makeNoise2D(L.seed);
   const rand = mulberry32(L.moundSeed);
   const moundH = L.mounds.map(() => L.moundHMin + rand() * L.moundHRange);
+  // B7a save migration: per-cell baseNew - baseOld, so restoreField can
+  // shift a pre-B7a save's tops by exactly the base change and keep
+  // every cell's sand depth (no refill, no lost sand).
+  f.baseShift = new Float32Array(f.nx * f.nz);
   for (let j = 0; j < f.nz; j++) {
     for (let i = 0; i < f.nx; i++) {
       const k = j * f.nx + i;
@@ -271,7 +285,9 @@ function buildField(stage) {
       // build-time settle finishes fast and dunes don't slump away.
       let dune = 0.55 * fbm(x * 0.045, z * 0.045) + 0.2 * fbm(x * 0.13 + 5, z * 0.13 + 9);
       dune = Math.max(0, dune) * 0.9; // 0..~0.9 m swells
-      f.base[k] = 0.02 + dune * (1 - m);
+      const baseOld = 0.02 + dune * (1 - m);
+      f.base[k] = 0.02 + dune * (1 - yardMask(x, z));
+      f.baseShift[k] = f.base[k] - baseOld;
       // sand depth: mound bumps + thin cover over the dunes, none on the lot
       let depth = 0;
       for (let s = 0; s < L.mounds.length; s++) {
@@ -435,11 +451,11 @@ function looseNormalTexture() {
 }
 function asphaltTexture() {
   // ART-DIRECTION 4.1: warm grey-brown slab, worn off-white bay lines.
-  // Repeat 4 x 2 over the 30 x 16 lot, so one tile covers 7.5 x 8 m.
-  // Bay rows sit in the middle band of each tile (canvas y 22%..78%),
-  // which maps to z 3.8..8.2 and z 11.8..16.2 on the lot: the painted
-  // rows clear the hopper and kiosk footprints (z 8.7..11.6) and leave
-  // the centre of the lot as the driving aisle between the two rows.
+  // B7a: repeat 9 x 8 over the 66 x 60 yard apron, so one tile covers
+  // 7.33 x 7.5 m (same line density as the old lot). Bay rows sit in
+  // the middle band of each tile (canvas y 22%..78%); the same asphalt
+  // now runs under the whole yard, so digging anywhere inside the
+  // fence reaches it.
   const tex = canvasTexture(512, (g, s) => {
     g.fillStyle = '#7a6f64'; g.fillRect(0, 0, s, s);
     // soft foreground variation toward the darker asphalt tone
@@ -461,16 +477,37 @@ function asphaltTexture() {
       g.fillStyle = grad;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
-    // bay lines: three bays per tile in a strict rhythm (2.5 m bays on
-    // the lot), 5 px worn off-white stripes, butt caps, closed by the
-    // back-of-bay and aisle-edge lines at the ends of each row
+    // bay lines: three bays per tile (7.33 / 3 = 2.44 m bays), worn
+    // off-white, 0.12 m wide (0.12 / 7.33 * 512 = 8 px), butt caps.
+    // The bay dividers are dashed: 1.8 m dash + 1.2 m gap along z is
+    // 1.8 / 7.5 * 512 = 123 px on, 1.2 / 7.5 * 512 = 82 px off. The
+    // back-of-bay and aisle-edge lines closing each row stay solid.
     const bayTop = s * 0.22, bayBot = s * 0.78;
-    g.strokeStyle = '#f2ecdc'; g.lineWidth = 5; g.lineCap = 'butt';
+    g.strokeStyle = '#f2ecdc'; g.lineWidth = 8; g.lineCap = 'butt';
+    g.setLineDash([123, 82]);
     for (const x of [0, s / 3, 2 * s / 3, s]) {
       g.beginPath(); g.moveTo(x, bayTop); g.lineTo(x, bayBot); g.stroke();
     }
+    g.setLineDash([]);
     for (const y of [bayTop, bayBot]) {
       g.beginPath(); g.moveTo(0, y); g.lineTo(s, y); g.stroke();
+    }
+    // hairline cracks: five seeded jagged walks, 1-2 px, dark and faint
+    const crackRand = mulberry32(7117);
+    g.strokeStyle = 'rgba(28,22,16,0.45)';
+    for (let c = 0; c < 5; c++) {
+      let cx = crackRand() * s, cy = crackRand() * s;
+      let ang = crackRand() * Math.PI * 2;
+      g.lineWidth = 1 + crackRand();
+      g.beginPath(); g.moveTo(cx, cy);
+      const segs = 6 + Math.floor(crackRand() * 6);
+      for (let i = 0; i < segs; i++) {
+        ang += (crackRand() - 0.5) * 1.1;
+        const len = 14 + crackRand() * 30;
+        cx += Math.cos(ang) * len; cy += Math.sin(ang) * len;
+        g.lineTo(cx, cy);
+      }
+      g.stroke();
     }
     // wear: knock the paint back and scuff it with asphalt-coloured flecks
     g.fillStyle = 'rgba(38,32,26,0.12)'; g.fillRect(0, 0, s, s);
@@ -480,7 +517,7 @@ function asphaltTexture() {
         2 + Math.random() * 5, 2);
     }
   });
-  tex.repeat.set(4, 2);
+  tex.repeat.set(9, 8);
   tex.anisotropy = 8; // bay lines converge without shimmer at a distance
   return tex;
 }
@@ -800,6 +837,7 @@ uniform float uSparkle;
 uniform vec2 uWindOffset;
 uniform sampler2D uCrust;
 uniform float uCrustK;
+uniform vec2 uYardHalf;
 varying float vDepth;
 varying float vDug;
 varying float vPlot;
@@ -821,25 +859,30 @@ if (vCliff > 0.001) {
   vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
   if (abs(fn.y) < 0.5) discard;
 }
-// Organic edge feather (#17): thin sand does not end on the rectangular
-// plot contour or on a fixed depth line where it meets the asphalt. The
-// effective depth is perturbed by two scales of world-space noise, so
-// spilled sand thins out in irregular tongues over roughly 1-3 m, and
-// the lot boundary itself is noise-warped by about +-1.3 m. Inside the
-// lot the feather is a screen-door blend into the asphalt below;
-// outside the lot nothing is discarded (the mesh is the ground there),
-// thin/scraped areas shade as packed earth instead of see-through holes.
+// Organic edge feather (#17, retuned B7a): thin sand does not end on
+// the rectangular plot contour or on a fixed depth line where it meets
+// the asphalt. The effective depth is perturbed by two scales of
+// world-space noise, so spilled sand thins out in irregular tongues,
+// and the yard boundary itself is noise-warped by about +-1.3 m.
+// Inside the yard the feather is a screen-door blend into the asphalt
+// apron below; outside the yard nothing is discarded (the mesh is the
+// ground there), thin/scraped areas shade as packed earth instead of
+// see-through holes. B7a scale: the static cover is 8-12 cm, so the
+// old 0.09 feather would sieve the whole yard over the asphalt; the
+// 0.025 feather with gentler noise keeps level sand solid and the
+// sand/asphalt edge a soft irregular lip, not a cut line.
 float nBig = sandNoise(vW.xz * 0.42 + 1.3);
 float nMid = sandNoise(vW.xz * 1.9 + 7.1);
 float nGx = sandNoise(vW.xz * 1.9 + vec2(0.45, 0.0) + 7.1) - nMid;
 float nGz = sandNoise(vW.xz * 1.9 + vec2(0.0, 0.45) + 7.1) - nMid;
-float featherDepth = vDepth + (nBig - 0.5) * 0.075 + (nMid - 0.5) * 0.03;
-float thinK = smoothstep(0.0, 0.09, featherDepth);
-vec2 lotQ = abs(vW.xz - vec2(${((LOT.x0 + LOT.x1) / 2).toFixed(1)}, ${((LOT.z0 + LOT.z1) / 2).toFixed(1)}))
-          - vec2(${((LOT.x1 - LOT.x0) / 2).toFixed(1)}, ${((LOT.z1 - LOT.z0) / 2).toFixed(1)});
-float lotD = length(max(lotQ, vec2(0.0))) + min(max(lotQ.x, lotQ.y), 0.0)
+float featherDepth = vDepth + (nBig - 0.5) * 0.03 + (nMid - 0.5) * 0.012;
+float thinK = smoothstep(0.0, 0.025, featherDepth);
+vec2 yardQ = abs(vW.xz) - uYardHalf;
+float yardD = length(max(yardQ, vec2(0.0))) + min(max(yardQ.x, yardQ.y), 0.0)
            + (nBig - 0.5) * 2.6;
-float inLotK = 1.0 - smoothstep(-0.5, 1.8, lotD);
+// Name kept as inLotK for SAND_FRAG_ALBEDO's groundK (untouched, B7a);
+// it now means "inside the yard", where the asphalt apron is below.
+float inLotK = 1.0 - smoothstep(-0.5, 1.8, yardD);
 float coverK = mix(1.0, thinK, inLotK);
 if (coverK < ign(gl_FragCoord.xy)) discard;
 `;
@@ -960,7 +1003,8 @@ class SandView {
       uSparkle: { value: 1 },
       uWindOffset: { value: new THREE.Vector2(0, 0) },
       uCrust: { value: white1x1() },
-      uCrustK: { value: 0 }
+      uCrustK: { value: 0 },
+      uYardHalf: { value: new THREE.Vector2(WORLD_BOUND_X, WORLD_BOUND_Z) }
     };
     const u = this.uniforms;
     // 2x render subdivision (0.25 m verts over the 0.5 m CPU cells):
@@ -1002,7 +1046,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v8'; // B5: shader ring removed, one terrain ring
+    this.material.customProgramCacheKey = () => 'sand-v9'; // B7a: yard feather + uYardHalf (was B5 sand-v8)
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
@@ -1110,8 +1154,8 @@ class SandView {
      clamped horizon point), exactly under the crosshair, so the
      aiming ring never disappears. Either way it is the same single
      terrain ring: 64 points on the circumference, each point's
-     height asked from the ground at that point (the asphalt plane
-     counts where it covers the lot) and lifted 0.06 m, joined as
+     height asked from the ground at that point and lifted 0.06 m,
+     joined as
      one connected ribbon — so it hugs the surface in a pit, on a
      pile and on the flat, and depthTest occludes it naturally.
      Strength 0 hides it. */
@@ -1121,13 +1165,11 @@ class SandView {
       return;
     }
     const f = this.field;
-    const groundAt = (px, pz) => {
-      let h = f.height(px, pz);
-      if (px >= LOT.x0 && px <= LOT.x1 && pz >= LOT.z0 && pz <= LOT.z1) {
-        h = Math.max(h, 0.05); // asphalt plane over the lot base
-      }
-      return h + 0.06;
-    };
+    // B7a: no lot clamp. The old asphalt plane sat at 0.05 over the
+    // base, so the ring was clamped up to it inside the lot; the yard
+    // apron is at 0.005, under the 0.02 base, so the natural terrain
+    // height is already the ground everywhere.
+    const groundAt = (px, pz) => f.height(px, pz) + 0.06;
     // inner 0.97: a truly thin line (~2 cm at spoon radius), not a band
     const rIn = radius * 0.97;
     const pos = this.ringBand.geometry.attributes.position;

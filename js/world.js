@@ -1867,6 +1867,25 @@ function makeRockCluster(x, z, s) {
   scene.add(g);
   colliders.push({ x, z, r: 1.05 * (s || 1) });
 }
+/* B7a: one asphalt apron under the whole yard (66 x 60, fence to
+   fence), replacing the old 30 x 16 lot plane. It sits at 0.005,
+   under the 0.02 sand base, so wherever sand is dug away inside the
+   fence the same dashed-bay asphalt shows, connected, with no seam
+   at the old lot edge. No collider: the sand base above it is the
+   ground the player walks and digs on. Material is the B6-reviewed
+   lot material verbatim (near-neutral tint, low sky-environment
+   share so shadowed asphalt stays warm grey, faint warm emissive);
+   asphaltTexture() now repeats 9 x 8, same tile density as before. */
+function makeYardApron() {
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(66, 60),
+    std({ map: asphaltTexture(), color: 0xf6f3e9, roughness: 0.95, emissive: 0x16100a }));
+  apron.material.envMapIntensity = 0.22;
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.set(0, 0.005, 0);
+  apron.receiveShadow = true;
+  apron.castShadow = false;
+  scene.add(apron);
+}
 function makeLotProps() {
   makeContractsBoard(-5, 16.6);
   makeWaterTank(12.6, 13.2);
@@ -2769,19 +2788,6 @@ function initScene() {
   sandView.uniforms.uTintB.value.set(currentStage.palette.tintB);
   scene.add(sandView.mesh);
 
-  // parking lot — grey asphalt with white bay lines, over the flat lot
-  // base. Near-neutral tint keeps sunlit asphalt grey next to the sand;
-  // the low sky-environment share is what keeps shadowed asphalt warm
-  // grey (red >= green >= blue) instead of olive/blue, and a faint warm
-  // emissive gives back the shadow brightness that share removed, so
-  // the shadow does not just go darker (B6 review).
-  const lot = new THREE.Mesh(new THREE.PlaneGeometry(30, 16),
-    std({ map: asphaltTexture(), color: 0xf6f3e9, roughness: 0.95, emissive: 0x16100a }));
-  lot.material.envMapIntensity = 0.22;
-  lot.rotation.x = -Math.PI / 2;
-  lot.position.set(0, 0.05, 10);
-  lot.receiveShadow = true;
-  scene.add(lot);
   // Issue #18: the old plain grey curb slab on the lot's north edge read
   // as a mysterious flat slab from the sand valley. It is now a wooden
   // boardwalk threshold — segmented planks with a centre step down to
@@ -2813,6 +2819,7 @@ function initScene() {
   southStrip.receiveShadow = true;
   scene.add(southStrip);
 
+  makeYardApron();
   makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
   makeDunes(); makeStormWall(); makeClouds();
   buildDecorations(currentStage);

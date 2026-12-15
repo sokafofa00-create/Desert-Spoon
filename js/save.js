@@ -84,6 +84,7 @@ async function saveGame() {
     v: SAVE_VERSION,
     playSeconds: state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0),
     fieldGen: currentStage.fieldGen,
+    baseGen: 2, // B7a: tops are on the flat yard base (see restoreField)
     plotStart: field.plotStart,
     fieldTop: b64encode(new Uint8Array(top16.buffer))
   });
@@ -107,8 +108,24 @@ function restoreField(data) {
     const u8 = b64decode(data.fieldTop);
     const top16 = new Uint16Array(u8.buffer, u8.byteOffset, u8.length / 2);
     if (top16.length !== field.top.length) return;
-    for (let i = 0; i < field.top.length; i++) field.top[i] = top16[i] / 65535 * 8;
+    if (data.baseGen === 2) {
+      for (let i = 0; i < field.top.length; i++) field.top[i] = top16[i] / 65535 * 8;
+    } else {
+      // B7a migration, not a refill: a pre-B7a save's tops sit on the
+      // old dune base. Shift each top by that cell's base delta
+      // (baseNew - baseOld, stored by buildField) so depth per cell
+      // is preserved exactly; only error is the 16-bit rounding,
+      // under 0.06 mm per cell. No sand is lost or added.
+      for (let i = 0; i < field.top.length; i++) {
+        field.top[i] = top16[i] / 65535 * 8 + (field.baseShift ? field.baseShift[i] : 0);
+      }
+      field.baseShift = null;
+    }
     field.dirty = { i0: 0, j0: 0, i1: field.nx - 1, j1: field.nz - 1 };
+    // The saved plotStart is the baseline kgPerM3 was derived from;
+    // keep it on the field so the next save writes the same baseline
+    // instead of the fresh field's, which would drift the economy.
+    field.plotStart = data.plotStart;
     kgPerM3 = currentStage.totalSandKg / data.plotStart;
   } catch (e) { /* bad field data: keep the fresh field */ }
 }
