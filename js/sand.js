@@ -794,9 +794,6 @@ uniform sampler2D uLoose;
 uniform sampler2D uLooseN;
 uniform vec3 uTintA;
 uniform vec3 uTintB;
-uniform vec4 uRing;
-uniform vec3 uRingCol;
-uniform float uRingY;
 uniform vec3 uSunDir;
 uniform float uTime;
 uniform float uSparkle;
@@ -878,11 +875,6 @@ float rippleCos = cos(ripplePhase);
 float crest = smoothstep(0.45, 0.95, rippleSin);
 float trough = 1.0 - smoothstep(-0.95, -0.45, rippleSin);
 sandCol *= 1.0 + (crest * 0.11 - trough * 0.09) * rippleFade;
-float rd = length(vW.xz - uRing.xy);
-float near = (1.0 - smoothstep(0.12, 0.4, abs(vW.y - uRingY))) * smoothstep(0.35, 0.7, normalize(vNW).y);
-float ring = (1.0 - smoothstep(0.006, 0.016, abs(rd - uRing.z))) * uRing.w * near;
-float inside = (1.0 - smoothstep(uRing.z * 0.5, uRing.z, rd)) * uRing.w * near;
-sandCol = mix(sandCol, sandCol * 1.1 + 0.03, inside * 0.45);
 // Stages 3-4 ground overlay (STAGES-3-4 s.1.3): at uCrustK = 0 (yard,
 // wadi, and every stage until loadStage opts in) this mix is a no-op,
 // so those grounds stay pixel-identical. Salt pan sets 0.85, glass 0.75.
@@ -936,7 +928,6 @@ const SAND_FRAG_EMISSIVE = `
                 * pow(max(dot(Nv, normalize(Vv + uSunDir)), 0.0), 20.0);
     totalEmissiveRadiance += vec3(1.0, 0.9, 0.7) * sheen * 0.30 * uSparkle * rippleFade;
   }
-  totalEmissiveRadiance += uRingCol * ring * 0.35;
 }
 `;
 
@@ -964,9 +955,6 @@ class SandView {
       uLooseN: { value: looseNormalTexture() },
       uTintA: { value: new THREE.Color('#e8b977') },
       uTintB: { value: new THREE.Color('#c99a5e') },
-      uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
-      uRingCol: { value: new THREE.Color(1, 0.45, 0.08) },
-      uRingY: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
       uTime: { value: 0 },
       uSparkle: { value: 1 },
@@ -1014,7 +1002,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v7'; // +B2 ripple lines/sheen
+    this.material.customProgramCacheKey = () => 'sand-v8'; // B5: shader ring removed, one terrain ring
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
@@ -1029,28 +1017,41 @@ class SandView {
     this.mesh.receiveShadow = true;
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
-    /* B5 aiming ring overlay: the shader ring lives in the sand
-       surface, so on the asphalt lot it is buried under the lot plane
-       (and feather-discarded on thin sand) — the ring simply vanished
-       there. This thin flat ring + tiny centre dot sits just above
-       the surface (see setRing) so the mark shows on asphalt too,
-       but depthTest stays ON and renderOrder stays normal: the ring
-       is a mark on the ground, so the shop counter, the fence, the
-       tool in hand and the near lip of a pile all cover it exactly
-       like anything else lying on the ground. (depthTest off drew it
-       over everything, floating rings included — reverted.) The
-       shader ring underneath still tints the diggable area inside. */
+    /* B5 aiming ring: ONE ring in every case, and it is built from
+       the terrain itself (see setRing) — 64 points around the
+       circumference, each lifted 0.06 m over the ground height at
+       that point, drawn as one connected thin ribbon. The old flat
+       ring was a single horizontal plane at the centre height: in a
+       pit the whole ring sank under the sand, on a pile it floated
+       in the air. The shader ring that used to tint the sand inside
+       it is gone too, so there are never two rings. depthTest stays
+       ON and renderOrder stays normal: the ring is a mark on the
+       ground, so the shop counter, the fence, the tool in hand and
+       the near lip of a pile all cover it exactly like anything
+       else lying on the ground. It must hug the ground, not draw
+       over everything. */
     this.ringMat = new THREE.MeshBasicMaterial({
       color: 0xf97316, transparent: true, opacity: 0.55,
       depthWrite: false, depthTest: true, side: THREE.DoubleSide
     });
-    this.ringMesh = new THREE.Group();
-    // inner 0.97: a truly thin line (~2 cm at spoon radius), not a band
-    const ringBand = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 64), this.ringMat);
+    this.ringSegs = 64;
+    const ringPos = new Float32Array((this.ringSegs + 1) * 2 * 3);
+    const ringIdx = [];
+    for (let i = 0; i < this.ringSegs; i++) {
+      const a = i * 2;
+      ringIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const ringGeo = new THREE.BufferGeometry();
+    ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+    ringGeo.setIndex(ringIdx);
+    this.ringBand = new THREE.Mesh(ringGeo, this.ringMat);
+    this.ringBand.frustumCulled = false; // vertices move every frame
     const ringDot = new THREE.Mesh(new THREE.CircleGeometry(0.03, 20), this.ringMat);
-    ringBand.rotation.x = -Math.PI / 2;
     ringDot.rotation.x = -Math.PI / 2;
-    this.ringMesh.add(ringBand);
+    ringDot.frustumCulled = false;
+    this.ringDot = ringDot;
+    this.ringMesh = new THREE.Group();
+    this.ringMesh.add(this.ringBand);
     this.ringMesh.add(ringDot);
     this.ringMesh.visible = false;
     this.mesh.add(this.ringMesh);
@@ -1104,30 +1105,44 @@ class SandView {
     this.uniforms.uCrust.value = tex;
     this.uniforms.uCrustK.value = Math.max(0, Math.min(1, k || 0));
   }
-  /* mode 'dig': thin orange line at the dig point, shader tint
-     inside it. mode 'ground': dimmer line on non-diggable ground
-     (asphalt, feather edge, clamped horizon point), exactly under
-     the crosshair, so the aiming ring never disappears. The line
-     lifts only 0.06 m off the surface (clear of the 0.05 asphalt
-     plane, under the 0.1 cap) and depthTest occludes it naturally:
-     on a pile the near lip covering part of it is correct, not a
-     bug to draw over. Strength 0 hides both. */
+  /* mode 'dig': thin orange line at the dig point. mode 'ground':
+     dimmer line on non-diggable ground (asphalt, feather edge,
+     clamped horizon point), exactly under the crosshair, so the
+     aiming ring never disappears. Either way it is the same single
+     terrain ring: 64 points on the circumference, each point's
+     height asked from the ground at that point (the asphalt plane
+     counts where it covers the lot) and lifted 0.06 m, joined as
+     one connected ribbon — so it hugs the surface in a pit, on a
+     pile and on the flat, and depthTest occludes it naturally.
+     Strength 0 hides it. */
   setRing(x, z, y, radius, strength, mode) {
     if (!(strength > 0 && radius > 0)) {
       this.ringMesh.visible = false;
-      this.uniforms.uRing.value.set(x, z, radius, 0);
-      this.uniforms.uRingY.value = y;
       return;
     }
-    this.uniforms.uRing.value.set(x, z, radius, mode === 'dig' ? strength : 0);
-    this.uniforms.uRingY.value = y;
-    const f = this.field, e = 0.35;
-    const gx = (f.height(x + e, z) - f.height(x - e, z)) / (2 * e);
-    const gz = (f.height(x, z + e) - f.height(x, z - e)) / (2 * e);
-    const n = new THREE.Vector3(-gx, 1, -gz).normalize();
-    this.ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-    this.ringMesh.position.set(x, y + 0.06, z);
-    this.ringMesh.scale.set(radius, 1, radius);
+    const f = this.field;
+    const groundAt = (px, pz) => {
+      let h = f.height(px, pz);
+      if (px >= LOT.x0 && px <= LOT.x1 && pz >= LOT.z0 && pz <= LOT.z1) {
+        h = Math.max(h, 0.05); // asphalt plane over the lot base
+      }
+      return h + 0.06;
+    };
+    // inner 0.97: a truly thin line (~2 cm at spoon radius), not a band
+    const rIn = radius * 0.97;
+    const pos = this.ringBand.geometry.attributes.position;
+    const arr = pos.array;
+    for (let i = 0; i <= this.ringSegs; i++) {
+      const a = (i / this.ringSegs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const ix = x + ca * rIn, iz = z + sa * rIn;
+      const ox = x + ca * radius, oz = z + sa * radius;
+      const k = i * 6;
+      arr[k] = ix; arr[k + 1] = groundAt(ix, iz); arr[k + 2] = iz;
+      arr[k + 3] = ox; arr[k + 4] = groundAt(ox, oz); arr[k + 5] = oz;
+    }
+    pos.needsUpdate = true;
+    this.ringDot.position.set(x, groundAt(x, z), z);
     this.ringMat.opacity = mode === 'dig' ? 0.95
       : Math.max(0.3, Math.min(0.75, strength));
     this.ringMesh.visible = true;

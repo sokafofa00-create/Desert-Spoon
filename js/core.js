@@ -1293,7 +1293,7 @@ function animate() {
   const hit = aimField(ground);
   const full = state.loadKg >= bagCapacity();
   /* B5: the ring never disappears. On diggable sand (including a
-     snapped edge dig) it is the bright shader ring at the dig point;
+     snapped edge dig) it is the bright terrain ring at the dig point;
      on asphalt or any other non-diggable ground it stays as a dimmer
      ground ring under the crosshair; looking at the horizon it clamps
      to max reach in the facing direction instead of switching off. */
