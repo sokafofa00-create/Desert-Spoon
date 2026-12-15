@@ -40,6 +40,8 @@ uniform sampler2D tScene;
 uniform sampler2D tBloom;
 uniform float uBloomStrength;
 uniform float uVignette;
+uniform float uExposure;
+uniform float uSaturation;
 varying vec2 vUv;
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -47,9 +49,9 @@ vec3 aces(vec3 x) {
 void main() {
   vec3 c = texture2D(tScene, vUv).rgb;
   c += texture2D(tBloom, vUv).rgb * uBloomStrength;
-  c = aces(c);
+  c = aces(c * uExposure);
   float l = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(l), c, 1.14);
+  c = mix(vec3(l), c, uSaturation);
   c *= vec3(1.05, 1.0, 0.96);
   c = pow(c, vec3(1.0 / 2.2));
   vec2 d = vUv - 0.5;
@@ -73,7 +75,7 @@ class PostFX {
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_BLUR_FRAG, depthTest: false, depthWrite: false
     });
     this.compMat = new THREE.ShaderMaterial({
-      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.5 }, uVignette: { value: 0.35 } },
+      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.95 }, uVignette: { value: 0.30 }, uExposure: { value: 1.05 }, uSaturation: { value: 1.18 } },
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_COMPOSITE_FRAG, depthTest: false, depthWrite: false
     });
     this.quad = new THREE.Mesh(geo, this.compMat);
@@ -214,8 +216,8 @@ function makeEnvironment() {
   const c = document.createElement('canvas'); c.width = 4; c.height = 256;
   const g = c.getContext('2d');
   const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#7ec8f0');
-  grad.addColorStop(0.55, '#bfe3f0');
+  grad.addColorStop(0, '#5ea9e6');
+  grad.addColorStop(0.55, '#7fb6e8');
   grad.addColorStop(0.62, '#e8d9a8');
   grad.addColorStop(1, '#caa26a');
   g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
@@ -229,8 +231,8 @@ function makeEnvironment() {
   ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
   envScene.add(ground);
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(6, 16),
-    new THREE.MeshBasicMaterial({ color: 0xfff6d8 }));
-  sunDisc.position.set(18, 26, 10); sunDisc.lookAt(0, 0, 0);
+    new THREE.MeshBasicMaterial({ color: 0xffe0b8 }));
+  sunDisc.position.set(17, 11, 6); sunDisc.lookAt(0, 0, 0);
   envScene.add(sunDisc);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const tex = pmrem.fromScene(envScene, 0.04).texture;
@@ -2738,18 +2740,26 @@ function initScene() {
   camera.position.set(0, 1.7, 14);
   scene.add(camera);
 
-  // 5-fix lighting rig: hemisphere fill + ONE warm shadow sun, fitted frustum
-  scene.add(new THREE.HemisphereLight(0xe8dcca, 0xe0a870, 1.4));
-  sun = new THREE.DirectionalLight(0xfff2dd, 2.5);
+  // B6 lighting: one strong low warm sun (long soft shadows), a weak
+  // hemisphere with warm ground bounce so shadowed sand stays warm brown
+  // (not grey), plus one cool fill from the north with no shadow.
+  scene.add(new THREE.HemisphereLight(0xe8dcca, 0xc98a54, 0.55));
+  sun = new THREE.DirectionalLight(0xffe0b8, 3.2);
   sun.castShadow = true;
   const isMobile = (window.devicePixelRatio || 1) > 1.5 || (window.innerWidth < 820);
   sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
-  sun.shadow.camera.left = -14; sun.shadow.camera.right = 14;
-  sun.shadow.camera.top = 14; sun.shadow.camera.bottom = -14;
+  sun.shadow.camera.left = -11; sun.shadow.camera.right = 11;
+  sun.shadow.camera.top = 11; sun.shadow.camera.bottom = -11;
   sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 120;
-  sun.shadow.bias = -0.0001; sun.shadow.normalBias = 0.02;
+  sun.shadow.bias = -0.0001; sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 2;
   scene.add(sun);
   scene.add(sun.target);
+  const fill = new THREE.DirectionalLight(0xbfd9ff, 0.15);
+  fill.position.set(0, 18, -30); // from the north (-z), opposite the sun
+  fill.castShadow = false;
+  scene.add(fill);
+  scene.add(fill.target);
 
   // the sand terrain (heightfield) — the ground itself
   sandView = new SandView(field);

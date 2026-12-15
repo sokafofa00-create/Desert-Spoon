@@ -26,10 +26,10 @@ const stormState = {
   durations: { watch: 20, wall: 25, pass: 20, clear: 15 },
   sales: 0, storms: 0, lastStartAt: null, suppressLeft: 0,
   thudWatch: false, thudWall: false, hemi: null, debugEl: null, debugSecond: -1,
-  baseColor: new THREE.Color('#bfe3f0'), dustColor: new THREE.Color('#c9a071'),
+  baseColor: new THREE.Color('#7fb6e8'), dustColor: new THREE.Color('#c9a071'),
   fromDust: new THREE.Color('#c9a071'), toDust: new THREE.Color('#c9a071'),
-  skyColor: new THREE.Color('#bfe3f0'),
-  cur: { near: 65, far: 190, mix: 0, sun: 2.5, hemi: 1.4, windVol: 0.22, windRate: 1 }
+  skyColor: new THREE.Color('#7fb6e8'),
+  cur: { near: 65, far: 190, mix: 0, sun: 3.2, hemi: 0.55, windVol: 0.22, windRate: 1 }
 };
 /* Seeded RNG (mulberry32) so ?stormseed=N reproduces the same schedule. */
 let stormRngState = stormState.seed >>> 0;
@@ -43,8 +43,8 @@ function stormRand() {
 function stormRange(lo, hi) { return stormDur(lo + stormRand() * (hi - lo)); }
 /* Phase endpoints (s.3.2 + s.4). Each phase lerps from the previous key. */
 const STORM_KEYS = {
-  calm:  { near: 65, far: 190, mix: 0,    dust: '#c9a071', sun: 2.5,  hemi: 1.4,  windVol: 0.22, windRate: 1 },
-  watch: { near: 65, far: 190, mix: 0.12, dust: '#c9a071', sun: 2.35, hemi: 1.4,  windVol: 0.34, windRate: 0.92 },
+  calm:  { near: 65, far: 190, mix: 0,    dust: '#c9a071', sun: 3.2,  hemi: 0.55, windVol: 0.22, windRate: 1 },
+  watch: { near: 65, far: 190, mix: 0.12, dust: '#c9a071', sun: 3.0,  hemi: 0.55, windVol: 0.34, windRate: 0.92 },
   wall:  { near: 40, far: 110, mix: 0.45, dust: '#c39a6a', sun: 1.9,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 },
   pass:  { near: 30, far: 85,  mix: 0.7,  dust: '#b98f60', sun: 1.4,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 }
 };
@@ -57,7 +57,7 @@ function stormScheduleNext() {
   stormState.nextAt = stormState.clock + Math.max(stormDur(300), stormRange(480, 720));
 }
 function stormCaptureBase() {
-  stormState.baseColor.set(currentStage ? currentStage.palette.sky : '#bfe3f0');
+  stormState.baseColor.set(currentStage ? currentStage.palette.sky : '#7fb6e8');
   stormState.fogFrom.near = 65; stormState.fogFrom.far = 190;
   stormState.windBase = 0.22;
 }
@@ -410,7 +410,7 @@ const STAGES = [
       ],
       moundHMin: 2.4, moundHRange: 0.9, sigma: 2.2, cover: 0.12
     },
-    palette: { tintA: '#e8b977', tintB: '#c99a5e', sky: '#bfe3f0', dune: '#d9b380' },
+    palette: { tintA: '#e8b977', tintB: '#c99a5e', sky: '#7fb6e8', dune: '#d9b380' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 200, bonusXp: 200 },
     unlock: null, // first stage: always available
@@ -1215,7 +1215,7 @@ function animate() {
     else if (fpsAvg > 55 && !postFX.bloomOn && !isTouch &&
              !(window.GameSettings && window.GameSettings.quality === 'low')) {
       // auto-recovery must not override a Low quality choice (settings.js)
-      postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.5;
+      postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.95;
     }
   }
 
@@ -1283,7 +1283,7 @@ function animate() {
   camera.rotation.set(player.pitch + shY, player.yaw + shX, 0);
   // sun follows the player so the shadow frustum stays fitted
   if (sun) {
-    sun.position.set(player.pos.x + 30, 48, player.pos.z + 18);
+    sun.position.set(player.pos.x + 34, 22, player.pos.z + 12);
     sun.target.position.set(player.pos.x, 0, player.pos.z);
     sun.target.updateMatrixWorld();
   }

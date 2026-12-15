@@ -116,7 +116,7 @@ function applyGraphicsQuality() {
   if (typeof postFX !== 'undefined' && postFX) {
     postFX.bloomOn = preset.bloom && !(typeof isTouch !== 'undefined' && isTouch);
     if (postFX.compMat) {
-      postFX.compMat.uniforms.uBloomStrength.value = postFX.bloomOn ? 0.5 : 0;
+      postFX.compMat.uniforms.uBloomStrength.value = postFX.bloomOn ? 0.95 : 0; // B6 bloom strength
     }
     postFX.resize(); // render targets follow the new pixel ratio
   }

@@ -955,7 +955,7 @@ class SandView {
       uLooseN: { value: looseNormalTexture() },
       uTintA: { value: new THREE.Color('#e8b977') },
       uTintB: { value: new THREE.Color('#c99a5e') },
-      uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
+      uSunDir: { value: new THREE.Vector3(34, 22, 12).normalize() }, // B6 sun direction
       uTime: { value: 0 },
       uSparkle: { value: 1 },
       uWindOffset: { value: new THREE.Vector2(0, 0) },
