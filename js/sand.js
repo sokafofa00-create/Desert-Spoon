@@ -844,7 +844,6 @@ varying float vPlot;
 varying vec3 vW;
 varying vec3 vNW;
 varying float vCliff;
-float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float sandNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -864,8 +863,8 @@ if (vCliff > 0.001) {
 // the asphalt. The effective depth is perturbed by two scales of
 // world-space noise, so spilled sand thins out in irregular tongues,
 // and the yard boundary itself is noise-warped by about +-1.3 m.
-// Inside the yard the feather is a screen-door blend into the asphalt
-// apron below; outside the yard nothing is discarded (the mesh is the
+// Inside the yard the sand ends on a solid noise contour (below);
+// outside the yard nothing is discarded (the mesh is the
 // ground there), thin/scraped areas shade as packed earth instead of
 // see-through holes. B7a scale: the static cover is 8-12 cm, so the
 // old 0.09 feather would sieve the whole yard over the asphalt; the
@@ -883,8 +882,21 @@ float yardD = length(max(yardQ, vec2(0.0))) + min(max(yardQ.x, yardQ.y), 0.0)
 // Name kept as inLotK for SAND_FRAG_ALBEDO's groundK (untouched, B7a);
 // it now means "inside the yard", where the asphalt apron is below.
 float inLotK = 1.0 - smoothstep(-0.5, 1.8, yardD);
-float coverK = mix(1.0, thinK, inLotK);
-if (coverK < ign(gl_FragCoord.xy)) discard;
+// Solid edge, no screen-door: the old per-pixel IGN discard left a
+// dotted strip on the asphalt wherever thinK was between 0 and 1
+// (a wide band at B7a depths), readable as a dot pattern from 3-4 m.
+// Instead the sand ends where a noise-perturbed depth crosses a
+// threshold: three world-space scales (nBig ~2.4 m tongues, nMid
+// ~0.5 m, nFine ~0.15 m nibbles) make the lip irregular at every
+// distance, with no per-pixel pattern. The -0.009 bias puts the
+// median contour at ~1.7 cm of depth, so dug-to-zero asphalt stays
+// clean (no leftover sand islands) while 3 cm and up is solid sand;
+// level cover (8-12 cm) is far above the threshold everywhere.
+float nFine = sandNoise(vW.xz * 6.5 + 11.3);
+float edgeDepth = vDepth - 0.009 + (nBig - 0.5) * 0.018
+                + (nMid - 0.5) * 0.008 + (nFine - 0.5) * 0.014;
+float edgeK = smoothstep(0.0, 0.016, edgeDepth);
+if (mix(1.0, edgeK, inLotK) < 0.5) discard;
 `;
 const SAND_FRAG_ALBEDO = `
 vec2 suv = vec2(vW.x, -vW.z) + (vec2(nBig, nMid) - 0.5) * 0.55;
@@ -903,7 +915,7 @@ vec3 sandCol = mix(dune, dug, dugK);
 sandCol *= 1.0 - 0.12 * dugK * smoothstep(0.1, 1.2, vDepth);
 sandCol *= (0.93 + 0.14 * nBig) * (0.96 + 0.08 * nMid);
 vec3 earth = uTintB * 0.52 * (0.75 + 0.5 * nMid);
-float groundK = mix(thinK, 1.0, inLotK);
+float groundK = mix(thinK, mix(0.6, 1.0, smoothstep(0.5, 1.0, edgeK)), inLotK);
 sandCol = mix(earth, sandCol, groundK);
 // B2 wind-ripple lines: warped crest/trough bands across the surface
 // (~0.45 m wavelength), strongest on untouched sand, fading with
@@ -1046,7 +1058,7 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v9'; // B7a: yard feather + uYardHalf (was B5 sand-v8)
+    this.material.customProgramCacheKey = () => 'sand-v10'; // B7a edge: solid noise contour, no screen-door (was sand-v9)
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
