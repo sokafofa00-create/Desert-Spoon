@@ -819,9 +819,10 @@ function groundArrow(x, z, rotY, label) {
 function makeHub() {
   const g = new THREE.Group();
   hubFx.group = g;
-  // plaza pad under both buildings + centre path
+  // plaza pad under both buildings + centre path (warmed a touch so
+  // its cast shadow reads neutral grey, not olive — B6 review)
   const pad = new THREE.Mesh(new THREE.CircleGeometry(6.4, 36),
-    std({ color: 0x7a6a52, roughness: 0.95 }));
+    std({ color: 0x85674d, roughness: 0.95 }));
   pad.rotation.x = -Math.PI / 2; pad.position.set(0, 0.07, 10);
   pad.receiveShadow = true; g.add(pad);
   const ring = new THREE.Mesh(new THREE.RingGeometry(6.05, 6.4, 36),
@@ -2745,7 +2746,7 @@ function initScene() {
   // warm brown (not grey, not green). No cool fill: blue fill over the
   // warm ground bounce turned the shadows olive/green (coordinator
   // review), so the hemisphere alone carries the shadow side.
-  scene.add(new THREE.HemisphereLight(0xe8dcca, 0x9a6b45, 0.65));
+  scene.add(new THREE.HemisphereLight(0xe8dcca, 0xa4703f, 0.65));
   sun = new THREE.DirectionalLight(0xffe0b8, 3.2);
   sun.castShadow = true;
   const isMobile = (window.devicePixelRatio || 1) > 1.5 || (window.innerWidth < 820);
@@ -2764,9 +2765,11 @@ function initScene() {
   sandView.uniforms.uTintB.value.set(currentStage.palette.tintB);
   scene.add(sandView.mesh);
 
-  // parking lot — grey asphalt with white bay lines, over the flat lot base
+  // parking lot — grey asphalt with white bay lines, over the flat lot
+  // base; warm material tint so shadowed asphalt stays neutral grey
+  // (red >= green >= blue) instead of olive under the sky environment
   const lot = new THREE.Mesh(new THREE.PlaneGeometry(30, 16),
-    std({ map: asphaltTexture(), roughness: 0.95 }));
+    std({ map: asphaltTexture(), color: 0xffe2c4, roughness: 0.95 }));
   lot.rotation.x = -Math.PI / 2;
   lot.position.set(0, 0.05, 10);
   lot.receiveShadow = true;
