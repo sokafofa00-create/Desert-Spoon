@@ -50,7 +50,7 @@ const NB8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1
 function digProfile(t) {
   if (t <= 0.75) return 1;
   if (t >= 1) return 0;
-  const u = (t - 0.75) / 0.25;
+  const u = (t - 0.75) / 0.50;
   return 1 - u * u * (3 - 2 * u);
 }
 class SandField {
