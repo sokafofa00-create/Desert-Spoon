@@ -833,7 +833,7 @@ function aimField(groundOpt) {
   // no digging through buildings or the fence: both are solid boxes
   const direct = field.inPlot(hit.x, hit.z) && field.depthAt(hit.x, hit.z) >= 0.03 &&
     !segmentBlocked(hit.eyeX, hit.eyeZ, hit.x, hit.z);
-  if (direct && field.depthAt(hit.x, hit.z) >= 0.03) { // B11: direct dig on shallow sand, no snap
+  if (direct && field.depthAt(hit.x, hit.z) >= 0.12) {
     hit.diggable = true; hit.snapped = false;
     return hit;
   }
@@ -847,7 +847,7 @@ function aimField(groundOpt) {
      no diggable sand lies inside that step, there is no dig: the dim
      ground ring stays exactly under the crosshair and the prompt says
      so. */
-  const searchR = Math.min(0.75, tool.radius); // B11
+  const searchR = 0.75;
   const c = field.cell;
   const i0 = Math.max(1, Math.floor((hit.x - searchR - field.x0) / c));
   const i1 = Math.min(field.nx - 2, Math.ceil((hit.x + searchR - field.x0) / c));
