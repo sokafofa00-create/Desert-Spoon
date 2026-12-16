@@ -606,44 +606,279 @@ function makeHopper() {
   addBoxCollider(hopperPos.x, hopperPos.z + 0.15, 1.65, 1.4); // body + chute footprint
 }
 
-/* Mini display models for the shop shelves (readable silhouettes, no text). */
-function miniTool(id) {
+/* B8: one distinct 3D model per catalog tool, shared by the hand tool
+   and the shop-shelf display so what you see in the shop is what you
+   hold. Every tool reads differently at a glance: blade shape, handle,
+   colour and one signature detail (teeth, hook, belt, D-grip...).
+   Local space: handle end near y=-0.35, blade head near y=+0.55, the
+   sand heap sits at moundPos with full-load shape moundBase. */
+function buildToolModel(id) {
   const g = new THREE.Group();
-  const silver = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8 });
-  const green = std({ color: 0x22c55e, roughness: 0.5 });
-  const wood = std({ color: 0x8a5f36, roughness: 0.85 });
-  const sandMat = std({ color: 0xe8b977, roughness: 0.95 });
-  if (id === 'spoon') {
-    // B3: a spoon, not a lollipop — flat handle, open concave bowl with a
-    // rolled rim, heaped with sand so the shelf model reads at a glance.
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.045, 0.85, 10), silver);
-    h.scale.z = 0.38; h.position.y = 0.42; g.add(h);
-    const shellMat = std({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide });
-    const bowl = new THREE.Mesh(
-      new THREE.SphereGeometry(0.17, 20, 12, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48), shellMat);
-    bowl.scale.set(1, 0.62, 1.42); bowl.position.y = 1.02; g.add(bowl);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.012, 8, 28), silver);
-    rim.rotation.x = Math.PI / 2; rim.scale.set(1, 1.42, 1); rim.position.y = 1.015; g.add(rim);
-    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 9), sandMat);
-    heap.scale.set(1, 0.5, 1.35); heap.position.y = 1.03; g.add(heap);
-  } else if (id === 'trowel') {
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 8), green);
-    h.position.y = 0.25; g.add(h);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.55, 4), silver);
-    blade.scale.z = 0.35; blade.position.y = 0.78; g.add(blade);
-    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 9), sandMat);
-    heap.scale.set(0.95, 1.7, 0.5); heap.position.set(0, 0.76, 0.05); g.add(heap);
-  } else { // shovel
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.95, 8), wood);
-    h.position.y = 0.48; g.add(h);
-    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.24, 0.5, 4),
-      std({ color: 0x16a34a, roughness: 0.5 }));
-    blade.scale.z = 0.45; blade.position.y = 1.18; g.add(blade);
-    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 9), sandMat);
-    heap.scale.set(1.1, 1.6, 0.5); heap.position.set(0, 1.16, 0.07); g.add(heap);
+  const M = (color, rough, metal) => std({
+    color, roughness: rough == null ? 0.5 : rough,
+    metalness: metal == null ? 0.15 : metal });
+  const silver = M(0xdfe3e8, 0.28, 0.85), steel = M(0xc0c8d0, 0.3, 0.8);
+  const darkSteel = M(0x5b6672, 0.45, 0.7), wood = M(0x8a5f36, 0.85, 0);
+  const black = M(0x23272e, 0.6, 0.2);
+  function part(geo, mat, x, y, z, rx, ry, rz, sx, sy, sz) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x || 0, y || 0, z || 0);
+    m.rotation.set(rx || 0, ry || 0, rz || 0);
+    if (sx != null) m.scale.set(sx, sy == null ? sx : sy, sz == null ? sx : sz);
+    g.add(m); return m;
   }
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const cyl = (rt, rb, h, s) => new THREE.CylinderGeometry(rt, rb, h, s || 10);
+  // shared pieces: straight handle + ferrule, D-grip, scoop walls
+  function handle(mat, len, y, r) {
+    part(cyl(r * 0.85, r, len, 10), mat, 0, y, 0);
+  }
+  function ferrule(y) { part(cyl(0.03, 0.03, 0.08, 10), steel, 0, y, 0); }
+  function dGrip(mat, y) {
+    part(new THREE.TorusGeometry(0.055, 0.016, 8, 18, Math.PI), mat,
+      0, y, 0, 0, 0, Math.PI);
+    part(box(0.13, 0.028, 0.03), mat, 0, y, 0);
+  }
+  function walls(mat, w, h, y, depth, tilt) {
+    for (const sx of [-1, 1]) {
+      part(box(0.016, h, depth), mat, sx * w / 2, y, depth * 0.32,
+        tilt || 0, 0, sx * 0.16);
+    }
+  }
+  let moundPos = [0, 0.42, 0.035], moundBase = [1.1, 1.8, 0.5];
+
+  if (id === 'spoon' || id === 'goldenSpoon') {
+    // B3 spoon kept, orientation fixed: bowl opening faces up-camera,
+    // long axis of the bowl aligned with the handle (not across it).
+    const gold = id === 'goldenSpoon';
+    const metal = gold ? M(0xf2c14e, 0.22, 0.9) : silver;
+    const bs = gold ? 1.3 : 1; // golden bowl is visibly bigger
+    part(cyl(0.015, 0.023, 0.52, 10), metal, 0, -0.07, 0, 0, 0, 0, 1, 1, 0.38);
+    part(new THREE.SphereGeometry(0.024, 10, 8), metal, 0, -0.33, 0, 0, 0, 0, 1, 1.3, 0.38);
+    part(cyl(0.032, 0.015, 0.1, 10), metal, 0, 0.21, 0, 0, 0, 0, 1, 1, 0.42);
+    const shellMat = std({ color: gold ? 0xf2c14e : 0xdfe3e8, roughness: 0.24,
+      metalness: 0.9, side: THREE.DoubleSide });
+    part(new THREE.SphereGeometry(0.082 * bs, 22, 12, 0, Math.PI * 2,
+      Math.PI * 0.52, Math.PI * 0.48), shellMat, 0, 0.315, 0, 0, 0, 0, 1, 0.62, 1.42);
+    part(new THREE.TorusGeometry(0.082 * bs, 0.006, 8, 32), metal,
+      0, 0.312, 0, Math.PI / 2, 0, 0, 1, 1.42, 1);
+    if (gold) { // ruby set into the handle end + engraved neck ring
+      part(new THREE.OctahedronGeometry(0.02), M(0xd7263d, 0.15, 0.3), 0, -0.33, 0.012);
+      part(new THREE.TorusGeometry(0.026, 0.005, 8, 20), M(0xb8860b, 0.3, 0.9),
+        0, 0.16, 0, Math.PI / 2, 0, 0, 1, 0.45, 1);
+    }
+    moundPos = [0, 0.315, 0.005]; moundBase = [bs, 0.52, 1.38 * bs];
+  } else if (id === 'trowel') {
+    // pointed triangular blade, green grip
+    handle(M(0x22c55e, 0.5), 0.5, -0.08, 0.028);
+    part(cyl(0.037, 0.037, 0.14, 10), M(0x16a34a, 0.55), 0, -0.3, 0);
+    ferrule(0.19);
+    part(new THREE.ConeGeometry(0.085, 0.32, 4), steel, 0, 0.39, 0,
+      -0.1, Math.PI / 4, 0, 1, 1, 0.22);
+    walls(steel, 0.13, 0.24, 0.36, 0.045, -0.1);
+    moundPos = [0, 0.38, 0.028]; moundBase = [0.8, 1.9, 0.45];
+  } else if (id === 'shovel') {
+    // classic dune shovel: wood shaft, D-grip, green rounded blade
+    handle(wood, 0.52, -0.04, 0.027);
+    dGrip(M(0x16a34a, 0.5), -0.31);
+    ferrule(0.24);
+    part(cyl(0.035, 0.105, 0.3, 4), M(0x16a34a, 0.5), 0, 0.42, 0,
+      -0.1, Math.PI / 4, 0, 1, 1, 0.45);
+    part(box(0.17, 0.02, 0.05), steel, 0, 0.28, 0.03, -0.1);
+    walls(M(0x16a34a, 0.5), 0.16, 0.27, 0.42, 0.06, -0.1);
+    moundBase = [1.18, 1.95, 0.52];
+  } else if (id === 'wideScoop') {
+    // very wide, shallow orange scoop on a short handle
+    handle(black, 0.4, -0.12, 0.03);
+    part(cyl(0.04, 0.04, 0.12, 10), M(0xf97316, 0.5), 0, -0.3, 0);
+    ferrule(0.1);
+    part(box(0.32, 0.26, 0.018), M(0xf97316, 0.45, 0.3), 0, 0.3, 0, -0.18);
+    part(box(0.32, 0.03, 0.07), M(0xc2410c, 0.5), 0, 0.18, 0.03, -0.18);
+    walls(M(0xf97316, 0.45, 0.3), 0.32, 0.26, 0.3, 0.09, -0.18);
+    moundPos = [0, 0.32, 0.045]; moundBase = [2.2, 1.1, 0.6];
+  } else if (id === 'deepSpade') {
+    // narrow, long blue spade with a pointed tip and step shoulders
+    handle(M(0x2563eb, 0.5), 0.58, -0.06, 0.026);
+    dGrip(M(0x1e40af, 0.5), -0.36);
+    ferrule(0.26);
+    part(box(0.115, 0.34, 0.016), M(0x3b82f6, 0.4, 0.4), 0, 0.44, 0, -0.06);
+    part(new THREE.ConeGeometry(0.058, 0.12, 4), steel, 0, 0.66, 0,
+      0, Math.PI / 4, Math.PI, 1, 1, 0.25);
+    part(box(0.17, 0.025, 0.04), darkSteel, 0, 0.28, 0.01);
+    walls(M(0x3b82f6, 0.4, 0.4), 0.12, 0.32, 0.44, 0.05, -0.06);
+    moundPos = [0, 0.46, 0.03]; moundBase = [0.75, 2.2, 0.45];
+  } else if (id === 'expedition') {
+    // heavy red shovel: ribbed blade, wrapped grip, D-handle
+    handle(wood, 0.52, -0.04, 0.03);
+    for (let i = 0; i < 3; i++) {
+      part(new THREE.TorusGeometry(0.032, 0.007, 8, 16), black,
+        0, -0.16 - i * 0.05, 0, Math.PI / 2);
+    }
+    dGrip(M(0xb91c1c, 0.5), -0.32);
+    ferrule(0.24);
+    part(cyl(0.04, 0.115, 0.32, 4), M(0xdc2626, 0.45, 0.3), 0, 0.43, 0,
+      -0.1, Math.PI / 4, 0, 1, 1, 0.5);
+    for (const rx of [-0.045, 0, 0.045]) {
+      part(box(0.014, 0.26, 0.02), M(0x991b1b, 0.5), rx, 0.43, 0.045, -0.1);
+    }
+    part(box(0.19, 0.022, 0.055), steel, 0, 0.28, 0.032, -0.1);
+    walls(M(0xdc2626, 0.45, 0.3), 0.18, 0.29, 0.43, 0.065, -0.1);
+    moundPos = [0, 0.44, 0.04]; moundBase = [1.3, 2.0, 0.55];
+  } else if (id === 'excavator') {
+    // mini excavator bucket: yellow toothed bucket on a hydraulic arm
+    part(box(0.07, 0.42, 0.07), M(0xf7b500, 0.45, 0.3), 0, -0.12, -0.02, 0.15);
+    part(cyl(0.022, 0.022, 0.3, 10), silver, 0.045, 0.02, 0.03, 0.5, 0, -0.25);
+    part(cyl(0.032, 0.032, 0.16, 10), black, 0.06, -0.12, 0.0, 0.5, 0, -0.25);
+    part(new THREE.CylinderGeometry(0.135, 0.135, 0.22, 14, 1, true,
+      Math.PI * 0.15, Math.PI * 0.85),
+      std({ color: 0xf7b500, roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide }),
+      0, 0.34, 0.02, 0, 0, Math.PI / 2);
+    for (const sx of [-1, 1]) { // bucket cheeks
+      part(new THREE.CircleGeometry(0.135, 14, Math.PI * 0.1, Math.PI * 0.9),
+        std({ color: 0xd99a00, roughness: 0.5, side: THREE.DoubleSide }),
+        sx * 0.11, 0.34, 0.02, 0, Math.PI / 2, 0);
+    }
+    for (let i = 0; i < 4; i++) { // teeth
+      part(new THREE.ConeGeometry(0.02, 0.09, 6), darkSteel,
+        -0.09 + i * 0.06, 0.52, 0.1, 0.9);
+    }
+    part(box(0.2, 0.035, 0.03), black, 0, 0.24, -0.06, 0.4);
+    moundPos = [0, 0.46, 0.07]; moundBase = [1.6, 1.0, 0.85];
+  } else if (id === 'yardScraper') {
+    // wide flat teal scraper blade on twin struts
+    handle(wood, 0.42, -0.14, 0.027);
+    dGrip(M(0x0f766e, 0.5), -0.37);
+    for (const sx of [-1, 1]) {
+      part(cyl(0.013, 0.013, 0.3, 8), darkSteel, sx * 0.07, 0.16, 0, 0, 0, sx * 0.45);
+    }
+    part(box(0.36, 0.17, 0.016), M(0x14b8a6, 0.45, 0.3), 0, 0.36, 0, -0.25);
+    part(box(0.36, 0.03, 0.04), steel, 0, 0.27, 0.035, -0.25);
+    walls(M(0x14b8a6, 0.45, 0.3), 0.36, 0.17, 0.36, 0.07, -0.25);
+    moundPos = [0, 0.38, 0.045]; moundBase = [2.5, 0.95, 0.55];
+  } else if (id === 'channelCutter') {
+    // U-channel cutter: tall purple walls, narrow floor, pointed nose
+    handle(black, 0.5, -0.08, 0.027);
+    part(cyl(0.038, 0.038, 0.13, 10), M(0x7c3aed, 0.5), 0, -0.31, 0);
+    ferrule(0.19);
+    part(box(0.1, 0.36, 0.016), M(0x8b5cf6, 0.4, 0.4), 0, 0.42, -0.02, -0.05);
+    for (const sx of [-1, 1]) {
+      part(box(0.016, 0.36, 0.11), M(0x7c3aed, 0.4, 0.4), sx * 0.055, 0.42, 0.03, -0.05);
+    }
+    part(new THREE.ConeGeometry(0.055, 0.13, 4), steel, 0, 0.65, 0.01,
+      0, Math.PI / 4, Math.PI, 1, 1, 0.6);
+    moundPos = [0, 0.44, 0.04]; moundBase = [0.7, 2.2, 0.8];
+  } else if (id === 'sluiceRake') {
+    // rake: wide head bar with seven teeth
+    handle(wood, 0.55, -0.08, 0.026);
+    ferrule(0.22);
+    part(box(0.34, 0.045, 0.045), M(0x65a30d, 0.5), 0, 0.32, 0);
+    for (let i = 0; i < 7; i++) {
+      part(cyl(0.004, 0.011, 0.17, 6), steel, -0.15 + i * 0.05, 0.42, 0.03, 0.35);
+    }
+    part(box(0.3, 0.02, 0.02), M(0x3f6212, 0.5), 0, 0.38, 0.015);
+    moundPos = [0, 0.4, 0.05]; moundBase = [2.3, 0.85, 0.5];
+  } else if (id === 'crustBreaker') {
+    // wide rust blade with wedge teeth for cracking salt crust
+    handle(black, 0.46, -0.1, 0.03);
+    part(cyl(0.04, 0.04, 0.13, 10), M(0x9a3412, 0.6), 0, -0.31, 0);
+    ferrule(0.15);
+    part(box(0.3, 0.24, 0.02), M(0xb45309, 0.6, 0.35), 0, 0.32, 0, -0.15);
+    for (let i = 0; i < 5; i++) {
+      part(new THREE.ConeGeometry(0.028, 0.11, 4), darkSteel,
+        -0.12 + i * 0.06, 0.48, 0.02, -0.15, Math.PI / 4, 0, 1, 1, 0.5);
+    }
+    part(box(0.3, 0.035, 0.03), M(0x7c2d12, 0.6), 0, 0.22, 0.02, -0.15);
+    walls(M(0xb45309, 0.6, 0.35), 0.3, 0.24, 0.32, 0.07, -0.15);
+    moundPos = [0, 0.36, 0.045]; moundBase = [2.1, 1.05, 0.55];
+  } else if (id === 'beltScoop') {
+    // deep wide bowl with a black conveyor belt band and side rollers
+    handle(darkSteel, 0.4, -0.14, 0.03);
+    dGrip(black, -0.37);
+    part(cyl(0.03, 0.045, 0.22, 10), darkSteel, 0, 0.16, 0); // neck to bowl
+    const shellMat = std({ color: 0x0ea5e9, roughness: 0.4, metalness: 0.4,
+      side: THREE.DoubleSide });
+    part(new THREE.SphereGeometry(0.15, 20, 12, 0, Math.PI * 2,
+      Math.PI * 0.5, Math.PI * 0.5), shellMat, 0, 0.36, 0, 0, 0, 0, 1.35, 0.75, 1.1);
+    part(new THREE.TorusGeometry(0.15, 0.014, 8, 30), black,
+      0, 0.36, 0, Math.PI / 2, 0, 0, 1.35, 1.1, 1);
+    for (const sx of [-1, 1]) {
+      part(cyl(0.035, 0.035, 0.03, 12), M(0xf43f5e, 0.5), sx * 0.21, 0.3, 0, 0, 0, Math.PI / 2);
+    }
+    moundPos = [0, 0.38, 0.01]; moundBase = [2.4, 0.9, 1.6];
+  } else if (id === 'shardHook') {
+    // long amber hook for working glass slots from the rim
+    handle(wood, 0.6, -0.1, 0.024);
+    part(cyl(0.034, 0.034, 0.12, 10), M(0xb8792a, 0.5), 0, -0.36, 0);
+    ferrule(0.23);
+    part(new THREE.TorusGeometry(0.11, 0.02, 10, 24, Math.PI * 1.25),
+      M(0xd97706, 0.35, 0.6), 0.02, 0.42, 0, 0, 0, -0.4);
+    part(new THREE.ConeGeometry(0.02, 0.1, 8), steel, -0.1, 0.36, 0, 0, 0, 2.2);
+    part(box(0.09, 0.16, 0.014), M(0xf59e0b, 0.4, 0.5), 0.1, 0.34, 0, 0, 0, -0.3);
+    moundPos = [0.02, 0.42, 0.03]; moundBase = [1.0, 1.4, 0.6];
+  } else if (id === 'kilnScoop') {
+    // big dark-iron scoop, copper rim, faint kiln glow inside
+    handle(black, 0.44, -0.12, 0.032);
+    dGrip(M(0x7c2d12, 0.55), -0.37);
+    ferrule(0.12);
+    part(cyl(0.032, 0.05, 0.18, 10), darkSteel, 0, 0.2, 0); // neck to bowl
+    const shellMat = std({ color: 0x3f3f46, roughness: 0.5, metalness: 0.7,
+      side: THREE.DoubleSide });
+    part(new THREE.SphereGeometry(0.16, 20, 12, 0, Math.PI * 2,
+      Math.PI * 0.5, Math.PI * 0.5), shellMat, 0, 0.38, 0, 0, 0, 0, 1.25, 0.85, 1.15);
+    part(new THREE.TorusGeometry(0.16, 0.013, 8, 30), M(0xb87333, 0.35, 0.85),
+      0, 0.38, 0, Math.PI / 2, 0, 0, 1.25, 1.15, 1);
+    part(new THREE.CircleGeometry(0.13, 20),
+      std({ color: 0xff6a00, emissive: 0xcc4400, emissiveIntensity: 0.55,
+        roughness: 0.9 }),
+      0, 0.345, 0, -Math.PI / 2, 0, 0, 1.25, 1.15, 1);
+    moundPos = [0, 0.4, 0.01]; moundBase = [2.2, 1.0, 1.7];
+  } else { // unknown id: plain shovel silhouette, never crash the boot
+    handle(wood, 0.52, -0.04, 0.027);
+    ferrule(0.24);
+    part(box(0.16, 0.3, 0.02), darkSteel, 0, 0.42, 0, -0.1);
+    walls(darkSteel, 0.16, 0.28, 0.42, 0.06, -0.1);
+  }
+  return { group: g, moundPos, moundBase };
+}
+
+/* Two-tone sand heap (ART-DIRECTION 4.8 colours) with grain bumps. */
+function makeSandMound() {
+  const mound = new THREE.Group();
+  const heapBase = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
+    std({ color: 0xc99a5e, roughness: 0.95 }));
+  mound.add(heapBase);
+  const heapTop = new THREE.Mesh(new THREE.SphereGeometry(0.047, 12, 9),
+    std({ color: 0xe8b977, roughness: 0.95 }));
+  heapTop.position.set(0, 0.028, 0.004); heapTop.scale.set(0.92, 0.72, 0.92);
+  mound.add(heapTop);
+  const grainMat = std({ color: 0xf2cd8a, roughness: 0.95 });
+  for (const [gx, gy, gz, gr] of [[-0.03, 0.045, 0.02, 0.014], [0.026, 0.052, -0.014, 0.012],
+                                  [0.004, 0.062, 0.026, 0.011]]) {
+    const grain = new THREE.Mesh(new THREE.SphereGeometry(gr, 8, 6), grainMat);
+    grain.position.set(gx, gy, gz); mound.add(grain);
+  }
+  return mound;
+}
+
+/* Shop-shelf display model: the real hand model, heaped with sand,
+   turned a touch so its depth reads from the counter. */
+function miniTool(id) {
+  const built = buildToolModel(id);
+  const g = new THREE.Group();
+  built.group.position.y = 0.42;
+  g.add(built.group);
+  // single-mesh heap on the shelf (draw calls: seven full mounds
+  // would cost 35 calls for a background prop)
+  const heap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
+    std({ color: 0xe8b977, roughness: 0.95 }));
+  heap.position.set(built.moundPos[0], built.moundPos[1] + 0.42, built.moundPos[2]);
+  heap.scale.set(built.moundBase[0] * 0.95, built.moundBase[1] * 0.8,
+    built.moundBase[2] * 0.95);
+  g.add(heap);
+  g.rotation.y = -0.3;
   return g;
 }
+
 function miniBag(scale) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10),
@@ -739,14 +974,19 @@ function makeTerminal() {
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.08, 0.55), wood);
     shelf.position.set(0, sy, -0.72); g.add(shelf);
   });
-  const spoon = miniTool('spoon'); spoon.position.set(-1.25, 1.59, -0.72); g.add(spoon);
-  const trowel = miniTool('trowel'); trowel.position.set(-0.45, 1.59, -0.72); g.add(trowel);
-  const shovel = miniTool('shovel'); shovel.position.set(0.35, 1.59, -0.72); shovel.scale.setScalar(0.8); g.add(shovel);
-  const bagS = miniBag(0.8); bagS.position.set(1.15, 1.59, -0.72); g.add(bagS);
-  const bagM = miniBag(1.15); bagM.position.set(-0.95, 2.19, -0.72); g.add(bagM);
-  const bagL = miniBag(1.45); bagL.position.set(0.15, 2.19, -0.72); g.add(bagL);
+  // B8: core tools on the shelves as their real models
+  // (same builder as the hand tool), heaped with sand, sized to the
+  // 0.6 m shelf gap; bags share the top shelf.
+  [['spoon', -1.3, 1.59], ['trowel', -0.65, 1.59], ['shovel', 0, 1.59],
+   ['wideScoop', 0.65, 1.59]
+  ].forEach(([tid, tx, ty]) => {
+    const m = miniTool(tid);
+    m.scale.setScalar(0.68); m.position.set(tx, ty, -0.72); g.add(m);
+  });
+  const bagS = miniBag(0.55); bagS.position.set(-0.65, 2.19, -0.72); g.add(bagS);
+  const bagL = miniBag(0.62); bagL.position.set(0.1, 2.19, -0.72); g.add(bagL);
   const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
-  crate.position.set(1.2, 2.47, -0.72); crate.castShadow = true; g.add(crate);
+  crate.position.set(1.25, 1.87, -0.72); crate.castShadow = true; g.add(crate);
   // canopy: striped, front edge below the sign so it never hides it
   const awningTex = stripeTexture('#ffffff', '#147cac');
   awningTex.wrapS = THREE.RepeatWrapping; awningTex.repeat.set(2, 1); // ~0.5 m stripes (4.3)
@@ -2832,96 +3072,21 @@ function initScene() {
 
 
 /* ---- floating tool (NO hand — the reference shows only the tool) ----
-   B3: the spoon must read as a spoon (flat handle, open concave bowl with a
-   rolled rim — not a solid egg on a stick) and every tool must look full of
-   sand: the heap sits in the bowl / on the blade, sized to that tool, and
-   grows with the load (driven from animate() in core.js via baseScale).
-   The model comes from the catalog (TOOLS[].model), so the Golden Spoon is
-   a spoon too, and the scale from TOOLS[].modelScale. */
+   B8: every catalog tool has its own model (buildToolModel), the spoon
+   bowl opens up-camera with its long axis on the handle, and the sand
+   heap is sized to each tool. Scale from TOOLS[].modelScale. */
 function buildHandTool() {
   if (handTool) { camera.remove(handTool); }
   handTool = new THREE.Group();
   const tool = (typeof TOOLS !== 'undefined' && TOOLS[state.tool]) || null;
-  const model = (tool && tool.model) || state.tool;
-  const golden = state.tool === 'goldenSpoon';
-  const silver = std({ color: golden ? 0xf2c14e : 0xdfe3e8, roughness: 0.28, metalness: 0.85 });
-  const steel = std({ color: 0xc0c8d0, roughness: 0.3, metalness: 0.8 });
-  const green = std({ color: 0x22c55e, roughness: 0.5, metalness: 0.1 });
-  const darkGreen = std({ color: 0x16a34a, roughness: 0.5, metalness: 0.1 });
-  // where the sand heap sits and its full-load shape, per model
-  let moundPos = [0, 0.30, 0.005], moundBase = [1, 0.52, 1.38];
-  if (model === 'spoon') {
-    // flat, slightly tapered handle with a rounded end, like cutlery
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.023, 0.52, 10), silver);
-    handle.scale.z = 0.38; handle.position.y = -0.07; handTool.add(handle);
-    const end = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), silver);
-    end.scale.set(1, 1.3, 0.38); end.position.y = -0.33; handTool.add(end);
-    // flared neck where the handle widens into the bowl
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.015, 0.1, 10), silver);
-    neck.scale.z = 0.42; neck.position.y = 0.21; handTool.add(neck);
-    // open concave bowl: the lower shell of an ellipsoid, seen from inside
-    // and out, with a rolled rim so the opening catches the light
-    const shellMat = std({ color: golden ? 0xf2c14e : 0xdfe3e8, roughness: 0.28,
-      metalness: 0.85, side: THREE.DoubleSide });
-    const bowl = new THREE.Mesh(
-      new THREE.SphereGeometry(0.082, 22, 12, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48),
-      shellMat);
-    bowl.scale.set(1, 0.62, 1.42); bowl.position.y = 0.315; handTool.add(bowl);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.006, 8, 32), silver);
-    rim.rotation.x = Math.PI / 2; rim.scale.set(1, 1.42, 1);
-    rim.position.y = 0.312; handTool.add(rim);
-  } else if (model === 'trowel') {
-    // one connected tool: grip -> handle -> ferrule -> flat blade, all on one axis
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.5, 8), green);
-    handle.position.y = -0.08; handTool.add(handle);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.13, 8), darkGreen);
-    grip.position.y = -0.3; handTool.add(grip);
-    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.07, 8), steel);
-    ferrule.position.y = 0.19; handTool.add(ferrule);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.27, 0.016), steel);
-    blade.position.set(0, 0.36, 0); blade.rotation.x = -0.12; handTool.add(blade);
-    // raised side lips turn the flat blade into a scoop that can hold sand
-    for (const sx of [-1, 1]) {
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.26, 0.045), steel);
-      lip.position.set(sx * 0.055, 0.36, 0.018); lip.rotation.x = -0.12;
-      lip.rotation.z = sx * 0.18; handTool.add(lip);
-    }
-    moundPos = [0, 0.37, 0.028]; moundBase = [0.8, 1.9, 0.45];
-  } else { // shovel and every later scoop model
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.55, 8), green);
-    handle.position.y = -0.05; handTool.add(handle);
-    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.08, 8), steel);
-    ferrule.position.y = 0.24; handTool.add(ferrule);
-    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.1, 0.3, 4), darkGreen);
-    blade.scale.set(1, 1, 0.45); blade.position.y = 0.42; blade.rotation.x = -0.1; handTool.add(blade);
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.02, 0.05), steel);
-    edge.position.set(0, 0.28, 0.03); edge.rotation.x = -0.1; handTool.add(edge);
-    // side walls so the blade reads as a scoop brimming with sand
-    for (const sx of [-1, 1]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.28, 0.06), darkGreen);
-      wall.position.set(sx * 0.075, 0.42, 0.02); wall.rotation.x = -0.1;
-      wall.rotation.z = sx * 0.22; handTool.add(wall);
-    }
-    moundPos = [0, 0.43, 0.035]; moundBase = [1.18, 1.95, 0.52];
-  }
-  // the sand itself: a two-tone heap (lit top over a shadowed base, the
-  // ART-DIRECTION 4.8 colours) with a few grain bumps, proud of the rim
-  sandMound = new THREE.Group();
-  const heapBase = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
-    std({ color: 0xc99a5e, roughness: 0.95 }));
-  sandMound.add(heapBase);
-  const heapTop = new THREE.Mesh(new THREE.SphereGeometry(0.047, 12, 9),
-    std({ color: 0xe8b977, roughness: 0.95 }));
-  heapTop.position.set(0, 0.028, 0.004); heapTop.scale.set(0.92, 0.72, 0.92);
-  sandMound.add(heapTop);
-  const grainMat = std({ color: 0xf2cd8a, roughness: 0.95 });
-  for (const [gx, gy, gz, gr] of [[-0.03, 0.045, 0.02, 0.014], [0.026, 0.052, -0.014, 0.012],
-                                  [0.004, 0.062, 0.026, 0.011]]) {
-    const grain = new THREE.Mesh(new THREE.SphereGeometry(gr, 8, 6), grainMat);
-    grain.position.set(gx, gy, gz); sandMound.add(grain);
-  }
-  sandMound.userData.baseScale = moundBase;
-  sandMound.position.set(moundPos[0], moundPos[1], moundPos[2]);
+  // B8: distinct model per tool id (buildToolModel above); the heap
+  // sits in that tool's bowl/blade and grows with the load (driven
+  // from animate() in core.js via baseScale).
+  const built = buildToolModel(state.tool);
+  handTool.add(built.group);
+  sandMound = makeSandMound();
+  sandMound.userData.baseScale = built.moundBase;
+  sandMound.position.set(built.moundPos[0], built.moundPos[1], built.moundPos[2]);
   sandMound.visible = false;
   handTool.add(sandMound);
   // Same B3 framing as animate() in core.js (which overwrites this every
