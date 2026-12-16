@@ -43,6 +43,16 @@ function makeNoise2D(seed) {
    slumps slopes steeper than the angle of repose (34 deg), flipping scan
    direction every pass so piles don't lean. */
 const NB8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+/* B11 flat-bottom dig disc: full depth out to 0.75r, then a smoothstep
+   shoulder falling to 0 at r — the whole ring digs, not just the centre.
+   Volume is preserved by construction: kd = vol/(sumW*A) with the new
+   (larger) sumW, so kg/s is unchanged, only the crater shape changes. */
+function digProfile(t) {
+  if (t <= 0.75) return 1;
+  if (t >= 1) return 0;
+  const u = (t - 0.75) / 0.25;
+  return 1 - u * u * (3 - 2 * u);
+}
 class SandField {
   constructor(nx, nz, cell, x0, z0, repose) {
     this.nx = nx; this.nz = nz; this.cell = cell; this.x0 = x0; this.z0 = z0;
@@ -112,8 +122,8 @@ class SandField {
         if (d2 >= r2) continue;
         if (blocked && blocked(this.x0 + i * c, this.z0 + j * c)) continue;
         if (this.top[k] - this.base[k] <= 1e-5) continue;
-        const w = 1 - d2 / r2;
-        sumW += w * w;
+        const w = digProfile(Math.sqrt(d2) / r);
+        sumW += w;
       }
     }
     if (sumW <= 0) return 0;
@@ -130,8 +140,8 @@ class SandField {
           if (blocked && blocked(this.x0 + i * c, this.z0 + j * c)) continue;
           const s = this.top[k] - this.base[k];
           if (s <= 1e-5) continue;
-          const w = 1 - d2 / r2;
-          const want = Math.min(kd * w * w, s, (vol - taken) / A);
+          const w = digProfile(Math.sqrt(d2) / r);
+          const want = Math.min(kd * w, s, (vol - taken) / A);
           if (want <= 0) continue;
           this.top[k] = this.top[k] - want;
           taken += want * A;
@@ -1461,7 +1471,7 @@ function spawnInto(sys, point, n, toward) {
    at the dig point — fine grains mostly, a few bigger ones, plus soft
    dust that billows and fades — instead of uniform square points
    flying at the player. Same pool, capped count, no allocation. */
-function spawnParticles(point, n) {
+function spawnParticles(point, n, radius) {
   if (!sandParticles) return;
   const sys = sandParticles;
   const total = n * 2; // denser puff, still one capped pool
@@ -1471,10 +1481,10 @@ function spawnParticles(point, n) {
     const i = allocParticle(sys);
     if (i < 0) return;
     const a = Math.random() * Math.PI * 2;
-    const rr = Math.sqrt(Math.random()) * 0.2; // hugs the dig point
+    const rr = Math.sqrt(Math.random()) * (radius || 0.2); // B11: anywhere on the dig disc
     const x = point.x + Math.cos(a) * rr;
     const z = point.z + Math.sin(a) * rr;
-    const y = point.y + 0.03 + Math.random() * 0.08;
+    const y = (typeof field !== 'undefined' && field ? field.height(x, z) : point.y) + 0.03 + Math.random() * 0.08;
     if (k % 7 === 6) { // dust: small share, faint, slow, slight growth
       setParticle(sys, i, x, y, z,
         Math.cos(a) * (0.12 + Math.random() * 0.25),
