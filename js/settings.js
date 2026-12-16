@@ -298,6 +298,7 @@ function openSettings() {
   if (document.pointerLockElement) document.exitPointerLock();
   syncSettingsUI();
   settingsPanel.style.display = 'flex';
+  if (typeof AudioSys !== 'undefined') AudioSys.duckMusic(true, 'settings'); // B10
   if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
   $('settings-close').focus();
 }
@@ -306,6 +307,7 @@ function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
   if (settingsPanel) settingsPanel.style.display = 'none';
+  if (typeof AudioSys !== 'undefined') AudioSys.duckMusic(false, 'settings'); // B10
   if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
   if (settingsResumeOnClose) {
     settingsResumeOnClose = false;

@@ -158,8 +158,21 @@ const AUDIO_FILES = {
   uiBuy:   ['audio/ui-buy.mp3'],
   uiError: ['audio/ui-error.mp3'],
   pour:    ['audio/sand-pour.mp3'],
-  thud:    ['audio/thud.mp3']
+  thud:    ['audio/thud.mp3'],
+  // B10 music beds: one Howl each, built by initMusic() with
+  // preload:false (never by the SFX loop in init()), looped on the
+  // same music channel as the wind. See setMusicMode() below.
+  musicMain:  ['audio/music-main.mp3'],
+  musicStorm: ['audio/music-storm.mp3'],
+  musicMenu:  ['audio/music-menu.mp3']
 };
+/* B10: music bed level before the MUSIC VOLUME slider (the wind keeps
+   its own WIND_VOLUME = 0.22). Bed loudness is
+   MUSIC_LEVEL * musicVolume, ducked to MUSIC_DUCK_FACTOR of that
+   under pause/settings, all under the master Howler.volume. */
+const MUSIC_LEVEL = 0.5;
+const MUSIC_DUCK_FACTOR = 0.35;
+const MUSIC_MODES = { menu: 'musicMenu', main: 'musicMain', storm: 'musicStorm' };
 const VOLUME_KEY = 'desert-spoon-volume';
 const MUSIC_VOLUME_KEY = 'desert-spoon-music-volume';
 function loadStoredVolume(key, fallback) {
@@ -190,11 +203,22 @@ const AudioSys = {
   // silent until the player's first input, which then starts it.
   userInteracted: false, windId: null, onVolumeChange: null,
   lastDigAt: -1000,
+  // B10 music state machine: exactly one bed is the current mode
+  // ('off' | 'menu' | 'main' | 'storm'); setMusicMode() is the only
+  // entry point and no-ops when the mode is unchanged, so callers may
+  // call it every frame. musicFadeToken invalidates a pending
+  // stop/unload when a transition reverses mid-fade.
+  musicMode: 'off', musicHowls: {}, musicIds: {}, musicFailed: {},
+  musicDuckReasons: {}, musicFadeToken: 0, musicPendingPlay: false,
+  musicPausedByVisibility: false, musicInitDone: false,
+  musicUnloadTimers: {},
   noteUserInteraction() {
     if (this.userInteracted) return;
     this.userInteracted = true;
-    // Game already running (started without a gesture): this first
-    // input is the moment music may begin.
+    // First gesture unlocks audio: start whichever bed the state
+    // machine already selected (menu on the start screen), and the
+    // wind if the game is already running (started programmatically).
+    if (this.musicMode !== 'off') this._playMusicBed(this.musicMode, 500);
     if (typeof started !== 'undefined' && started) this.startWind();
   },
   init() {
@@ -202,6 +226,9 @@ const AudioSys = {
     if (typeof window.Howl === 'function') {
       this.useHowler = true;
       for (const key of Object.keys(AUDIO_FILES)) {
+        // B10 beds are built lazily by initMusic() (preload:false,
+        // loaded in idle/on demand) — never preload 4.6 MB here.
+        if (key === 'musicMain' || key === 'musicStorm' || key === 'musicMenu') continue;
         if (key === 'wind') {
           // src array = Howler format fallback (OGG gapless first, MP3
           // where OGG is unsupported), so exactly one wind source exists
@@ -231,6 +258,191 @@ const AudioSys = {
       this.ready = true;
     }
     this.applyVolume();
+  },
+  /* ---- B10 music beds -------------------------------------------------
+     Three independent looped Howls on the existing music channel; the
+     wind loop is untouched. html5 stays false (Web Audio) so the
+     decoded buffer loops gaplessly — a media element would gap at
+     every 45-90 s wrap. The cost is decoded memory (~23 MB/min
+     stereo 48 kHz), paid down by unload()ing beds that are done:
+     menu after PLAY, storm after the storm on low-memory devices. */
+  _musicDucked() { return Object.keys(this.musicDuckReasons).length > 0; },
+  _musicTarget() {
+    return MUSIC_LEVEL * this.musicVolume *
+      (this._musicDucked() ? MUSIC_DUCK_FACTOR : 1);
+  },
+  _musicLowMemory() {
+    try { return !!(navigator && navigator.deviceMemory && navigator.deviceMemory <= 4); }
+    catch (e) { return false; }
+  },
+  initMusic() {
+    if (this.musicInitDone) return;
+    if (typeof window.Howl !== 'function') return; // synth fallback: wind only, no throw
+    this.useHowler = true;
+    for (const mode of Object.keys(MUSIC_MODES)) {
+      const key = MUSIC_MODES[mode];
+      if (this.musicHowls[mode]) continue;
+      this.musicHowls[mode] = new window.Howl({
+        src: AUDIO_FILES[key],
+        preload: false,
+        loop: true,
+        volume: 0,
+        onloaderror: () => this._musicLoadFailed(mode),
+        onplayerror: () => {
+          // Autoplay rejected: keep the selected mode and retry once
+          // on the first real gesture (noteUserInteraction). No loop.
+          this.musicPendingPlay = true;
+        }
+      });
+    }
+    this.musicInitDone = true;
+  },
+  loadMusic(mode) {
+    if (!MUSIC_MODES[mode] || this.musicFailed[mode]) return;
+    this.initMusic();
+    const h = this.musicHowls[mode];
+    if (!h) return;
+    try { if (h.state() === 'unloaded') h.load(); } catch (e) {}
+  },
+  _musicLoadFailed(mode) {
+    if (this.musicFailed[mode]) return; // one console line per file
+    this.musicFailed[mode] = true;
+    try { console.warn('Desert Spoon: music track failed to load: ' +
+      AUDIO_FILES[MUSIC_MODES[mode]][0]); } catch (e) {}
+    // Downgrade storm -> main -> silence; never block starting.
+    if (this.musicMode === mode) {
+      this._setMusicMode(mode === 'storm' ? 'main' : 'off', true);
+    }
+  },
+  _playMusicBed(mode, fadeMs) {
+    const h = this.musicHowls[mode];
+    if (!h || this.musicFailed[mode]) return;
+    if (!this.userInteracted) { this.musicPendingPlay = true; return; }
+    this.musicPendingPlay = false;
+    this.loadMusic(mode);
+    try {
+      const existing = this.musicIds[mode];
+      if (existing != null && h.playing(existing)) {
+        h.fade(h.volume(existing), this._musicTarget(), fadeMs, existing);
+        return;
+      }
+      if (existing != null && this.musicPausedByVisibility) {
+        h.play(existing); // resume keeps the position
+        h.fade(h.volume(existing), this._musicTarget(), fadeMs, existing);
+        this.musicPausedByVisibility = false;
+        return;
+      }
+      // Play at 0 then fade up, so there is never a level jump. If the
+      // file is still loading, Howler queues the play until load.
+      const id = h.play();
+      this.musicIds[mode] = id;
+      h.volume(0, id);
+      h.fade(0, this._musicTarget(), fadeMs, id);
+    } catch (e) { /* audio must never break the frame */ }
+  },
+  _stopMusicBed(mode, fadeMs, token) {
+    const h = this.musicHowls[mode];
+    const id = this.musicIds[mode];
+    if (!h || id == null) return;
+    try { h.fade(h.volume(id), 0, fadeMs, id); } catch (e) {}
+    setTimeout(() => {
+      // Reversed mid-fade back to this bed: the token moved on and
+      // the mode is this bed again — do not stop it. A move to a
+      // third mode also moves the token, but this bed is still
+      // unwanted, so it must stop rather than loop silently.
+      if (token !== this.musicFadeToken && this.musicMode === mode) return;
+      if (this.musicMode === mode) return;
+      try { h.stop(id); } catch (e) {}
+      if (this.musicIds[mode] === id) delete this.musicIds[mode];
+    }, fadeMs + 50);
+  },
+  _scheduleMusicUnload(mode, delayMs) {
+    if (this.musicUnloadTimers[mode]) return;
+    const existing = this.musicHowls[mode];
+    if (!existing) return;
+    try { if (existing.state() === 'unloaded') return; } catch (e) { return; }
+    this.musicUnloadTimers[mode] = setTimeout(() => {
+      delete this.musicUnloadTimers[mode];
+      if (this.musicMode === mode) return; // wanted again: keep it
+      const h = this.musicHowls[mode];
+      if (!h) return;
+      try { h.stop(); h.unload(); } catch (e) {}
+      delete this.musicIds[mode];
+    }, delayMs);
+  },
+  /* Fade times per transition (in / out). menu->main is the PLAY
+     press: main at full level 500 ms after the click, menu silent
+     by 800 ms. Storm crossfades are slow weather, not cuts. */
+  _musicFadeTimes(from, to) {
+    if (from === 'main' && to === 'storm') return { inMs: 2000, outMs: 2000 };
+    if (from === 'storm' && to === 'main') return { inMs: 2500, outMs: 2500 };
+    return { inMs: 500, outMs: 800 };
+  },
+  setMusicMode(mode) { this._setMusicMode(mode, false); },
+  _setMusicMode(mode, force) {
+    if (mode !== 'off' && !MUSIC_MODES[mode]) return;
+    // A failed bed downgrades instead of retrying every frame:
+    // storm -> main (already playing: no-op), main/menu -> silence.
+    if (mode !== 'off' && this.musicFailed[mode]) {
+      mode = mode === 'storm' ? 'main' : 'off';
+      if (mode !== 'off' && this.musicFailed[mode]) mode = 'off';
+    }
+    if (!force && mode === this.musicMode) return;
+    const from = this.musicMode;
+    this.musicMode = mode;
+    const token = ++this.musicFadeToken;
+    const times = this._musicFadeTimes(from, mode);
+    if (from !== 'off' && from !== mode) this._stopMusicBed(from, times.outMs, token);
+    if (mode !== 'off') {
+      this.initMusic();
+      this._playMusicBed(mode, times.inMs);
+    }
+    // Free the decoded menu buffer once PLAY's crossfade is done
+    // (~17.5 MB); on low-memory devices also free the storm bed
+    // shortly after the storm ends (reloaded at the next watch).
+    if (from === 'menu' && mode === 'main') this._scheduleMusicUnload('menu', 1500);
+    // The storm bed's low-memory unload is scheduled from core.js
+    // when the storm fully ends (phase calm), 2 s later.
+  },
+  /* Duck under pause/settings: down to 35% in 300 ms, back in
+     500 ms, never a restart. Reasons are tracked separately so
+     closing settings over the pause screen cannot un-duck. */
+  duckMusic(on, reason) {
+    const key = reason || 'default';
+    const was = this._musicDucked();
+    if (on) this.musicDuckReasons[key] = true;
+    else delete this.musicDuckReasons[key];
+    const now = this._musicDucked();
+    if (was === now) return;
+    const mode = this.musicMode;
+    if (mode === 'off') return;
+    const h = this.musicHowls[mode];
+    const id = this.musicIds[mode];
+    if (!h || id == null) return;
+    if (!on && this.musicPausedByVisibility && this.userInteracted &&
+        !(typeof pauseScreenUp !== 'undefined' && pauseScreenUp)) {
+      this._playMusicBed(mode, 500); // resume from the paused position
+      return;
+    }
+    try { h.fade(h.volume(id), this._musicTarget(), on ? 300 : 500, id); }
+    catch (e) {}
+  },
+  /* Tab hidden: pause the bed (position kept); visible: resume only
+     when a bed is selected and the pause screen is not up. */
+  _musicVisibility(hidden) {
+    const mode = this.musicMode;
+    if (mode === 'off') return;
+    const h = this.musicHowls[mode];
+    const id = this.musicIds[mode];
+    if (!h || id == null) return;
+    try {
+      if (hidden) {
+        if (h.playing(id)) { h.pause(id); this.musicPausedByVisibility = true; }
+      } else if (this.musicPausedByVisibility && this.userInteracted &&
+                 !(typeof pauseScreenUp !== 'undefined' && pauseScreenUp)) {
+        this._playMusicBed(mode, 500);
+      }
+    } catch (e) {}
   },
   // One master volume for every sound (dig layers, wind, sell, UI): the
   // slider and the mute toggle both funnel through here, so they can
@@ -262,6 +474,16 @@ const AudioSys = {
     if (this.windStarted && list && list[0]) {
       try { list[0].volume(WIND_VOLUME * this.musicVolume, this.windId); } catch (e) {}
     }
+    // B10: the same slider governs the playing bed, live and without
+    // a restart. 0 = immediate silence; raising it restores the level
+    // on the same play id. Dragging never starts a bed or un-mutes.
+    if (this.musicMode !== 'off') {
+      const h = this.musicHowls[this.musicMode];
+      const id = this.musicIds[this.musicMode];
+      if (h && id != null) {
+        try { h.volume(this._musicTarget(), id); } catch (e) {}
+      }
+    }
     if (typeof this.onVolumeChange === 'function') this.onVolumeChange('musicVolume');
     return this.musicVolume;
   },
@@ -291,6 +513,10 @@ const AudioSys = {
   play(key, vol, opts) {
     if (state.muted || this.masterVolume <= 0) return;
     if (key === 'wind') { this.startWind(); return; } // single loop, never a random variant
+    // B10 beds are state-machine loops, never one-shot variants.
+    if (key === 'musicMain') { this.setMusicMode('main'); return; }
+    if (key === 'musicStorm') { this.setMusicMode('storm'); return; }
+    if (key === 'musicMenu') { this.setMusicMode('menu'); return; }
     const o = opts || {};
     if (this.useHowler && this.howls[key]) {
       const idx = this.pick(key);
@@ -404,8 +630,22 @@ const AudioSys = {
   state() {
     const out = { useHowler: this.useHowler, ready: this.ready, masterVolume: this.masterVolume,
       musicVolume: this.musicVolume, windStarted: this.windStarted,
-      userInteracted: this.userInteracted, muted: !!state.muted };
+      userInteracted: this.userInteracted, muted: !!state.muted,
+      musicMode: this.musicMode, musicDucked: this._musicDucked() };
     for (const k of Object.keys(AUDIO_FILES)) {
+      if (k === 'musicMain' || k === 'musicStorm' || k === 'musicMenu') {
+        const mode = k === 'musicMain' ? 'main' : k === 'musicStorm' ? 'storm' : 'menu';
+        const h = this.musicHowls[mode];
+        if (this.musicFailed[mode]) out[k] = 'failed';
+        else if (!h) out[k] = 'not-init';
+        else {
+          try {
+            out[k] = h.state() + (this.musicIds[mode] != null && h.playing(this.musicIds[mode])
+              ? ',playing' : '');
+          } catch (e) { out[k] = 'error'; }
+        }
+        continue;
+      }
       const list = this.howls[k];
       if (!this.useHowler) { out[k] = 'synth-fallback'; continue; }
       if (!list) { out[k] = 'error'; continue; }
@@ -458,6 +698,12 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener(ev, () => AudioSys.noteUserInteraction(),
       { capture: true, passive: true });
   }
+  // B10: hidden tab pauses the bed in place; visible resumes it
+  // unless the pause screen is up (skills.js raises it on hidden
+  // during play, and resumeGame() then un-ducks + resumes).
+  document.addEventListener('visibilitychange', () => {
+    AudioSys._musicVisibility(!!document.hidden);
+  });
 }
 
 /* ---------------- Shop ----------------

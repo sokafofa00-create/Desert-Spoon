@@ -5,6 +5,8 @@ trimmed of leading silence and normalised with ffmpeg (one-shots ≈ −14 LUFS,
 footsteps/UI ≈ −16 LUFS, wind loop −20 LUFS; mono 44.1 kHz, MP3 96 kbps).
 No file was synthesised from scratch except `cha-ching.mp3`, which is a mix of
 two CC0 recordings (see below). No BBC Sound Effects Archive material is used.
+The three `music-*.mp3` beds are generated tracks supplied by Ahmed and added
+2026-12-16; their licensing is Ahmed's responsibility (see the table).
 
 ## Sources
 
@@ -50,6 +52,9 @@ two CC0 recordings (see below). No BBC Sound Effects Archive material is used.
 | `ui-error.mp3` (0.10 s) | Kenney Interface Sounds `error_004.ogg` (low buzz) | CC0 |
 | `sand-pour.mp3` (0.83 s) | Mixkit “Sand swish”, slice 0–0.85 s — https://assets.mixkit.co/active_storage/sfx/1494/1494-preview.mp3 | Mixkit License |
 | `thud.mp3` (0.50 s) | Kenney Impact Sounds `impactSoft_heavy_000.ogg` (low thud) | CC0 |
+| `music-menu.mp3` (45.6 s) | Generated music track supplied by Ahmed (menu bed), added 2026-12-16 | Licence is Ahmed's responsibility |
+| `music-main.mp3` (90 s) | Generated music track supplied by Ahmed (main gameplay bed), added 2026-12-16 | Licence is Ahmed's responsibility |
+| `music-storm.mp3` (60 s) | Generated music track supplied by Ahmed (storm bed), added 2026-12-16 | Licence is Ahmed's responsibility |
 
 ## Notes / substitutions
 

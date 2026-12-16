@@ -90,7 +90,9 @@ function stormApplyWind(vol, rate) {
   const list = AudioSys.howls.wind; /* the one existing loop, never a second */
   if (!list || !list[0] || !AudioSys.windStarted) return;
   try {
-    list[0].volume(Math.max(0, Math.min(0.5, vol)));
+    /* B10: storm wind obeys the MUSIC VOLUME slider too (it used to
+       bypass musicVolume, obvious once a music bed sits under it). */
+    list[0].volume(Math.max(0, Math.min(0.5, vol * AudioSys.musicVolume)));
     list[0].rate(rate);
   } catch (e) { /* audio must never break the frame */ }
 }
@@ -243,6 +245,26 @@ function updateStormClock(dt) {
 function updateStorm(dt) {
   updateStormClock(dt);
   if (typeof updateStormHint === 'function') updateStormHint();
+  /* B10 music sync, from the same per-frame tick: setMusicMode()
+     no-ops when the mode is unchanged, so this writes nothing on
+     steady frames. watch only preloads the storm bed (the file is
+     never requested before the first storm approaches); wall/pass
+     crossfade to it; clear/calm crossfade back to main. Before PLAY
+     the menu bed owns the channel, so this runs only once started. */
+  if (started && typeof AudioSys !== 'undefined') {
+    const phase = stormState.phase;
+    if (phase === 'watch') AudioSys.loadMusic('storm');
+    else if (phase === 'wall' || phase === 'pass') AudioSys.setMusicMode('storm');
+    else {
+      AudioSys.setMusicMode('main');
+      /* Low-memory devices keep one bed resident: free the decoded
+         storm buffer 2 s after the storm fully ends; the next watch
+         reloads it during the warning, not mid-wall. */
+      if (phase === 'calm' && AudioSys._musicLowMemory()) {
+        AudioSys._scheduleMusicUnload('storm', 2000);
+      }
+    }
+  }
 }
 /* forceCalm() without rescheduling: used when `clear` ends naturally, so
    the 8-12 min gap just scheduled is kept. */
@@ -1466,6 +1488,13 @@ function startGame() {
   $('pause-screen').classList.add('hidden');
   hud.classList.add('on');
   AudioSys.init();
+  /* B10 PLAY: menu -> main crossfade (main full in 500 ms, menu
+     silent by 800 ms). loadMusic first so a still-unloaded main bed
+     starts fetching at the click; a missing file downgrades to
+     wind-only without blocking the start. */
+  AudioSys.initMusic();
+  AudioSys.loadMusic('main');
+  AudioSys.setMusicMode('main');
   AudioSys.startWind();
   lockPointer();
   updateHUD();
@@ -1477,6 +1506,7 @@ function showPause() {
   if (!started || overlayOpen() || pauseScreenUp) return;
   paused = true;
   pauseScreenUp = true;
+  if (typeof AudioSys !== 'undefined') AudioSys.duckMusic(true, 'pause'); // B10
   pausedAt = Date.now();
   saveGame();
   $('pause-screen').classList.remove('hidden');
@@ -1490,6 +1520,7 @@ function resumeGame() {
   if (pausedAt) { playStartTs += Date.now() - pausedAt; pausedAt = 0; }
   else playStartTs = Date.now();
   $('pause-screen').classList.add('hidden');
+  AudioSys.duckMusic(false, 'pause'); // B10: back up, no restart
   AudioSys.startWind();
   lockPointer();
   clock.getDelta();
@@ -1560,6 +1591,21 @@ async function boot() {
     updateHUD();
     updateMuteBtn();
     if (loadNote) $('loading-note').textContent = loadNote;
+    /* B10: after the save has loaded, build the music beds in idle
+       time and fetch only the menu track, so first paint is never
+       delayed and no other bed is requested before the start screen.
+       setMusicMode('menu') only sounds after the first gesture. */
+    const startMenuMusic = () => {
+      if (typeof AudioSys === 'undefined' || started) return;
+      AudioSys.initMusic();
+      AudioSys.loadMusic('menu');
+      AudioSys.setMusicMode('menu');
+    };
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(startMenuMusic, { timeout: 2000 });
+    } else {
+      setTimeout(startMenuMusic, 800);
+    }
     animate();
     if (new URLSearchParams(window.location.search).get('debug') === '1') {
     window.__DS = {
