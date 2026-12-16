@@ -220,11 +220,13 @@ function buildSettingsUI() {
     '<label for="settings-music-volume" style="' + label + '">MUSIC VOLUME</label>' +
     '<span style="display:flex;align-items:center;gap:8px;">' +
     '<input id="settings-music-volume" type="range" min="0" max="100" step="1" ' +
-    'style="width:100px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music volume">' +
+    'style="width:140px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music volume">' +
     '<output id="settings-music-volume-val" style="min-width:38px;text-align:right;font:700 12px system-ui,sans-serif;"></output>' +
+    '</span></div>' +
+    '<div style="' + row + '">' +
     '<label for="settings-music-enabled" style="' + label + '">MUSIC</label>' +
     '<input id="settings-music-enabled" type="checkbox" style="width:20px;height:20px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music on or off">' +
-    '</span></div>' +
+    '</div>' +
     '<div style="' + row + '">' +
     '<label for="settings-mute" style="' + label + '">MUTE</label>' +
     '<input id="settings-mute" type="checkbox" style="width:20px;height:20px;accent-color:#f59e0b;cursor:pointer;" aria-label="Mute sound">' +
@@ -264,7 +266,7 @@ function buildSettingsUI() {
   });
   musicEnabled.addEventListener('change', () => {
     setMusicEnabledSetting(musicEnabled.checked);
-    musicVol.disabled = !AudioSys.musicEnabled;
+    syncMusicVolumeUI();
   });
   mute.addEventListener('change', () => {
     if (!!state.muted !== mute.checked) toggleMute();
@@ -292,6 +294,19 @@ function buildSettingsUI() {
   }
 }
 
+// Music off: slider disabled and its readout greyed to '--', so a
+// leftover level (e.g. 100%) never reads as "music is playing".
+function syncMusicVolumeUI() {
+  const musicVol = $('settings-music-volume');
+  const musicVolVal = $('settings-music-volume-val');
+  if (!musicVol || !musicVolVal) return;
+  musicVol.value = String(Math.round(AudioSys.musicVolume * 100));
+  musicVol.disabled = !AudioSys.musicEnabled;
+  musicVolVal.textContent = AudioSys.musicEnabled
+    ? Math.round(AudioSys.musicVolume * 100) + '%' : '--';
+  musicVolVal.style.color = AudioSys.musicEnabled ? '' : '#64748b';
+}
+
 function syncSettingsUI() {
   if (!settingsPanel) return;
   const sens = $('settings-sensitivity');
@@ -300,12 +315,7 @@ function syncSettingsUI() {
   const vol = $('settings-volume');
   vol.value = String(Math.round(AudioSys.masterVolume * 100));
   $('settings-volume-val').textContent = Math.round(AudioSys.masterVolume * 100) + '%';
-  const musicVol = $('settings-music-volume');
-  if (musicVol) {
-    musicVol.value = String(Math.round(AudioSys.musicVolume * 100));
-    $('settings-music-volume-val').textContent = Math.round(AudioSys.musicVolume * 100) + '%';
-    musicVol.disabled = !AudioSys.musicEnabled;
-  }
+  syncMusicVolumeUI();
   const musicEnabled = $('settings-music-enabled');
   if (musicEnabled) musicEnabled.checked = !!AudioSys.musicEnabled;
   $('settings-mute').checked = !!state.muted;
