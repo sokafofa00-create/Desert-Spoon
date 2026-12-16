@@ -222,7 +222,7 @@ function buildSettingsUI() {
     '<input id="settings-music-volume" type="range" min="0" max="100" step="1" ' +
     'style="width:100px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music volume">' +
     '<output id="settings-music-volume-val" style="min-width:38px;text-align:right;font:700 12px system-ui,sans-serif;"></output>' +
-    '<label for="settings-music-enabled" style="' + label + '">الموسيقى</label>' +
+    '<label for="settings-music-enabled" style="' + label + '">MUSIC</label>' +
     '<input id="settings-music-enabled" type="checkbox" style="width:20px;height:20px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music on or off">' +
     '</span></div>' +
     '<div style="' + row + '">' +
