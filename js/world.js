@@ -667,6 +667,19 @@ function buildToolModel(id) {
       { depth: depth || 0.016, bevelEnabled: false });
     return part(geo, mat, 0, 0, (z || 0) - (depth || 0.016) / 2);
   }
+  /* Cylinder strut between two points (rake tines, hydraulic links):
+     the segment always touches both ends, so nothing floats detached
+     beside the head it belongs to. */
+  function strut(p1, p2, r, mat) {
+    const a = new THREE.Vector3(p1[0], p1[1], p1[2]);
+    const b = new THREE.Vector3(p2[0], p2[1], p2[2]);
+    const d = b.clone().sub(a);
+    const m = new THREE.Mesh(cyl(r * 0.8, r, d.length(), 8), mat);
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0),
+      d.normalize());
+    g.add(m); return m;
+  }
   let moundPos = [0, 0.42, 0.035], moundBase = [1.1, 1.8, 0.5];
 
   if (id === 'spoon' || id === 'goldenSpoon') {
@@ -731,23 +744,32 @@ function buildToolModel(id) {
     part(box(0.216, 0.028, 0.045), M(0x6b6252, 0.45, 0.55), 0, 0.29, 0.008); // shoulders
     moundPos = [0, 0.44, 0.035]; moundBase = [1.25, 1.9, 0.5];
   } else if (id === 'wideScoop') {
-    // Deep BUCKET scoop (not a plate): curved floor, triangular side
-    // cheeks, back plate, short stub handle (fix 4).
-    handle(black, 0.34, -0.16, 0.03, -0.03);
-    part(cyl(0.04, 0.04, 0.12, 10), M(0xf97316, 0.5), 0, -0.3, -0.03);
-    part(box(0.3, 0.2, 0.018), M(0xea580c, 0.45, 0.3), 0, 0.1, -0.045, 0.25);
-    part(new THREE.CylinderGeometry(0.17, 0.17, 0.3, 16, 1, true,
-      Math.PI * 1.05, Math.PI * 0.75),
-      std({ color: 0xf97316, roughness: 0.45, metalness: 0.3,
-        side: THREE.DoubleSide }), 0, 0.34, 0.02, 0, 0, Math.PI / 2);
-    for (const sx of [-1, 1]) { // cheeks close the bucket sides
-      const cheek = blade([[0.16, 0.02], [0.52, 0.02], [0.52, 0.2],
-        [0.3, 0.17, 0.16, 0.02]], M(0xea580c, 0.5, 0.3), 0.014, 0);
-      cheek.position.set(sx * 0.15, 0, 0);
-      cheek.rotation.set(0, Math.PI / 2, Math.PI / 2);
+    // OPEN-MOUTH bucket scoop (round 2): a wide rectangular mouth the
+    // camera looks INTO — dark interior back wall, floor, two side
+    // cheeks sloping down to a steel front lip — never a solid brick.
+    // No stray stripe: every part is the same orange family or steel.
+    handle(black, 0.34, -0.14, 0.03, -0.04);
+    part(cyl(0.042, 0.042, 0.13, 10), M(0xf97316, 0.5), 0, -0.29, -0.04);
+    socket(M(0xea580c, 0.5, 0.3), 0.08, 0.045); // shaft ends in the socket
+    // interior back wall, darker than the shell so the hollow reads
+    part(box(0.34, 0.27, 0.02), M(0x9a3412, 0.65, 0.2), 0, 0.37, -0.07);
+    // outer back shell, slightly larger, bright orange
+    part(box(0.37, 0.3, 0.015), M(0xf97316, 0.45, 0.3), 0, 0.37, -0.085);
+    // floor of the bucket, sloping up toward the front lip
+    part(box(0.34, 0.018, 0.17), M(0xc2410c, 0.55, 0.3), 0, 0.245, 0.005, -0.12);
+    for (const sx of [-1, 1]) { // cheeks: high at back, low at the lip
+      const cheek = blade([[0.07, 0.23], [-0.1, 0.23], [-0.1, 0.31],
+        [0.07, 0.51]], M(0xea580c, 0.5, 0.3), 0.016, 0);
+      cheek.position.set(sx * 0.175, 0, 0);
+      cheek.rotation.set(0, Math.PI / 2, 0);
+      // rolled rim along the cheek's sloping top edge
+      strut([sx * 0.175, 0.51, -0.07], [sx * 0.175, 0.31, 0.1],
+        0.011, M(0xfdba74, 0.45, 0.3));
     }
-    part(box(0.3, 0.03, 0.03), steel, 0, 0.52, 0.1, 0.5); // digging lip
-    moundPos = [0, 0.36, 0.05]; moundBase = [2.0, 1.15, 0.65];
+    // top rim + steel digging lip frame the open mouth
+    part(box(0.38, 0.032, 0.035), M(0xfdba74, 0.45, 0.3), 0, 0.515, -0.07);
+    part(box(0.38, 0.035, 0.03), steel, 0, 0.24, 0.1, -0.15);
+    moundPos = [0, 0.36, 0.01]; moundBase = [2.1, 1.25, 0.65];
   } else if (id === 'deepSpade') {
     // Narrow LONG pointed spade; shaft ends inside the socket behind
     // the blade, nothing pokes past the head (fix 3).
@@ -780,10 +802,22 @@ function buildToolModel(id) {
     part(box(0.236, 0.028, 0.05), M(0x991b1b, 0.5), 0, 0.28, 0.008);
     moundPos = [0, 0.43, 0.04]; moundBase = [1.4, 1.8, 0.55];
   } else if (id === 'excavator') {
-    // mini excavator bucket: yellow toothed bucket on a hydraulic arm
-    part(box(0.07, 0.42, 0.07), M(0xf7b500, 0.45, 0.3), 0, -0.12, -0.02, 0.15);
-    part(cyl(0.022, 0.022, 0.3, 10), silver, 0.045, 0.02, 0.03, 0.5, 0, -0.25);
-    part(cyl(0.032, 0.032, 0.16, 10), black, 0.06, -0.12, 0.0, 0.5, 0, -0.25);
+    // mini excavator bucket: yellow toothed bucket on a hydraulic arm.
+    // Round 2: the grey piston is centred on the arm and pinned at
+    // both ends (joint discs on the arm and on the bucket back), so
+    // no grey piece floats detached beside the bucket.
+    part(box(0.08, 0.44, 0.065), M(0xf7b500, 0.45, 0.3), 0, -0.12, -0.045, 0.12);
+    part(box(0.22, 0.18, 0.025), M(0xd99a00, 0.5, 0.3), 0, 0.3, -0.085, 0.2);
+    for (const sx of [-1, 1]) { // link plates: arm pivot -> bucket back
+      part(box(0.018, 0.2, 0.05), M(0xd99a00, 0.5, 0.3),
+        sx * 0.055, 0.19, -0.06, 0.25);
+    }
+    // hydraulic barrel + piston on the centreline, overlapping, pinned
+    strut([0, -0.16, 0.01], [0, 0.02, -0.03], 0.033, black);
+    strut([0, -0.02, -0.022], [0, 0.2, -0.065], 0.019, silver);
+    for (const [jy, jz] of [[-0.16, 0.01], [0.2, -0.065]]) { // pin joints
+      part(cyl(0.04, 0.04, 0.11, 12), darkSteel, 0, jy, jz, 0, 0, Math.PI / 2);
+    }
     part(new THREE.CylinderGeometry(0.135, 0.135, 0.22, 14, 1, true,
       Math.PI * 0.15, Math.PI * 0.85),
       std({ color: 0xf7b500, roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide }),
@@ -800,19 +834,22 @@ function buildToolModel(id) {
     part(box(0.2, 0.035, 0.03), black, 0, 0.24, -0.06, 0.4);
     moundPos = [0, 0.46, 0.07]; moundBase = [1.6, 1.0, 0.85];
   } else if (id === 'yardScraper') {
-    // FLAT wide scraper plate on twin struts: straight steel edge,
-    // no walls, no bucket curve — unlike the wide scoop (fix 4).
-    handle(wood, 0.42, -0.14, 0.027, -0.02);
+    // ONE wide flat blade with a sharp steel edge (round 2): a single
+    // trapezoid plate, centre rib and socket spine — no twin struts
+    // reading as two slanted plates, no walls, no bucket curve.
+    handle(wood, 0.42, -0.14, 0.027, -0.025);
     dGrip(M(0x0f766e, 0.5), -0.37);
-    for (const sx of [-1, 1]) {
-      part(cyl(0.013, 0.013, 0.32, 8), darkSteel, sx * 0.08, 0.14, -0.02,
-        0, 0, sx * 0.42);
-    }
-    blade([[-0.19, 0.3], [0.19, 0.3], [0.19, 0.46], [-0.19, 0.46]],
-      M(0x14b8a6, 0.45, 0.3), 0.016, 0);
-    part(box(0.38, 0.032, 0.026), steel, 0, 0.465, 0); // straight edge
-    part(box(0.34, 0.02, 0.01), M(0x0f766e, 0.5), 0, 0.37, 0.012);
-    moundPos = [0, 0.4, 0.04]; moundBase = [2.6, 0.85, 0.5];
+    socket(M(0x0f766e, 0.5, 0.25), 0.14, 0.045); // shaft ends in the socket
+    part(box(0.07, 0.16, 0.04), M(0x0f766e, 0.5, 0.25), 0, 0.24, -0.025);
+    blade([[-0.165, 0.27], [0.165, 0.27], [0.2, 0.52], [-0.2, 0.52]],
+      M(0x14b8a6, 0.45, 0.3), 0.018, 0);
+    // inset face panel + centre rib say "flat scraper plate"
+    part(box(0.31, 0.17, 0.008), M(0x2dd4bf, 0.5, 0.25), 0, 0.4, 0.012);
+    part(box(0.038, 0.23, 0.016), M(0x0f766e, 0.5, 0.3), 0, 0.4, 0.016);
+    part(box(0.34, 0.02, 0.012), M(0x0f766e, 0.5), 0, 0.315, 0.013);
+    // sharp steel cutting edge, bevelled toward the sand
+    part(box(0.41, 0.045, 0.03), steel, 0, 0.53, 0.004, 0.35);
+    moundPos = [0, 0.42, 0.045]; moundBase = [2.5, 0.8, 0.5];
   } else if (id === 'channelCutter') {
     // U-channel cutter: tall purple walls, narrow floor, pointed
     // nose; shaft ends in the socket behind the floor (fix 3).
@@ -826,19 +863,24 @@ function buildToolModel(id) {
     }
     moundPos = [0, 0.44, 0.04]; moundBase = [0.7, 2.2, 0.8];
   } else if (id === 'sluiceRake') {
-    // Rake with CLAW teeth: tines hook down/back toward the sand
-    // (-z, the digging direction), never up at the sky (fix 5).
-    handle(wood, 0.55, -0.08, 0.026, -0.01);
-    ferrule(0.22);
-    part(box(0.34, 0.045, 0.045), M(0x65a30d, 0.5), 0, 0.32, 0);
+    // Rake with long CLAW teeth (round 2, the priority fix): every
+    // tine is the same length, drops well below the bar in the plane
+    // of the tool so it reads from the gameplay angle, then curves
+    // down and back toward the sand (-z) like a digging fork — never
+    // a horizontal comb sticking out sideways.
+    handle(wood, 0.52, -0.12, 0.026, -0.01);
+    ferrule(0.16);
+    part(box(0.36, 0.05, 0.05), M(0x65a30d, 0.5), 0, 0.4, 0);
+    part(box(0.36, 0.018, 0.056), M(0x3f6212, 0.5), 0, 0.375, 0);
     for (let i = 0; i < 7; i++) {
       const tx = -0.15 + i * 0.05;
-      // tooth root at the bar, tip clawing down and away (-y, -z)
-      part(cyl(0.004, 0.011, 0.19, 6), steel, tx, 0.27, -0.055, -2.25);
-      part(new THREE.ConeGeometry(0.011, 0.05, 6), steel, tx, 0.195, -0.115, -2.25);
+      // root at the bar -> straight drop -> claw bend down/back -> tip
+      strut([tx, 0.4, 0], [tx, 0.27, -0.015], 0.0115, steel);
+      strut([tx, 0.27, -0.015], [tx, 0.185, -0.075], 0.0095, steel);
+      part(new THREE.ConeGeometry(0.0095, 0.055, 6), steel,
+        tx, 0.165, -0.095, -2.5);
     }
-    part(box(0.3, 0.02, 0.02), M(0x3f6212, 0.5), 0, 0.3, -0.06);
-    moundPos = [0, 0.36, 0.04]; moundBase = [2.3, 0.85, 0.5];
+    moundPos = [0, 0.45, 0.03]; moundBase = [2.1, 0.65, 0.45];
   } else if (id === 'crustBreaker') {
     // wide rust blade with wedge teeth for cracking salt crust
     handle(black, 0.46, -0.1, 0.03);
@@ -883,22 +925,39 @@ function buildToolModel(id) {
       M(0xf59e0b, 0.4, 0.5), 0.014, 0);
     moundPos = [0.02, 0.42, 0.03]; moundBase = [1.0, 1.4, 0.6];
   } else if (id === 'kilnScoop') {
-    // big dark-iron scoop, copper rim, faint kiln glow inside
-    handle(black, 0.44, -0.12, 0.032);
+    // SQUARE kiln mouth (round 2): a rectangular iron hopper with a
+    // copper frame and kiln glow inside — a different SHAPE from the
+    // Belt Scoop's deep round bowl, not just a different colour, so
+    // the two read apart even with the colour stripped away.
+    handle(black, 0.42, -0.14, 0.032, -0.03);
     dGrip(M(0x7c2d12, 0.55), -0.37);
-    ferrule(0.12);
-    part(cyl(0.032, 0.05, 0.18, 10), darkSteel, 0, 0.2, 0); // neck to bowl
-    const shellMat = std({ color: 0x3f3f46, roughness: 0.5, metalness: 0.7,
-      side: THREE.DoubleSide });
-    part(new THREE.SphereGeometry(0.16, 20, 12, 0, Math.PI * 2,
-      Math.PI * 0.5, Math.PI * 0.5), shellMat, 0, 0.38, 0, Math.PI / 2, 0, 0, 1.25, 0.85, 1.15);
-    part(new THREE.TorusGeometry(0.16, 0.013, 8, 30), M(0xb87333, 0.35, 0.85),
-      0, 0.38, 0, 0, 0, 0, 1.25, 1.15, 1);
-    part(new THREE.CircleGeometry(0.13, 20),
+    socket(darkSteel, 0.1, 0.048); // shaft ends in the socket
+    // angled neck into the hopper back (belt scoop's neck is straight)
+    strut([0, 0.12, -0.03], [0, 0.26, -0.075], 0.034, darkSteel);
+    const iron = M(0x3f3f46, 0.5, 0.7), ironDark = M(0x27272a, 0.6, 0.6);
+    // hopper: back plate + four straight walls = rectangular mouth
+    part(box(0.27, 0.35, 0.02), ironDark, 0, 0.38, -0.075);
+    for (const sx of [-1, 1]) {
+      part(box(0.024, 0.35, 0.15), iron, sx * 0.135, 0.38, 0);
+    }
+    part(box(0.29, 0.024, 0.15), iron, 0, 0.545, 0); // top wall
+    part(box(0.29, 0.024, 0.15), iron, 0, 0.215, 0); // floor wall
+    // kiln glow on the inside back, framed by the square mouth
+    part(box(0.21, 0.27, 0.012),
       std({ color: 0xff6a00, emissive: 0xcc4400, emissiveIntensity: 0.55,
-        roughness: 0.9 }),
-      0, 0.38, -0.04, 0, 0, 0, 1.25, 1.15, 1);
-    moundPos = [0, 0.38, 0.02]; moundBase = [2.0, 1.6, 0.65];
+        roughness: 0.9 }), 0, 0.38, -0.06);
+    // copper frame around the mouth + corner rivets
+    const copper = M(0xb87333, 0.35, 0.85);
+    for (const sx of [-1, 1]) {
+      part(box(0.032, 0.37, 0.03), copper, sx * 0.14, 0.38, 0.075);
+    }
+    part(box(0.31, 0.032, 0.03), copper, 0, 0.555, 0.075);
+    part(box(0.31, 0.032, 0.03), copper, 0, 0.205, 0.075);
+    for (const sx of [-1, 1]) for (const sy of [0.23, 0.53]) {
+      part(new THREE.SphereGeometry(0.013, 8, 6), copper,
+        sx * 0.14, sy, 0.092);
+    }
+    moundPos = [0, 0.38, 0.03]; moundBase = [1.85, 1.95, 0.6];
   } else { // unknown id: plain shovel silhouette, never crash the boot
     handle(wood, 0.52, -0.04, 0.027);
     ferrule(0.24);
