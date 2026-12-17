@@ -531,21 +531,6 @@ function asphaltTexture() {
   tex.anisotropy = 8; // bay lines converge without shimmer at a distance
   return tex;
 }
-function fenceTexture(colorA, colorB) {
-  // ART-DIRECTION 4.2: vertical corrugation ribs, 16 px period
-  // (8 px lit face, 8 px shaded face), a highlight on the left edge
-  // of each rib and a 2 px shadow line on its right. Repeat 3 over a
-  // 3 m panel gives eight ribs to the metre.
-  return canvasTexture(128, (g, s) => {
-    g.fillStyle = colorA; g.fillRect(0, 0, s, s);
-    g.fillStyle = colorB;
-    for (let x = 0; x < s; x += 16) g.fillRect(x + 8, 0, 8, s);
-    g.fillStyle = 'rgba(255,255,255,.16)';
-    for (let x = 0; x < s; x += 16) g.fillRect(x, 0, 2, s);
-    g.fillStyle = 'rgba(0,0,0,.20)';
-    for (let x = 0; x < s; x += 16) g.fillRect(x + 14, 0, 2, s);
-  }, 3);
-}
 function hoardingTexture() {
   // The one flat advertising board on the lot fence (coordinator's
   // decision on the ART-DIRECTION open question). Our own words only.

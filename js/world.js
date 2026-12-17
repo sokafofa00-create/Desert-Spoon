@@ -256,9 +256,8 @@ function makeEnvironment() {
    sway with the palms. Still 4 draw calls. */
 let palmAssets = null;
 const palmGeos = { trunk: [], leafLight: [], leafDark: [], nut: [] };
-/* Shared sway uniforms: updateStormWall writes time/amp here once per
-   frame and every palm material (colour + depth) reads the same
-   objects, so the four merged meshes stay in step. */
+/* Shared sway uniforms (palms removed in B9; the per-frame update is
+   gone, so these stay at their calm defaults). */
 const palmSway = { uPalmTime: { value: 0 }, uPalmAmp: { value: 0.006 } };
 function palmSwayGLSL(vec, base) {
   /* Braced block: this snippet is injected twice into the same vertex
@@ -1165,7 +1164,7 @@ function makeTerminal() {
 
 /* Central hub dressing (Issue #19): plaza pad, ground paths with arrows
    from spawn to the hub and on to the sand, a SAND HUB gantry over the
-   centre path, and warm lamps. Pure dressing — no gameplay state. */
+   centre path. Pure dressing — no gameplay state. */
 function arrowTexture(label) {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
@@ -1232,16 +1231,6 @@ function makeHub() {
   hsF.position.set(0, 3.75, 13.03); scene.add(hsF);
   const hsB = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
   hsB.position.set(0, 3.75, 12.77); hsB.rotation.y = Math.PI; scene.add(hsB);
-  // warm lamps flanking the plaza (emissive heads only — no dynamic lights, ART-DIRECTION 4.5/§7)
-  [[-6.1, 13.4], [6.1, 13.4]].forEach(([lx, lz]) => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8),
-      std({ color: 0x374151, roughness: 0.6, metalness: 0.5 }));
-    pole.position.set(lx, 1.8, lz); pole.castShadow = true; scene.add(pole);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10),
-      std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.6, roughness: 0.4 }));
-    head.position.set(lx, 3.75, lz); scene.add(head);
-    colliders.push({ x: lx, z: lz, r: 0.3 });
-  });
   makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
 }
 
@@ -1250,7 +1239,7 @@ function makeHub() {
    signs, potted cacti by the gantry, string lights from the gantry to
    both roofs, a hopper vent pipe, spare bags and sand spills. Everything
    hangs off hubFx.group (identity transform, world coords); solid props
-   register circle colliders like the gantry posts/lamps, overhead and
+   register circle colliders like the gantry posts, overhead and
    walk-over dressing does not. Pure dressing — no gameplay state. */
 function makeHubDetails() {
   const g = hubFx.group; if (!g) return;
@@ -1486,7 +1475,7 @@ function makeGate() {
    the gate line and leaves the gate span open — the only way out, and only
    once the stage gate opens. Geometries/materials are shared by all panels. */
 let fenceRailGeo = null, fencePostGeo = null;
-let fencePostMat = null, fenceRimMat = null, fencePanelCount = 0;
+let fencePostMat = null, fenceRimMat = null;
 const fencePostKeys = new Set();
 // B9 scene cleanup: the coloured corrugated panels are gone. The fence
 // is a simple wooden garden fence — posts plus two horizontal rails per
@@ -1515,7 +1504,6 @@ function fencePanel(x, z, rotY, len, ci) {
   ensureFenceAssets();
   fenceSegmentTransforms.push({ x, z, rotY, len });
   addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
-  fencePanelCount++;
 }
 /* Merge already-transformed indexed geometries (position/normal/uv,
    plus aPalm when the parts carry it) into one BufferGeometry. No
@@ -2115,8 +2103,8 @@ function buildSignFrame() {
   addBoxCollider(x, z, 1.0, 0.3, true);
 }
 
-/* Stage decorations from data: palms + lamps in a group that loadStage
-   rebuilds per stage (props with gameplay roles arrive in Issue #18). */
+/* Stage decorations from data (gate dressing) in a group that
+   loadStage rebuilds per stage. */
 function buildDecorations(stage) {
   if (decorGroup) { scene.remove(decorGroup); }
   decorGroup = new THREE.Group();
@@ -2124,9 +2112,7 @@ function buildDecorations(stage) {
   for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
   for (let i = boxColliders.length - 1; i >= 0; i--) if (boxColliders[i].decor) boxColliders.splice(i, 1);
   const decor = stage.decorations || {};
-  // B9 scene cleanup: palms and lamps are removed (stage data in core.js
-  // is left untouched; nothing spawns them, so their decor colliders go
-  // with them).
+  // B9 scene cleanup: palms and lamps are removed.
   // Phase 3 (هيرو): zone flags/signs + extra buried treasures for this stage.
   ensurePhase3Treasures(stage);
   buildZoneMarkers(stage);
@@ -2848,37 +2834,50 @@ window.Contracts = {
    floor under and beyond the sand field, plus a low sand rim outside
    the fence, so no sky-coloured void or world edge shows behind the
    field from any reachable point. The floor disc reaches past the fog
-   far plane (190 m), so its own edge is fully fogged out; it shares
-   duneMat so stage palettes recolour it with the rim. */
+   far plane (190 m), so its own edge is fully fogged out. The rim
+   uses duneMat so stage palettes recolour it. */
 function makeDunes() {
   const mat = std({ color: 0xd9b380, roughness: 0.95 });
   duneMat = mat;
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), mat);
+  // B9 round 2: the ground disc carries the loose-sand colour/normal
+  // textures on its own material (same single mesh, so no new draw
+  // call); repeat 90 puts one tile at ~5.8 m across the 520 m disc.
+  const loose = looseTexture(); loose.repeat.set(90, 90);
+  const looseN = looseNormalTexture(); looseN.repeat.set(90, 90);
+  const floorMat = std({ color: 0xd9b380, roughness: 0.95,
+    map: loose, normalMap: looseN });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.08; // just under the field base (0.02), no z-fight
   scene.add(floor);
   // B9 scene cleanup: the two dune rings are gone. In their place a
-  // single low sand rim — flattened elongated mounds just outside the
-  // fence rectangle, crest ~1 m — so the horizon stays closed without
-  // the tall ring silhouettes. No colliders: it sits outside the fence.
+  // single low wide sand rim just outside the fence rectangle, merged
+  // into ONE mesh (round 2: was 26 separate mound meshes, which cost
+  // ~25 extra draw calls in the north shot). Mound width 8-14 m,
+  // crest 0.6-1.0 m. No colliders: it sits outside the fence.
   const rand = mulberry32(1818);
   const bx = WORLD_BOUND_X + 4.5, bzN = GATE.z - 4.5, bzS = WORLD_BOUND_Z + 4.5; // 34-40 m band
+  const geos = [];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+  const v = new THREE.Vector3(), sc = new THREE.Vector3();
   const rimRun = (x0, z0, x1, z1) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.max(2, Math.round(len / 11));
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n;
-      const s = 7 + rand() * 3;
-      const mound = new THREE.Mesh(new THREE.SphereGeometry(s, 16, 10), mat);
-      mound.scale.y = (0.9 + rand() * 0.5) / s;
-      mound.position.set(x0 + (x1 - x0) * t, -0.25, z0 + (z1 - z0) * t);
-      scene.add(mound);
+      const s = 8 + rand() * 6;               // width 8-14 m
+      const peak = 0.6 + rand() * 0.4;        // crest 0.6-1.0 m
+      m4.compose(v.set(x0 + (x1 - x0) * t, 0, z0 + (z1 - z0) * t),
+        q, sc.set(1, peak / s, 1));
+      geos.push(new THREE.SphereGeometry(s, 16, 10).applyMatrix4(m4));
     }
   };
   rimRun(-bx, bzN, bx, bzN);
   rimRun(-bx, bzS, bx, bzS);
   rimRun(-bx, bzN, -bx, bzS);
   rimRun(bx, bzN, bx, bzS);
+  const rim = new THREE.Mesh(mergeGeometries(geos), mat);
+  scene.add(rim);
 }
 
 /* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
@@ -3068,10 +3067,6 @@ function updateStormWall(dt, phase, t) {
   const st = stormState;
   const p = Math.max(0, Math.min(1, st.phaseT));
   const intensity = Math.max(0, Math.min(1, st.intensity));
-  // Palm sway: up to 0.03 rad on a sine, amplitude follows the phase;
-  // a fifth of it remains as ordinary breeze in calm (living world).
-  palmSway.uPalmTime.value = st.clock;
-  palmSway.uPalmAmp.value = 0.03 * (0.2 + 0.8 * intensity);
   if (!stormWallGroup) return;
   if (!st.enabled || phase === 'calm' || phase === 'clear') {
     stormWallGroup.visible = false; // clear: wall has passed and faded
