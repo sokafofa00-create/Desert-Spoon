@@ -1493,8 +1493,8 @@ const fencePostKeys = new Set();
 // segment — over a low sand rim along its base. Segments/posts are
 // collected as transforms while the runs are laid out, then merged
 // (rails one mesh, posts one mesh, rims one mesh: 3 draw calls).
-// Colliders stay per segment, exactly as before, so movement and
-// dig-blocking are unchanged.
+// Colliders: one box per fence side/run (B9), replacing the old
+// one-per-panel boxes; movement and dig-blocking are unchanged.
 const fenceSegmentTransforms = [];
 const fencePostPositions = [];
 const fenceRimTransforms = [];
@@ -1515,9 +1515,6 @@ function fencePanel(x, z, rotY, len, ci) {
   ensureFenceAssets();
   fenceSegmentTransforms.push({ x, z, rotY, len });
   addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
-  // one rectangular collider per panel, exactly the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.06);
-  else addBoxCollider(x, z, 0.06, len / 2);
   fencePanelCount++;
 }
 /* Merge already-transformed indexed geometries (position/normal/uv,
@@ -1602,6 +1599,9 @@ function fenceRun(x0, z0, x1, z1, ci) {
   const panelLen = len / n;
   const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
   fenceRimTransforms.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, rotY, len });
+  // B9: one rectangular collider per fence side/run, not per segment
+  if (rotY === 0) addBoxCollider((x0 + x1) / 2, z0, len / 2, 0.06);
+  else addBoxCollider(x0, (z0 + z1) / 2, 0.06, len / 2);
   addFencePost(x0, z0);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
@@ -1624,13 +1624,17 @@ function makeFences() {
   ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
   // one flat advertising board on the south lot fence, facing into the
   // yard; the fence collider behind it already blocks the player
+  // B9: the board stays exactly where it was and gets two posts of its
+  // own in the merged post mesh (no new draw call)
+  addFencePost(10.5 - 2.3, LOT.z1 + 0.49);
+  addFencePost(10.5 + 2.3, LOT.z1 + 0.49);
   const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
-  board.position.set(10.5, 0.85, LOT.z1 + 0.49);
+  board.position.set(10.5, 1.55, LOT.z1 + 0.49);
   board.castShadow = true;
   scene.add(board);
   const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.15),
     std({ map: hoardingTexture(), roughness: 0.85 }));
-  boardFace.position.set(10.5, 0.85, LOT.z1 + 0.44);
+  boardFace.position.set(10.5, 1.55, LOT.z1 + 0.44);
   boardFace.rotation.y = Math.PI;
   scene.add(boardFace);
   buildMergedFence();
@@ -2858,7 +2862,7 @@ function makeDunes() {
   // fence rectangle, crest ~1 m — so the horizon stays closed without
   // the tall ring silhouettes. No colliders: it sits outside the fence.
   const rand = mulberry32(1818);
-  const bx = WORLD_BOUND_X + 9, bzN = GATE.z - 9, bzS = WORLD_BOUND_Z + 9;
+  const bx = WORLD_BOUND_X + 4.5, bzN = GATE.z - 4.5, bzS = WORLD_BOUND_Z + 4.5; // 34-40 m band
   const rimRun = (x0, z0, x1, z1) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.max(2, Math.round(len / 11));
