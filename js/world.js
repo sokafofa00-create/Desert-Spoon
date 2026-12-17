@@ -191,7 +191,7 @@ let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data 
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, gateFeeSign = null, duneMat = null, decorGroup = null;
 let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
-let handTool = null, sandMound = null;
+let handTool = null, sandMound = null, toolRig = null;
 let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
 const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
 /* Rectangular colliders {x, z, hx, hz} (centre + half extents, axis-aligned):
@@ -620,6 +620,71 @@ const TOOL_LENGTH = { spoon: 0.55, goldenSpoon: 0.63, trowel: 0.62,
   shovel: 0.86, wideScoop: 0.72, deepSpade: 0.9, expedition: 0.84,
   excavator: 0.8, yardScraper: 0.86, channelCutter: 0.9, sluiceRake: 0.88,
   crustBreaker: 0.82, beltScoop: 0.76, shardHook: 0.9, kilnScoop: 0.78 };
+
+/* Additive suction cone + intake ring, parented to the nozzle tip and hidden
+   by default (core.js fades it in while digging). Sized in model units so it
+   scales with the tool. */
+function makeSuction(color, radius, length) {
+  const group = new THREE.Group();
+  group.visible = false;
+  const r = radius || 0.1, len = length || 0.28;
+  const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const coneMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.85, r * 0.1, 8, 28), ringMat);
+  ring.rotation.x = Math.PI / 2; // encircles the +y nozzle axis
+  ring.renderOrder = 6;
+  group.add(ring);
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.9, r * 0.8, len, 20, 1, true), coneMat);
+  cone.position.y = len * 0.5; // opens out along +y, away from the nozzle
+  cone.renderOrder = 5;
+  group.add(cone);
+  return { group, ring, cone, ringMat, coneMat };
+}
+
+/* Set a built vacuum's sand fill (0..1): every tank fill mesh is anchored at
+   its bottom and squashes/stretches on y, so the sand level rises with load. */
+function setToolFill(built, frac) {
+  if (!built || !built.tankFills) return;
+  const f = Math.max(0, Math.min(1, frac));
+  for (const t of built.tankFills) {
+    t.mesh.visible = f > 0.004;
+    t.mesh.scale.y = Math.max(0.001, f);
+  }
+}
+
+/* World-space points on the held tool (after the camera-attached rig has been
+   posed this frame): the nozzle tip for suction/pour streams and the tank
+   window for the catch stream. Fall back to the camera origin if no rig. */
+const _toolWorldTmp = new THREE.Vector3();
+function toolNozzleWorld(out) {
+  const v = out || _toolWorldTmp;
+  if (toolRig && toolRig.built && toolRig.built.nozzle) return toolRig.built.nozzle.getWorldPosition(v);
+  if (handTool) return handTool.getWorldPosition(v);
+  return v.set(0, 0, 0);
+}
+function toolTankWorld(out) {
+  const v = out || _toolWorldTmp;
+  if (toolRig && toolRig.built && toolRig.built.tank) return toolRig.built.tank.getWorldPosition(v);
+  return toolNozzleWorld(v);
+}
+
+/* Free geometries/materials of a discarded tool model (called on re-equip). */
+function disposeObject(obj) {
+  if (!obj) return;
+  obj.traverse(o => {
+    if (o.geometry) { try { o.geometry.dispose(); } catch (e) {} }
+    if (o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (m.map && typeof m.map.dispose === 'function') { try { m.map.dispose(); } catch (e) {} }
+        try { m.dispose(); } catch (e) {}
+      }
+    }
+  });
+}
+
 function buildToolModel(id) {
   const g = new THREE.Group();
   const M = (color, rough, metal) => std({
@@ -628,6 +693,11 @@ function buildToolModel(id) {
   const silver = M(0xb9c4d0, 0.45, 0.35), steel = M(0xc0c8d0, 0.35, 0.6);
   const darkSteel = M(0x5b6672, 0.45, 0.6), wood = M(0x8a5f36, 0.85, 0);
   const black = M(0x23272e, 0.6, 0.2);
+  const rubber = M(0x14181f, 0.88, 0.05);
+  const chrome = M(0xdfe6ee, 0.22, 0.85);
+  const whiteMat = M(0xf0f9ff, 0.35, 0.2);
+  const sandFillMat = (col) => std({ color: col == null ? 0xecac4c : col,
+    roughness: 0.85, metalness: 0.05, emissive: 0x8a4b12, emissiveIntensity: 0.35 });
   function part(geo, mat, x, y, z, rx, ry, rz, sx, sy, sz) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x || 0, y || 0, z || 0);
@@ -680,284 +750,870 @@ function buildToolModel(id) {
       d.normalize());
     g.add(m); return m;
   }
+  /* ---------- vacuum rig parts (tanks, rotors, glows, hoses) ---------- */
+  const tankFills = [], spinners = [], glows = [];
+  let nozzlePos = null, tankPoint = null, suctionColor = 0x38bdf8;
+  let suctionRadius = 0.1, suctionLength = 0.28;
+  /* Mesh add into a spinner group (same signature as part, different parent). */
+  function sm(grp, geo, mat, px, py, pz, rx, ry, rz, sx, sy, sz) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px || 0, py || 0, pz || 0);
+    m.rotation.set(rx || 0, ry || 0, rz || 0);
+    if (sx != null) m.scale.set(sx, sy == null ? sx : sy, sz == null ? sx : sz);
+    grp.add(m); return m;
+  }
+  /* Spinning assembly: a group pivoted at (x,y,z) with a base tilt (rx,ry,rz);
+     core.js adds dt*speed to the group's y rotation, so build the rotor in
+     its local xz plane (rx = Math.PI/2 turns it to face the +z camera). */
+  function addSpinner(x, y, z, rx, ry, rz, speed, build) {
+    const grp = new THREE.Group();
+    grp.position.set(x, y, z); grp.rotation.set(rx || 0, ry || 0, rz || 0);
+    build(grp);
+    g.add(grp);
+    spinners.push({ o: grp, s: speed == null ? 5 : speed });
+    return grp;
+  }
+  function fanBlades(grp, r, n, mat, hubMat, hubH) {
+    sm(grp, cyl(0.016, 0.016, hubH || 0.03, 10), hubMat || mat, 0, 0, 0);
+    for (let i = 0; i < n; i++) {
+      const a = i * Math.PI * 2 / n;
+      sm(grp, box(r * 0.94, 0.01, Math.max(0.018, r * 0.46)), mat,
+        Math.cos(a) * r * 0.52, 0, -Math.sin(a) * r * 0.52, 0.32, a, 0);
+    }
+  }
+  function gear(grp, r, n, mat, hubMat) {
+    sm(grp, cyl(r, r, 0.026, 12), mat, 0, 0, 0);
+    for (let i = 0; i < n; i++) {
+      const a = i * Math.PI * 2 / n;
+      sm(grp, box(r * 0.42, 0.028, r * 0.34), mat,
+        Math.cos(a) * r * 1.02, 0, -Math.sin(a) * r * 1.02, 0, a, 0);
+    }
+    sm(grp, cyl(r * 0.36, r * 0.36, 0.034, 10), hubMat || mat, 0, 0, 0);
+  }
+  /* Glass tank window bolted onto the tank's +z face: dark frame, bright
+     sand fill that rises with the load (bottom-anchored, scale.y = frac),
+     glass sheen and frame bars so the level reads from the gameplay angle. */
+  function windowTank(w, h, x, yb, z, fillCol, frameCol) {
+    const tg = new THREE.Group();
+    tg.position.set(x, yb, z); g.add(tg);
+    const frameMat = M(frameCol == null ? 0x1f2937 : frameCol, 0.5, 0.5);
+    const back = new THREE.Mesh(box(w + 0.035, h + 0.035, 0.02), frameMat);
+    back.position.set(0, h / 2, -0.008); tg.add(back);
+    const inner = new THREE.Mesh(box(w - 0.02, h - 0.02, 0.008), M(0x0b1220, 0.9, 0));
+    inner.position.set(0, h / 2, 0.006); tg.add(inner);
+    const fh = h - 0.03;
+    const geo = box(w - 0.038, fh, 0.012); geo.translate(0, fh / 2, 0);
+    const fill = new THREE.Mesh(geo, sandFillMat(fillCol));
+    fill.position.set(0, 0.015, 0.012); tg.add(fill);
+    tankFills.push({ mesh: fill });
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.015, h + 0.015),
+      new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.15, depthWrite: false }));
+    glass.position.set(0, h / 2, 0.026); tg.add(glass);
+    for (const sy of [-1, 1]) {
+      const bar = new THREE.Mesh(box(w + 0.055, 0.018, 0.036), frameMat);
+      bar.position.set(0, h / 2 + sy * (h / 2 + 0.002), 0.012); tg.add(bar);
+    }
+    for (const sx of [-1, 1]) {
+      const bar = new THREE.Mesh(box(0.018, h + 0.02, 0.036), frameMat);
+      bar.position.set(sx * (w / 2 + 0.006), h / 2, 0.012); tg.add(bar);
+    }
+    if (!tankPoint) tankPoint = [x, yb + h * 0.55, z];
+    return fill;
+  }
+  /* Round glass sight-tube tank (twin-tank rigs): dark caps, bright sand
+     fill rising from the bottom, see-through glass sleeve and four ribs. */
+  function tubeTank(r, h, x, yb, z, capCol, fillCol) {
+    const tg = new THREE.Group();
+    tg.position.set(x, yb, z); g.add(tg);
+    const capMat = M(capCol == null ? 0x1f2937 : capCol, 0.45, 0.55);
+    const base = new THREE.Mesh(cyl(r + 0.012, r + 0.022, 0.03, 16), capMat);
+    base.position.set(0, 0.015, 0); tg.add(base);
+    const cap = new THREE.Mesh(cyl(r + 0.022, r + 0.012, 0.03, 16), capMat);
+    cap.position.set(0, h - 0.015, 0); tg.add(cap);
+    const fh = h - 0.07;
+    const geo = cyl(r * 0.86, r * 0.86, fh, 16); geo.translate(0, fh / 2, 0);
+    const fill = new THREE.Mesh(geo, sandFillMat(fillCol));
+    fill.position.set(0, 0.035, 0); tg.add(fill);
+    tankFills.push({ mesh: fill });
+    const glass = new THREE.Mesh(cyl(r, r, h - 0.06, 16),
+      new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.16, depthWrite: false }));
+    glass.position.set(0, h / 2, 0); tg.add(glass);
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      const rib = new THREE.Mesh(box(0.012, h - 0.055, 0.012), capMat);
+      rib.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r); tg.add(rib);
+    }
+    if (!tankPoint) tankPoint = [x, yb + h * 0.55, z];
+    return fill;
+  }
+  /* Glow accent: registers its own material for the pulsing emissive. */
+  function glowPart(geo, color, emissive, base, x, y, z, rx, ry, rz, sx, sy, sz) {
+    const mat = std({ color, emissive, emissiveIntensity: base == null ? 1.2 : base,
+      roughness: 0.4, metalness: 0.2 });
+    const m = part(geo, mat, x, y, z, rx, ry, rz, sx, sy, sz);
+    glows.push({ mat, base: mat.emissiveIntensity });
+    return m;
+  }
+  /* Flexible ribbed hose through an array of [x,y,z] points (Catmull-Rom). */
+  function hose(points, r, mat, ribMat, segs) {
+    const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(p[0], p[1], p[2])));
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, segs || 22, r, 8, false), mat);
+    g.add(tube);
+    if (ribMat) {
+      const n = 7;
+      for (let i = 1; i <= n; i++) {
+        const p = curve.getPoint(i / (n + 1));
+        const t = curve.getTangent(i / (n + 1));
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 1.08, r * 0.16, 6, 12), ribMat);
+        ring.position.copy(p);
+        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), t);
+        g.add(ring);
+      }
+    }
+    return tube;
+  }
+  /* ---------- dig-tool craft helpers (wood grain, lathes, forged blades) ---------- */
+  /* Procedural wood-grain material: long wavy streaks along the handle. */
+  function woodMat(base, dark, light, rough) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const x = c.getContext('2d');
+    x.fillStyle = base; x.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 90; i++) {
+      const gx = Math.random() * 128, amp = 1 + Math.random() * 3.5, ph = Math.random() * 6.3;
+      x.strokeStyle = Math.random() < 0.6 ? dark : light;
+      x.globalAlpha = 0.08 + Math.random() * 0.22;
+      x.lineWidth = 0.5 + Math.random() * 1.7;
+      x.beginPath();
+      for (let y = 0; y <= 128; y += 8) {
+        const xx = gx + Math.sin(y * 0.05 + ph) * amp;
+        if (y === 0) x.moveTo(xx, y); else x.lineTo(xx, y);
+      }
+      x.stroke();
+    }
+    x.globalAlpha = 1;
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.encoding = THREE.sRGBEncoding;
+    return std({ map: tex, roughness: rough == null ? 0.62 : rough, metalness: 0.03 });
+  }
+  /* Lathe profile helper: [[radius, y], ...] -> LatheGeometry. */
+  function lathe(pts, seg) {
+    return new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(Math.max(0.0001, p[0]), p[1])), seg || 18);
+  }
+  /* Smooth parametric sheet: fn(u, v) -> [x, y, z], u across [-1, 1], v along [0, 1].
+     Used for genuinely dished blades and the wide scoop trough. */
+  function sheet(nu, nv, fn, mat) {
+    const pos = [], idx = [], row = nu + 1;
+    for (let j = 0; j <= nv; j++) {
+      const v = j / nv;
+      for (let i = 0; i <= nu; i++) {
+        const p = fn(i / nu * 2 - 1, v);
+        pos.push(p[0], p[1], p[2]);
+      }
+    }
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat);
+    g.add(m); return m;
+  }
+  /* Small dome rivet facing +z. */
+  function rivet(x, y, z, mat, r) {
+    return part(new THREE.SphereGeometry(r || 0.0075, 8, 6), mat, x, y, z, 0, 0, 0, 1, 1, 0.55);
+  }
+  /* Rolled edge / rim tube hugging a [x,y,z] chain. */
+  function rim(pts, r, mat, segs) { return hose(pts, r, mat, null, segs); }
   let moundPos = [0, 0.42, 0.035], moundBase = [1.1, 1.8, 0.5];
 
-  if (id === 'spoon' || id === 'goldenSpoon') {
-    // Bowl opening faces up-camera, long axis on the handle. The
-    // ordinary spoon's bowl is nearly golden-sized now, matte, with a
-    // dark non-reflective interior so the hollow reads at gameplay
-    // angle instead of a silver mirror disc (coordinator fix 1).
-    const gold = id === 'goldenSpoon';
-    const metal = gold ? M(0xf2c14e, 0.28, 0.75) : silver;
-    const bs = gold ? 1.38 : 1.24; // both big; golden still visibly bigger
-    part(cyl(0.015, 0.023, 0.52, 10), metal, 0, -0.07, 0, 0, 0, 0, 1, 1, 0.38);
-    part(new THREE.SphereGeometry(0.024, 10, 8), metal, 0, -0.33, 0, 0, 0, 0, 1, 1.3, 0.38);
-    part(cyl(0.032, 0.015, 0.1, 10), metal, 0, 0.21, 0, 0, 0, 0, 1, 1, 0.42);
-    const shellMat = std({ color: gold ? 0xf2c14e : 0xaeb9c6,
-      roughness: gold ? 0.3 : 0.5, metalness: gold ? 0.75 : 0.3,
-      side: THREE.DoubleSide });
-    // bowl opening turned to the +z working face (like every blade),
-    // so the digging pose can show the hollow; long axis stays on y
-    part(new THREE.SphereGeometry(0.082 * bs, 22, 12, 0, Math.PI * 2,
-      Math.PI * 0.46, Math.PI * 0.54), shellMat, 0, 0.315, 0, Math.PI / 2, 0, 0, 1, 0.85, 1.42);
-    // matte interior: slightly smaller shell seen from inside
-    const innerMat = std({ color: gold ? 0x9a6b14 : 0x40586e,
-      roughness: 0.95, metalness: 0, side: THREE.BackSide });
-    part(new THREE.SphereGeometry(0.082 * bs * 0.94, 22, 12, 0, Math.PI * 2,
-      Math.PI * 0.46, Math.PI * 0.54), innerMat, 0, 0.315, 0.003, Math.PI / 2, 0, 0, 1, 0.85, 1.42);
-    part(new THREE.TorusGeometry(0.081 * bs, 0.009, 8, 32), metal,
-      0, 0.315, 0.013, 0, 0, 0, 1, 1.42, 1);
-    if (gold) { // ruby set into the handle end + engraved neck ring
-      part(new THREE.OctahedronGeometry(0.02), M(0xd7263d, 0.15, 0.3), 0, -0.33, 0.012);
-      part(new THREE.TorusGeometry(0.026, 0.005, 8, 20), M(0xb8860b, 0.3, 0.9),
-        0, 0.16, 0, Math.PI / 2, 0, 0, 1, 0.45, 1);
-    }
-    moundPos = [0, 0.315, 0.02]; moundBase = [bs * 1.05, 1.85, 0.55];
+  if (id === 'spoon') {
+    // Soup Spoon, rebuilt from scratch: a real steel soup spoon — deep
+    // oval bowl turned to the +z working face with a polished rolled
+    // rim and an engraved inner contour, slim curved steel neck swept
+    // up to the bowl's rear, brass bolster with two rings, and a
+    // flattened walnut handle finished with a brass pommel.
+    const bowlSteel = std({ color: 0xc3ccd6, roughness: 0.28, metalness: 0.72, side: THREE.DoubleSide });
+    const bowlInner = std({ color: 0x7f8d9c, roughness: 0.5, metalness: 0.45, side: THREE.BackSide });
+    const brass = M(0xd9a441, 0.32, 0.78);
+    const brassLight = M(0xf0c060, 0.25, 0.82);
+    const bowlPts = [[0.002, -0.062], [0.03, -0.0595], [0.055, -0.05], [0.075, -0.033],
+      [0.086, -0.014], [0.091, 0.0]];
+    const bx = 0.8, by = 1.36, bowlY = 0.36, bowlZ = 0.012;
+    part(lathe(bowlPts, 30), bowlSteel, 0, bowlY, bowlZ, Math.PI / 2, 0, 0, bx, 1, by);
+    part(lathe(bowlPts, 30), bowlInner, 0, bowlY, bowlZ + 0.004, Math.PI / 2, 0, 0, bx * 0.91, 0.9, by * 0.91);
+    // polished rolled rim around the oval mouth + engraved inner contour
+    part(new THREE.TorusGeometry(0.091, 0.0085, 10, 44), M(0xe9eef3, 0.16, 0.88),
+      0, bowlY, bowlZ, 0, 0, 0, bx, by, 1);
+    part(new THREE.TorusGeometry(0.075, 0.0035, 6, 40), M(0xf3f6f9, 0.2, 0.85),
+      0, bowlY, bowlZ - 0.0305, 0, 0, 0, bx, by, 1);
+    // slim neck sweeping from the bolster up to the bowl's rear shell
+    hose([[0, 0.05, -0.003], [0, 0.1, -0.012], [0, 0.16, -0.026], [0, 0.22, -0.038],
+      [0, 0.275, -0.04], [0, 0.3, -0.038]], 0.0155, bowlSteel);
+    // bowl collar where the neck meets the shell
+    part(new THREE.SphereGeometry(0.021, 12, 10), bowlSteel, 0, 0.288, -0.036, 0, 0, 0, 1, 1.3, 0.7);
+    // brass bolster joining neck and handle
+    part(cyl(0.019, 0.023, 0.07, 16), brass, 0, 0.058, -0.004, -0.22, 0, 0);
+    part(new THREE.TorusGeometry(0.0195, 0.0045, 8, 20), brassLight, 0, 0.0307, 0.0021, Math.PI / 2 + 0.22, 0, 0);
+    part(new THREE.TorusGeometry(0.021, 0.0045, 8, 20), brass, 0, 0.086, -0.0106, Math.PI / 2 + 0.22, 0, 0);
+    // flattened walnut handle with wood grain, brass collar and pommel
+    const walnut = woodMat('#6f4526', '#3c2210', '#a87344', 0.55);
+    const handlePts = [[0.015, 0.095], [0.02, 0.07], [0.025, 0.02], [0.031, -0.06],
+      [0.036, -0.15], [0.038, -0.22], [0.034, -0.275], [0.025, -0.315],
+      [0.014, -0.335], [0.002, -0.34]];
+    part(lathe(handlePts, 20), walnut, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
+    part(new THREE.TorusGeometry(0.0385, 0.006, 8, 22), brass, 0, -0.235, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
+    part(new THREE.SphereGeometry(0.017, 12, 8), brass, 0, -0.338, 0, 0, 0, 0, 0.95, 0.7, 0.62);
+    moundPos = [0, bowlY, 0.012]; moundBase = [1.25, 1.85, 0.62];
   } else if (id === 'trowel') {
-    // ONE flat triangular blade with a low raised edge folded up along
-    // each side, on an offset crank neck (garden trowel, fix 9).
-    handle(M(0x22c55e, 0.5), 0.44, -0.12, 0.028, -0.055);
-    part(cyl(0.037, 0.037, 0.14, 10), M(0x16a34a, 0.55), 0, -0.31, -0.055);
-    part(cyl(0.016, 0.016, 0.16, 8), steel, 0, 0.13, -0.03, 0.62); // crank bend
-    part(cyl(0.032, 0.032, 0.07, 10), steel, 0, 0.06, -0.055);
-    blade([[-0.078, 0.24], [0.078, 0.24], [0.055, 0.42, 0, 0.6],
-           [-0.055, 0.42, -0.078, 0.24]], steel, 0.014, 0);
-    for (const sx of [-1, 1]) { // raised edges, folded toward +z
-      part(box(0.014, 0.34, 0.03), steel, sx * 0.052, 0.4, 0.014,
-        -0.55, 0, sx * 0.24);
-    }
-    part(box(0.15, 0.03, 0.035), M(0x16a34a, 0.5), 0, 0.25, 0.012, -0.4);
-    moundPos = [0, 0.4, 0.03]; moundBase = [0.85, 1.9, 0.45];
+    // Garden Trowel, rebuilt from scratch: emerald teardrop grip with
+    // end rings and a leather lanyard loop, steel ferrule and collar,
+    // cranked neck swept into a forged socket, and a dished pointed
+    // blade built as a parametric sheet with a pressed spine rib and
+    // a chrome rim hugging the full outline.
+    const emerald = std({ color: 0x147a5b, roughness: 0.42, metalness: 0.08 });
+    const emeraldDark = std({ color: 0x0d5640, roughness: 0.55, metalness: 0.05 });
+    const steelB = M(0xc4cdd7, 0.3, 0.74);
+    const steelL = M(0xe6edf3, 0.2, 0.84);
+    const leatherT = M(0x6b4a2c, 0.8, 0.05);
+    // emerald grip: teardrop lathe, slightly flattened, with dark rings
+    const gripPts = [[0.002, -0.34], [0.016, -0.332], [0.024, -0.3], [0.029, -0.24],
+      [0.031, -0.15], [0.029, -0.07], [0.023, -0.01], [0.018, 0.02]];
+    part(lathe(gripPts, 20), emerald, 0, 0, 0, 0, 0, 0, 1, 1, 0.74);
+    part(new THREE.TorusGeometry(0.023, 0.0045, 8, 22), emeraldDark, 0, -0.315, 0, Math.PI / 2, 0, 0, 1, 0.74, 1);
+    part(new THREE.TorusGeometry(0.026, 0.0045, 8, 22), emeraldDark, 0, -0.255, 0, Math.PI / 2, 0, 0, 1, 0.74, 1);
+    // leather lanyard loop hanging below the grip end
+    part(new THREE.TorusGeometry(0.026, 0.006, 8, 22), leatherT, 0, -0.372, 0, 0, 0, 0, 1, 1.15, 1);
+    part(new THREE.SphereGeometry(0.011, 10, 8), steelB, 0, -0.343, 0);
+    // steel ferrule and stepped collar
+    part(cyl(0.021, 0.019, 0.065, 16), steelB, 0, 0.048, 0);
+    part(new THREE.TorusGeometry(0.0205, 0.004, 8, 20), steelL, 0, 0.08, 0, Math.PI / 2, 0, 0);
+    part(cyl(0.016, 0.014, 0.03, 14), steelB, 0, 0.095, 0);
+    // cranked neck swept from the ferrule up behind the blade heel
+    hose([[0, 0.1, -0.004], [0, 0.126, -0.02], [0, 0.158, -0.026],
+      [0, 0.185, -0.02], [0, 0.205, -0.012]], 0.0145, steelB);
+    // forged socket nose rising out of the blade heel
+    part(cyl(0.021, 0.011, 0.08, 14), steelB, 0, 0.225, -0.004, 0.16, 0, 0);
+    // dished pointed blade: shoulders swell at 34% then taper to a slim
+    // (non-degenerate) tip; cross-section is a scoop cupped toward +z
+    const LT = 0.33, yT = 0.205;
+    const halfWT = (v) => {
+      if (v < 0.34) return 0.064 + 0.028 * Math.sin((v / 0.34) * Math.PI / 2);
+      return Math.max(0.008, 0.092 * Math.pow(Math.cos(((v - 0.34) / 0.66) * Math.PI / 2), 0.78));
+    };
+    const bzT = (u, v) => -0.006 + 0.04 * u * u + 0.012 * u * u * v + 0.03 * v * v;
+    const bladeT = std({ color: 0xc2ccd6, roughness: 0.32, metalness: 0.7, side: THREE.DoubleSide });
+    sheet(18, 24, (u, v) => [u * halfWT(v), yT + v * LT, bzT(u, v)], bladeT);
+    // pressed spine rib running from the socket toward the tip
+    const ribT = [];
+    for (let i = 0; i <= 6; i++) { const v = 0.04 + i * 0.13; ribT.push([0, yT + v * LT, bzT(0, v) + 0.0035]); }
+    hose(ribT, 0.0055, steelL, null, 18);
+    // chrome rim around the full outline: heel, right, tip, left
+    const rimT = [];
+    for (let i = 0; i <= 8; i++) { const u = -1 + i * 0.25; rimT.push([u * halfWT(0), yT, bzT(u, 0)]); }
+    for (let i = 1; i <= 12; i++) { const v = i / 12, w = halfWT(v); rimT.push([w, yT + v * LT, bzT(1, v)]); }
+    for (let i = 1; i < 8; i++) { const u = 1 - i * 0.25, w = halfWT(1); rimT.push([u * w, yT + LT, bzT(u, 1)]); }
+    for (let i = 0; i <= 12; i++) { const v = 1 - i / 12, w = halfWT(v); rimT.push([-w, yT + v * LT, bzT(-1, v)]); }
+    rim(rimT, 0.0055, steelL, 46);
+    moundPos = [0, 0.375, 0.008]; moundBase = [0.85, 1.95, 0.45];
   } else if (id === 'shovel') {
-    // Classic dune shovel: SOLID rounded-point blade with shoulders,
-    // wood shaft ending in a socket, green D-grip (fixes 2, 4).
-    handle(wood, 0.5, -0.06, 0.027, -0.012);
-    dGrip(M(0x4d7c0f, 0.55), -0.33); // muted green grip only (fix 10)
-    socket(M(0x3f6212, 0.55, 0.2), 0.24, 0.042);
-    // blade is warm grey/gold metal like the other tools, not neon green
-    blade([[-0.108, 0.28], [0.108, 0.28], [0.112, 0.44, 0.062, 0.545],
-           [0.03, 0.6, 0, 0.6], [-0.03, 0.6, -0.062, 0.545],
-           [-0.112, 0.44, -0.108, 0.28]], M(0xa39a8a, 0.38, 0.65), 0.018, 0);
-    // dished centre + steel cutting edge, both flush with the plate
-    part(box(0.09, 0.24, 0.008), M(0xc4bba6, 0.42, 0.6), 0, 0.42, 0.012);
-    part(box(0.13, 0.025, 0.02), steel, 0, 0.575, 0, 0, 0, 0);
-    part(box(0.216, 0.028, 0.045), M(0x6b6252, 0.45, 0.55), 0, 0.29, 0.008); // shoulders
-    moundPos = [0, 0.44, 0.035]; moundBase = [1.25, 1.9, 0.5];
+    // Dune Shovel, rebuilt from scratch: long walnut shaft with brass
+    // ferrules, steel D-handle with a walnut crossbar and end caps,
+    // tapered steel socket rising onto the blade face with a brass
+    // rivet, and a deep round-point blade built as a parametric sheet
+    // with a rolled shoulder rib, polished cutting edge and chrome rim.
+    const walnutS = woodMat('#7a4f2c', '#432712', '#b07c4a', 0.55);
+    const brassS = M(0xd9a441, 0.32, 0.78);
+    const brassL = M(0xf0c060, 0.25, 0.82);
+    const steelB = M(0xbfc9d4, 0.32, 0.72);
+    const steelD = M(0x8e99a6, 0.4, 0.62);
+    const steelL = M(0xe9eef3, 0.18, 0.86);
+    // long walnut shaft with brass ferrules near both ends
+    const shaftPts = [[0.02, 0.475], [0.03, 0.45], [0.028, 0.40], [0.0275, 0.2],
+      [0.0275, 0.0], [0.028, -0.25], [0.0285, -0.42], [0.027, -0.452],
+      [0.02, -0.468], [0.002, -0.472]];
+    part(lathe(shaftPts, 16), walnutS);
+    part(new THREE.TorusGeometry(0.0305, 0.0055, 8, 22), brassS, 0, 0.395, 0, Math.PI / 2, 0, 0);
+    part(new THREE.TorusGeometry(0.0305, 0.0055, 8, 22), brassL, 0, 0.352, 0, Math.PI / 2, 0, 0);
+    part(cyl(0.0325, 0.0325, 0.03, 16), brassS, 0, -0.405, 0);
+    // D-handle: steel yoke and arms, walnut crossbar with brass bands
+    part(new THREE.SphereGeometry(0.033, 14, 10), steelB, 0, -0.44, 0, 0, 0, 0, 1.3, 0.8, 0.85);
+    for (const s of [-1, 1]) {
+      hose([[s * 0.02, -0.445, 0], [s * 0.058, -0.452, 0], [s * 0.082, -0.478, 0],
+        [s * 0.084, -0.525, 0], [s * 0.078, -0.565, 0]], 0.0135, steelB, null, 20);
+      part(new THREE.SphereGeometry(0.0205, 12, 10), steelL, s * 0.088, -0.572, 0, 0, 0, 0, 0.55, 1, 1);
+    }
+    part(cyl(0.018, 0.018, 0.17, 16), walnutS, 0, -0.572, 0, 0, 0, Math.PI / 2);
+    for (const s of [-1, 1]) {
+      part(new THREE.TorusGeometry(0.019, 0.004, 8, 18), brassS, s * 0.046, -0.572, 0, 0, Math.PI / 2, 0);
+    }
+    // tapered steel socket rising onto the blade face, brass rivet
+    const sockPts = [[0.03, 0.295], [0.031, 0.33], [0.034, 0.40], [0.043, 0.455],
+      [0.052, 0.475], [0.048, 0.49], [0.03, 0.497], [0.002, 0.50]];
+    part(lathe(sockPts, 24), steelB, 0, 0, -0.002, 0, 0, 0, 1, 1, 0.6);
+    part(new THREE.TorusGeometry(0.031, 0.0045, 8, 22), steelD, 0, 0.297, -0.002, Math.PI / 2, 0, 0, 1, 0.6, 1);
+    rivet(0, 0.468, 0.029, brassL, 0.012);
+    // deep round-point blade: shoulders swell at 35% then taper to a
+    // rounded point; scoops forward toward the cutting edge
+    const LS = 0.31, yS = 0.405;
+    const halfWS = (v) => {
+      if (v < 0.35) return 0.088 + 0.024 * Math.sin((v / 0.35) * Math.PI / 2);
+      return Math.max(0.008, 0.112 * Math.pow(Math.cos(((v - 0.35) / 0.65) * Math.PI / 2), 0.62));
+    };
+    const bzS = (u, v) => -0.006 + 0.032 * u * u * (1 + 0.25 * v) + 0.036 * v * v + 0.012 * v * v * v;
+    const bladeS = std({ color: 0xc2cbd5, roughness: 0.34, metalness: 0.7, side: THREE.DoubleSide });
+    sheet(22, 24, (u, v) => [u * halfWS(v), yS + v * LS, bzS(u, v)], bladeS);
+    // polished ground cutting edge
+    sheet(20, 4, (u, v) => {
+      const vv = 0.88 + 0.12 * v;
+      return [u * halfWS(vv) * 0.985, yS + vv * LS, bzS(u, vv) + 0.0022];
+    }, steelL);
+    // rolled shoulder rib pressed across the face and a step tube behind the heel
+    const shRib = [], heelStep = [];
+    for (let i = 0; i <= 10; i++) {
+      const u = -0.86 + i * 0.172;
+      shRib.push([u * halfWS(0.2), yS + 0.2 * LS, bzS(u, 0.2) + 0.004]);
+      const u2 = -0.95 + i * 0.19;
+      heelStep.push([u2 * halfWS(0.035), yS + 0.035 * LS, bzS(u2, 0.035) - 0.012]);
+    }
+    hose(shRib, 0.0065, steelD, null, 18);
+    hose(heelStep, 0.012, steelD, null, 18);
+    // chrome rim around the full outline: heel, right, tip, left
+    const rimS = [];
+    for (let i = 0; i <= 8; i++) { const u = -1 + i * 0.25; rimS.push([u * halfWS(0), yS, bzS(u, 0)]); }
+    for (let i = 1; i <= 14; i++) { const v = i / 14, w = halfWS(v); rimS.push([w, yS + v * LS, bzS(1, v)]); }
+    rimS.push([0.004, yS + LS, bzS(0.5, 1)]);
+    rimS.push([-0.004, yS + LS, bzS(-0.5, 1)]);
+    for (let i = 0; i <= 14; i++) { const v = 1 - i / 14, w = halfWS(v); rimS.push([-w, yS + v * LS, bzS(-1, v)]); }
+    rim(rimS, 0.006, steelL, 52);
+    moundPos = [0, 0.545, 0.022]; moundBase = [1.9, 1.6, 0.62];
   } else if (id === 'wideScoop') {
-    // OPEN-MOUTH bucket scoop (round 2): a wide rectangular mouth the
-    // camera looks INTO — dark interior back wall, floor, two side
-    // cheeks sloping down to a steel front lip — never a solid brick.
-    // No stray stripe: every part is the same orange family or steel.
-    handle(black, 0.34, -0.14, 0.03, -0.04);
-    part(cyl(0.042, 0.042, 0.13, 10), M(0xf97316, 0.5), 0, -0.29, -0.04);
-    socket(M(0xea580c, 0.5, 0.3), 0.08, 0.045); // shaft ends in the socket
-    // interior back wall, darker than the shell so the hollow reads
-    part(box(0.34, 0.27, 0.02), M(0x9a3412, 0.65, 0.2), 0, 0.37, -0.07);
-    // outer back shell, slightly larger, bright orange
-    part(box(0.37, 0.3, 0.015), M(0xf97316, 0.45, 0.3), 0, 0.37, -0.085);
-    // floor of the bucket, sloping up toward the front lip
-    part(box(0.34, 0.018, 0.17), M(0xc2410c, 0.55, 0.3), 0, 0.245, 0.005, -0.12);
-    for (const sx of [-1, 1]) { // cheeks: high at back, low at the lip
-      const cheek = blade([[0.07, 0.23], [-0.1, 0.23], [-0.1, 0.31],
-        [0.07, 0.51]], M(0xea580c, 0.5, 0.3), 0.016, 0);
-      cheek.position.set(sx * 0.175, 0, 0);
-      cheek.rotation.set(0, Math.PI / 2, 0);
-      // rolled rim along the cheek's sloping top edge
-      strut([sx * 0.175, 0.51, -0.07], [sx * 0.175, 0.31, 0.1],
-        0.011, M(0xfdba74, 0.45, 0.3));
+    // Wide Scoop, rebuilt from scratch: an open grain-scoop trough in
+    // orange HDPE swept along a J-profile spine with curved sides, a
+    // chrome rolled lip all around the mouth, a steel under-spine and
+    // bolted saddle, black shaft with ribbed rubber grip, orange
+    // collar and chrome pommel. The mouth opens toward +z and up.
+    const hdpe = std({ color: 0xf97316, roughness: 0.46, metalness: 0.04, side: THREE.DoubleSide });
+    const orangeB = M(0xea580c, 0.48, 0.1);
+    const steelB = M(0xbfc9d4, 0.32, 0.72);
+    const steelD = M(0x8e99a6, 0.4, 0.62);
+    const chromeW = M(0xe3e9f0, 0.2, 0.86);
+    // spine control points [halfWidth, y, z]: rear wall top -> rear
+    // bottom corner -> floor -> front lip curling up toward the camera
+    const cP = [
+      [0.102, 0.225, 0.05],
+      [0.148, 0.236, -0.03],
+      [0.176, 0.27, -0.084],
+      [0.194, 0.355, -0.1],
+      [0.206, 0.455, -0.09],
+      [0.21, 0.54, -0.058],
+      [0.21, 0.575, -0.02]
+    ];
+    const spineC = new THREE.CatmullRomCurve3(cP.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+    const scoopPt = (u, v) => {
+      const vv = Math.min(1, Math.max(0, v));
+      const p = spineC.getPoint(vv);
+      const lift = 0.008 + 0.062 * Math.pow(vv, 1.7);
+      return [u * p.x, p.y, p.z + lift * u * u];
+    };
+    sheet(20, 30, (u, v) => scoopPt(u, v), hdpe);
+    // chrome rolled lip around the entire mouth
+    const rimW = [];
+    for (let i = 0; i <= 10; i++) rimW.push(scoopPt(-1 + i * 0.2, 0));
+    for (let i = 1; i <= 16; i++) rimW.push(scoopPt(1, i / 16));
+    for (let i = 1; i <= 10; i++) rimW.push(scoopPt(1 - i * 0.2, 1));
+    for (let i = 1; i <= 16; i++) rimW.push(scoopPt(-1, 1 - i / 16));
+    rim(rimW, 0.009, chromeW, 72);
+    // steel under-spine following the belly behind the shell
+    const underPts = [];
+    for (let i = 0; i <= 8; i++) {
+      const p = scoopPt(0, 0.17 + i * 0.083);
+      underPts.push([0, p[1], p[2] - 0.014]);
     }
-    // top rim + steel digging lip frame the open mouth
-    part(box(0.38, 0.032, 0.035), M(0xfdba74, 0.45, 0.3), 0, 0.515, -0.07);
-    part(box(0.38, 0.035, 0.03), steel, 0, 0.24, 0.1, -0.15);
-    moundPos = [0, 0.36, 0.01]; moundBase = [2.1, 1.25, 0.65];
+    hose(underPts, 0.015, steelD, null, 24);
+    // black shaft tucked behind the rear wall, clamp collar + saddle
+    const shaftZ = -0.068;
+    part(lathe([[0.022, 0.26], [0.028, 0.245], [0.03, 0.2], [0.029, 0.05],
+      [0.028, -0.08], [0.028, -0.14]], 16), black, 0, 0, shaftZ);
+    part(cyl(0.036, 0.036, 0.05, 16), steelB, 0, 0.225, shaftZ);
+    part(new THREE.TorusGeometry(0.0365, 0.004, 8, 20), steelD, 0, 0.252, shaftZ, Math.PI / 2, 0, 0);
+    part(box(0.16, 0.022, 0.085), steelB, 0, 0.262, -0.092, -0.42);
+    // bolt heads inside the rear wall where the saddle fastens
+    for (const [ru, rv] of [[-0.4, 0.1], [0.4, 0.1], [-0.4, 0.21], [0.4, 0.21]]) {
+      const p = scoopPt(ru, rv);
+      rivet(p[0], p[1], p[2] + 0.004, chromeW, 0.011);
+    }
+    // ribbed rubber grip, orange collar, chrome pommel
+    part(lathe([[0.002, -0.36], [0.024, -0.352], [0.032, -0.335], [0.035, -0.3],
+      [0.036, -0.24], [0.036, -0.17], [0.034, -0.135], [0.03, -0.125]], 20), rubber, 0, 0, shaftZ);
+    for (const gy of [-0.315, -0.28, -0.245, -0.21, -0.175]) {
+      part(new THREE.TorusGeometry(0.0345, 0.0048, 8, 22), M(0x1f242b, 0.8, 0.05), 0, gy, shaftZ, Math.PI / 2, 0, 0);
+    }
+    part(new THREE.TorusGeometry(0.0345, 0.0065, 8, 24), orangeB, 0, -0.128, shaftZ, Math.PI / 2, 0, 0);
+    part(new THREE.SphereGeometry(0.025, 14, 10), chromeW, 0, -0.362, shaftZ, 0, 0, 0, 1, 0.55, 1);
+    moundPos = [0, 0.415, -0.078]; moundBase = [3.0, 1.45, 1.1];
   } else if (id === 'deepSpade') {
-    // Narrow LONG pointed spade; shaft ends inside the socket behind
-    // the blade, nothing pokes past the head (fix 3).
-    handle(M(0x2563eb, 0.5), 0.52, -0.08, 0.026, -0.014);
-    dGrip(M(0x1e40af, 0.5), -0.36);
-    socket(M(0x1d4ed8, 0.45, 0.3), 0.22, 0.04);
-    blade([[-0.058, 0.26], [0.058, 0.26], [0.052, 0.5, 0, 0.66],
-           [-0.052, 0.5, -0.058, 0.26]], M(0x3b82f6, 0.4, 0.4), 0.016, 0);
-    part(box(0.17, 0.028, 0.045), darkSteel, 0, 0.275, 0.006); // step shoulders
-    part(box(0.045, 0.3, 0.008), M(0x60a5fa, 0.45, 0.35), 0, 0.44, 0.011);
-    moundPos = [0, 0.46, 0.03]; moundBase = [0.75, 2.2, 0.45];
+    // Deep Spade, rebuilt from scratch: slim navy shaft with a ribbed
+    // cobalt EVA sleeve, chrome T-bar with foam sleeves, flange and
+    // caps, long cobalt socket with a chrome ring and rivet, and a
+    // narrow cupped drain-spade blade with a raised centre rib, a
+    // chrome step bar across the front shoulders and a slim rounded tip.
+    const navy = std({ color: 0x1c2f5e, roughness: 0.42, metalness: 0.25 });
+    const cobalt = std({ color: 0x1d4ed8, roughness: 0.34, metalness: 0.6 });
+    const eva = std({ color: 0x2563eb, roughness: 0.82, metalness: 0.02 });
+    const evaD = std({ color: 0x1e40af, roughness: 0.88, metalness: 0.02 });
+    const steelB = M(0xc4cdd7, 0.3, 0.74);
+    const chromeS = M(0xe6ecf2, 0.18, 0.88);
+    // slim navy shaft
+    const shaftPts = [[0.002, 0.5], [0.02, 0.49], [0.026, 0.46], [0.024, 0.4],
+      [0.022, 0.2], [0.022, 0.0], [0.023, -0.25], [0.025, -0.45], [0.027, -0.5],
+      [0.02, -0.52], [0.002, -0.525]];
+    part(lathe(shaftPts, 16), navy);
+    // ribbed cobalt EVA sleeve on the lower shaft
+    part(lathe([[0.029, -0.47], [0.033, -0.458], [0.034, -0.42], [0.034, -0.34],
+      [0.032, -0.31], [0.029, -0.3]], 18), eva);
+    for (const ry of [-0.435, -0.4, -0.365, -0.33]) {
+      part(new THREE.TorusGeometry(0.034, 0.004, 8, 22), evaD, 0, ry, 0, Math.PI / 2, 0, 0);
+    }
+    // T-handle: cobalt flange, chrome crossbar, EVA sleeves, chrome caps
+    part(cyl(0.028, 0.036, 0.04, 16), cobalt, 0, -0.51, 0);
+    part(new THREE.TorusGeometry(0.033, 0.004, 8, 22), chromeS, 0, -0.492, 0, Math.PI / 2, 0, 0);
+    part(cyl(0.0165, 0.0165, 0.2, 16), steelB, 0, -0.542, 0, 0, 0, Math.PI / 2);
+    for (const s of [-1, 1]) {
+      part(cyl(0.025, 0.025, 0.066, 16), eva, s * 0.062, -0.542, 0, 0, 0, Math.PI / 2);
+      part(new THREE.TorusGeometry(0.025, 0.003, 8, 20), evaD, s * 0.032, -0.542, 0, 0, Math.PI / 2, 0);
+      part(new THREE.TorusGeometry(0.025, 0.003, 8, 20), evaD, s * 0.092, -0.542, 0, 0, Math.PI / 2, 0);
+      part(new THREE.SphereGeometry(0.021, 14, 10), chromeS, s * 0.108, -0.542, 0, 0, 0, 0, 0.5, 1, 1);
+    }
+    // long cobalt socket with chrome ring, rising onto the blade heel
+    const sockPts = [[0.03, 0.36], [0.031, 0.395], [0.033, 0.44], [0.038, 0.475],
+      [0.044, 0.5], [0.042, 0.515], [0.03, 0.522], [0.002, 0.525]];
+    part(lathe(sockPts, 24), cobalt, 0, 0, -0.002, 0, 0, 0, 1, 1, 0.78);
+    part(new THREE.TorusGeometry(0.0315, 0.0045, 8, 22), chromeS, 0, 0.375, -0.002, Math.PI / 2, 0, 0, 1, 0.78, 1);
+    rivet(0, 0.49, 0.035, chromeS, 0.012);
+    // narrow drain-spade blade: parallel-ish sides then a long taper
+    // to a slim rounded tip; cupped toward +z with a raised centre rib
+    const LD = 0.46, yD = 0.455;
+    const halfWD = (v) => {
+      if (v < 0.32) return 0.052 + 0.022 * Math.sin((v / 0.32) * Math.PI / 2);
+      return Math.max(0.008, 0.074 * Math.pow(Math.cos(((v - 0.32) / 0.68) * Math.PI / 2), 0.8));
+    };
+    const bzD = (u, v) => {
+      const au = Math.min(1, Math.abs(u));
+      const cup = 0.04 * Math.pow(au, 1.6) * (1 + 0.2 * v);
+      const rib = 0.015 * Math.pow(Math.max(0, 1 - v * 0.85), 1.4) * Math.pow(Math.cos(u * Math.PI / 2), 2);
+      const curl = 0.028 * v * v - 0.022 * Math.pow(Math.max(0, (v - 0.8) / 0.2), 2);
+      return -0.012 + cup + rib + curl;
+    };
+    const bladeD = std({ color: 0x2c63c9, roughness: 0.36, metalness: 0.6, side: THREE.DoubleSide });
+    sheet(18, 30, (u, v) => [u * halfWD(v), yD + v * LD, bzD(u, v)], bladeD);
+    // bright polished cutting edge
+    sheet(16, 4, (u, v) => {
+      const vv = 0.93 + 0.07 * v;
+      return [u * halfWD(vv) * 0.98, yD + vv * LD, bzD(u, vv) + 0.0022];
+    }, chromeS);
+    // chrome step bar welded across the front shoulders
+    const stepPts = [];
+    for (let i = 0; i <= 12; i++) {
+      const u = -0.95 + i * (1.9 / 12), v = 0.115;
+      stepPts.push([u * halfWD(v), yD + v * LD, bzD(u, v) + 0.0095]);
+    }
+    hose(stepPts, 0.01, chromeS, null, 26);
+    // chrome rim around the outline: heel, right, tip, left
+    const rimD = [];
+    for (let i = 0; i <= 8; i++) { const u = -1 + i * 0.25; rimD.push([u * halfWD(0), yD, bzD(u, 0)]); }
+    for (let i = 1; i <= 16; i++) { const v = i / 16, w = halfWD(v); rimD.push([w, yD + v * LD, bzD(1, v)]); }
+    rimD.push([0.0035, yD + LD, bzD(0.5, 1)]);
+    rimD.push([-0.0035, yD + LD, bzD(-0.5, 1)]);
+    for (let i = 0; i <= 16; i++) { const v = 1 - i / 16, w = halfWD(v); rimD.push([-w, yD + v * LD, bzD(-1, v)]); }
+    rim(rimD, 0.0055, chromeS, 58);
+    moundPos = [0, 0.67, 0.018]; moundBase = [1.15, 1.9, 0.8];
   } else if (id === 'expedition') {
-    // Heavy SQUARE-blade shovel: straight cutting edge, squared
-    // corners, horizontal ribs — a different silhouette from the
-    // rounded dune shovel, not a recolour (fixes 2, 4).
-    handle(wood, 0.5, -0.06, 0.03, -0.012);
-    for (let i = 0; i < 3; i++) {
-      part(new THREE.TorusGeometry(0.033, 0.007, 8, 16), black,
-        0, -0.14 - i * 0.05, -0.012, Math.PI / 2);
+    // Expedition Shovel, rebuilt from scratch: pale ash shaft with a
+    // leather grip wrap and cream whip stitching, red anodized D-handle
+    // with a rubber crossbar, gunmetal socket with a red band and
+    // rivet, and a heavy square gunmetal blade with rounded corners,
+    // two pressed horizontal grooves, a bright ground edge and bolted
+    // shoulders.
+    const ash = woodMat('#c79f6f', '#8a623e', '#e8cda1', 0.6);
+    const leatherE = std({ color: 0x5b3a22, roughness: 0.78, metalness: 0.04 });
+    const leatherD = std({ color: 0x3b2414, roughness: 0.82, metalness: 0.04 });
+    const thread = M(0xd9c7a3, 0.85, 0.02);
+    const anod = std({ color: 0xb91c1c, roughness: 0.32, metalness: 0.65 });
+    const anodD = M(0x7f1d1d, 0.42, 0.6);
+    const gun = std({ color: 0x6b7480, roughness: 0.34, metalness: 0.72 });
+    const gunD = std({ color: 0x4b5563, roughness: 0.42, metalness: 0.66 });
+    const steelL = M(0xeef2f6, 0.16, 0.9);
+    // ash shaft
+    const shaftPts = [[0.02, 0.5], [0.03, 0.475], [0.029, 0.42], [0.0275, 0.2],
+      [0.0275, 0.0], [0.028, -0.2], [0.029, -0.4], [0.028, -0.43],
+      [0.02, -0.445], [0.002, -0.45]];
+    part(lathe(shaftPts, 16), ash);
+    // leather grip wrap with dark end collars and cream whip stitching
+    part(lathe([[0.027, -0.115], [0.034, -0.125], [0.035, -0.15], [0.035, -0.27],
+      [0.034, -0.3], [0.03, -0.325], [0.027, -0.33]], 18), leatherE);
+    part(new THREE.TorusGeometry(0.0345, 0.005, 8, 22), leatherD, 0, -0.128, 0, Math.PI / 2, 0, 0);
+    part(new THREE.TorusGeometry(0.0345, 0.005, 8, 22), leatherD, 0, -0.322, 0, Math.PI / 2, 0, 0);
+    const stitchPts = [];
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48, a = t * Math.PI * 6;
+      stitchPts.push([Math.cos(a) * 0.036, -0.315 + t * 0.18, Math.sin(a) * 0.036]);
     }
-    dGrip(M(0xb91c1c, 0.5), -0.33);
-    socket(M(0x991b1b, 0.5), 0.23, 0.045);
-    blade([[-0.118, 0.27], [0.118, 0.27], [0.118, 0.52],
-           [0.1, 0.545, 0.07, 0.545], [-0.07, 0.545, -0.1, 0.545],
-           [-0.118, 0.52, -0.118, 0.27]], M(0xdc2626, 0.45, 0.3), 0.02, 0);
-    for (const ry of [0.36, 0.45]) { // pressed horizontal ribs
-      part(box(0.2, 0.02, 0.012), M(0x991b1b, 0.5), 0, ry, 0.014);
+    hose(stitchPts, 0.0024, thread, null, 100);
+    // red anodized D-handle with rubber crossbar and dark red caps
+    part(new THREE.SphereGeometry(0.034, 14, 10), anod, 0, -0.43, 0, 0, 0, 0, 1.3, 0.75, 0.85);
+    for (const s of [-1, 1]) {
+      hose([[s * 0.02, -0.435, 0], [s * 0.068, -0.443, 0], [s * 0.102, -0.472, 0],
+        [s * 0.106, -0.515, 0], [s * 0.098, -0.555, 0]], 0.0145, anod, null, 20);
+      part(new THREE.SphereGeometry(0.0225, 12, 10), anodD, s * 0.104, -0.558, 0, 0, 0, 0, 0.5, 1, 1);
     }
-    part(box(0.236, 0.03, 0.024), steel, 0, 0.545, 0); // straight edge
-    part(box(0.236, 0.028, 0.05), M(0x991b1b, 0.5), 0, 0.28, 0.008);
-    moundPos = [0, 0.43, 0.04]; moundBase = [1.4, 1.8, 0.55];
+    part(cyl(0.019, 0.019, 0.2, 16), rubber, 0, -0.558, 0, 0, 0, Math.PI / 2);
+    for (const s of [-1, 1]) {
+      part(new THREE.TorusGeometry(0.0195, 0.004, 8, 18), M(0x1f242b, 0.8, 0.05), s * 0.04, -0.558, 0, 0, Math.PI / 2, 0);
+    }
+    // gunmetal socket with red anodized band and chrome rivet
+    const sockPts = [[0.03, 0.3], [0.032, 0.34], [0.035, 0.405], [0.042, 0.45],
+      [0.051, 0.472], [0.049, 0.49], [0.032, 0.498], [0.002, 0.502]];
+    part(lathe(sockPts, 24), gun, 0, 0, -0.002, 0, 0, 0, 1, 1, 0.72);
+    part(new THREE.TorusGeometry(0.0325, 0.0045, 8, 22), gunD, 0, 0.303, -0.002, Math.PI / 2, 0, 0, 1, 0.72, 1);
+    part(new THREE.TorusGeometry(0.0342, 0.0055, 8, 22), anod, 0, 0.352, -0.002, Math.PI / 2, 0, 0, 1, 0.72, 1);
+    rivet(0, 0.466, 0.034, steelL, 0.012);
+    // square gunmetal blade with rounded bottom corners (radius 0.03)
+    const LE = 0.32, yE = 0.435, cr = 0.03, vc = 1 - cr / LE;
+    const halfWE = (v) => {
+      if (v <= vc) return 0.122 - 0.006 * v * v;
+      const t = (v - vc) * LE;
+      return Math.max(0.02, 0.122 - 0.006 * vc * vc - cr + Math.sqrt(Math.max(0, cr * cr - t * t)));
+    };
+    const ribE = (u, v, vr) => -0.014 * Math.exp(-Math.pow((v - vr) / 0.05, 2)) * (0.45 + 0.55 * Math.cos(u * Math.PI / 2));
+    const bzE = (u, v) => -0.012 + 0.032 * u * u * (1 - 0.15 * v) + 0.01 * v * v
+      - 0.02 * Math.pow(Math.max(0, (v - 0.78) / 0.22), 2) + ribE(u, v, 0.36) + ribE(u, v, 0.6);
+    const bladeE = std({ color: 0x6b7480, roughness: 0.34, metalness: 0.72, side: THREE.DoubleSide });
+    sheet(24, 30, (u, v) => [u * halfWE(v), yE + v * LE, bzE(u, v)], bladeE);
+    // bright ground cutting edge along the bottom
+    sheet(22, 4, (u, v) => {
+      const vv = 0.9 + 0.1 * v;
+      return [u * halfWE(vv) * 0.985, yE + vv * LE, bzE(u, vv) + 0.0024];
+    }, steelL);
+    // chrome bolts on the shoulders
+    for (const [ru, rv] of [[-0.78, 0.085], [0.78, 0.085], [-0.5, 0.14], [0.5, 0.14]]) {
+      rivet(ru * halfWE(rv), yE + rv * LE, bzE(ru, rv) + 0.004, steelL, 0.0115);
+    }
+    // chrome rim around the outline: heel, right, bottom, left
+    const rimE = [];
+    for (let i = 0; i <= 10; i++) { const u = -1 + i * 0.2; rimE.push([u * halfWE(0), yE, bzE(u, 0)]); }
+    for (let i = 1; i <= 20; i++) { const v = i / 20, w = halfWE(v); rimE.push([w, yE + v * LE, bzE(1, v)]); }
+    for (let i = 1; i <= 10; i++) { const u = 1 - i * 0.2, w = halfWE(1); rimE.push([u * w, yE + LE, bzE(u, 1)]); }
+    for (let i = 0; i <= 20; i++) { const v = 1 - i / 20, w = halfWE(v); rimE.push([-w, yE + v * LE, bzE(-1, v)]); }
+    rim(rimE, 0.0062, steelL, 64);
+    moundPos = [0, 0.6, 0.014]; moundBase = [2.3, 1.5, 0.75];
+  } else if (id === 'goldenSpoon') {
+    // Dust Devil: handheld stick vac — teal capsule on a rubber grip,
+    // orange collars, glass tank on its face, exposed fan rotor in the
+    // neck and a tapered chrome nozzle with an orange lip.
+    part(cyl(0.028, 0.034, 0.22, 12), M(0x0f766e, 0.7, 0.08), 0, -0.115, 0, 0, 0, 0, 1, 1, 0.74);
+    part(cyl(0.034, 0.038, 0.11, 12), rubber, 0, -0.27, 0, 0, 0, 0, 1, 1, 0.76);
+    part(new THREE.SphereGeometry(0.032, 10, 8), M(0x134e4a, 0.6, 0.15), 0, -0.33, 0, 0, 0, 0, 1, 0.8, 0.76);
+    part(box(0.022, 0.07, 0.026), M(0xf97316, 0.45, 0.2), 0, -0.245, 0.04);
+    part(cyl(0.05, 0.062, 0.055, 14), M(0xf97316, 0.45, 0.25), 0, 0.005, 0, 0, 0, 0, 1, 1, 0.8);
+    part(new THREE.CapsuleGeometry(0.086, 0.16, 8, 18), M(0x14b8a6, 0.38, 0.28), 0, 0.15, 0, 0, 0, 0, 1, 1, 0.8);
+    part(new THREE.TorusGeometry(0.088, 0.01, 8, 24), M(0x0f766e, 0.5, 0.3), 0, 0.035, 0, Math.PI / 2, 0, 0, 1, 0.8, 1);
+    part(cyl(0.07, 0.088, 0.04, 16), M(0xf97316, 0.4, 0.25), 0, 0.308, 0, 0, 0, 0, 1, 1, 0.8);
+    windowTank(0.072, 0.145, 0, 0.075, 0.067, 0xecac4c, 0x9a3412);
+    glowPart(new THREE.SphereGeometry(0.013, 8, 6), 0x7dd3fc, 0x38bdf8, 1.4, 0, 0.308, 0.066);
+    part(new THREE.TorusGeometry(0.064, 0.009, 8, 22), M(0x0f766e, 0.5, 0.4), 0, 0.352, 0, Math.PI / 2);
+    addSpinner(0, 0.352, 0, 0, 0, 0, 9, grp => fanBlades(grp, 0.058, 7, chrome, darkSteel, 0.024));
+    part(cyl(0.044, 0.052, 0.06, 14), M(0x1f2937, 0.5, 0.4), 0, 0.392, 0.003, 0, 0, 0, 1, 1, 0.8);
+    part(cyl(0.036, 0.046, 0.095, 14), chrome, 0, 0.468, 0.011, 0.1, 0, 0, 1, 1, 0.8);
+    part(cyl(0.044, 0.036, 0.032, 14), M(0xf97316, 0.4, 0.2), 0, 0.528, 0.017, 0.1, 0, 0, 1, 1, 0.8);
+    part(box(0.094, 0.012, 0.05), rubber, 0, 0.546, 0.019, 0.1, 0, 0, 1, 1, 0.8);
+    nozzlePos = [0, 0.556, 0.022];
+    suctionColor = 0x38bdf8; suctionRadius = 0.075; suctionLength = 0.25;
   } else if (id === 'excavator') {
-    // mini excavator bucket: yellow toothed bucket on a hydraulic arm.
-    // Round 2: the grey piston is centred on the arm and pinned at
-    // both ends (joint discs on the arm and on the bucket back), so
-    // no grey piece floats detached beside the bucket.
-    part(box(0.08, 0.44, 0.065), M(0xf7b500, 0.45, 0.3), 0, -0.12, -0.045, 0.12);
-    part(box(0.22, 0.18, 0.025), M(0xd99a00, 0.5, 0.3), 0, 0.3, -0.085, 0.2);
-    for (const sx of [-1, 1]) { // link plates: arm pivot -> bucket back
-      part(box(0.018, 0.2, 0.05), M(0xd99a00, 0.5, 0.3),
-        sx * 0.055, 0.19, -0.06, 0.25);
+    // Cyclone Canister: red drum vac with glass sight window, top
+    // turbine grille under an arched carry handle, and a ribbed chrome
+    // hose rising to a wide black floor nozzle held up top.
+    part(cyl(0.124, 0.132, 0.05, 22), M(0x7f1d1d, 0.6, 0.3), 0, -0.135, 0);
+    for (const sx of [-1, 1]) {
+      part(cyl(0.042, 0.042, 0.032, 14), rubber, sx * 0.122, -0.14, -0.03, 0, 0, Math.PI / 2);
     }
-    // hydraulic barrel + piston on the centreline, overlapping, pinned
-    strut([0, -0.16, 0.01], [0, 0.02, -0.03], 0.033, black);
-    strut([0, -0.02, -0.022], [0, 0.2, -0.065], 0.019, silver);
-    for (const [jy, jz] of [[-0.16, 0.01], [0.2, -0.065]]) { // pin joints
-      part(cyl(0.04, 0.04, 0.11, 12), darkSteel, 0, jy, jz, 0, 0, Math.PI / 2);
+    part(cyl(0.112, 0.118, 0.3, 24), M(0xdc2626, 0.35, 0.3), 0, 0.04, 0);
+    part(new THREE.TorusGeometry(0.118, 0.012, 8, 28), chrome, 0, 0.168, 0, Math.PI / 2);
+    part(cyl(0.122, 0.122, 0.046, 24), M(0x7f1d1d, 0.45, 0.35), 0, 0.2, 0);
+    part(cyl(0.094, 0.1, 0.02, 20), darkSteel, 0, 0.231, 0);
+    addSpinner(0, 0.246, 0, 0, 0, 0, 10, grp => fanBlades(grp, 0.07, 8, chrome, darkSteel, 0.024));
+    part(new THREE.TorusGeometry(0.088, 0.017, 8, 22, Math.PI), black, 0, 0.25, 0);
+    for (const sx of [-1, 1]) {
+      part(cyl(0.014, 0.016, 0.03, 8), black, sx * 0.088, 0.237, 0);
     }
-    part(new THREE.CylinderGeometry(0.135, 0.135, 0.22, 14, 1, true,
-      Math.PI * 0.15, Math.PI * 0.85),
-      std({ color: 0xf7b500, roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide }),
-      0, 0.34, 0.02, 0, 0, Math.PI / 2);
-    for (const sx of [-1, 1]) { // bucket cheeks
-      part(new THREE.CircleGeometry(0.135, 14, Math.PI * 0.1, Math.PI * 0.9),
-        std({ color: 0xd99a00, roughness: 0.5, side: THREE.DoubleSide }),
-        sx * 0.11, 0.34, 0.02, 0, Math.PI / 2, 0);
-    }
-    for (let i = 0; i < 4; i++) { // teeth
-      part(new THREE.ConeGeometry(0.02, 0.09, 6), darkSteel,
-        -0.09 + i * 0.06, 0.52, 0.1, 0.9);
-    }
-    part(box(0.2, 0.035, 0.03), black, 0, 0.24, -0.06, 0.4);
-    moundPos = [0, 0.46, 0.07]; moundBase = [1.6, 1.0, 0.85];
+    windowTank(0.082, 0.21, 0, -0.015, 0.115, 0xecac4c, 0x450a0a);
+    glowPart(new THREE.SphereGeometry(0.012, 8, 6), 0x7dd3fc, 0x38bdf8, 1.4, -0.066, 0.13, 0.093);
+    part(cyl(0.044, 0.05, 0.06, 14), M(0x7f1d1d, 0.45, 0.4), 0.112, 0.155, 0.01, 0, 0, -1.15);
+    hose([[0.13, 0.168, 0.01], [0.21, 0.24, 0.03], [0.245, 0.36, 0.045], [0.2, 0.46, 0.045], [0.11, 0.51, 0.035], [0.03, 0.52, 0.03]],
+      0.03, M(0x9aa7b5, 0.3, 0.8), darkSteel);
+    part(cyl(0.04, 0.052, 0.075, 14), M(0x23272e, 0.55, 0.3), 0, 0.53, 0.03, 0.12, 0, 0, 1, 1, 0.8);
+    part(cyl(0.078, 0.046, 0.075, 16), M(0x1f2937, 0.55, 0.3), 0, 0.585, 0.03, 0, 0, 0, 1.05, 1, 0.6);
+    part(cyl(0.086, 0.086, 0.018, 16), chrome, 0, 0.622, 0.03, 0, 0, 0, 1.05, 1, 0.6);
+    nozzlePos = [0, 0.632, 0.03];
+    suctionColor = 0x38bdf8; suctionRadius = 0.078; suctionLength = 0.24;
   } else if (id === 'yardScraper') {
-    // ONE wide flat blade with a sharp steel edge (round 2): a single
-    // trapezoid plate, centre rib and socket spine — no twin struts
-    // reading as two slanted plates, no walls, no bucket curve.
-    handle(wood, 0.42, -0.14, 0.027, -0.025);
-    dGrip(M(0x0f766e, 0.5), -0.37);
-    socket(M(0x0f766e, 0.5, 0.25), 0.14, 0.045); // shaft ends in the socket
-    part(box(0.07, 0.16, 0.04), M(0x0f766e, 0.5, 0.25), 0, 0.24, -0.025);
-    blade([[-0.165, 0.27], [0.165, 0.27], [0.2, 0.52], [-0.2, 0.52]],
-      M(0x14b8a6, 0.45, 0.3), 0.018, 0);
-    // inset face panel + centre rib say "flat scraper plate"
-    part(box(0.31, 0.17, 0.008), M(0x2dd4bf, 0.5, 0.25), 0, 0.4, 0.012);
-    part(box(0.038, 0.23, 0.016), M(0x0f766e, 0.5, 0.3), 0, 0.4, 0.016);
-    part(box(0.34, 0.02, 0.012), M(0x0f766e, 0.5), 0, 0.315, 0.013);
-    // sharp steel cutting edge, bevelled toward the sand
-    part(box(0.41, 0.045, 0.03), steel, 0, 0.53, 0.004, 0.35);
-    moundPos = [0, 0.42, 0.045]; moundBase = [2.5, 0.8, 0.5];
+    // Dune Crawler: wheeled yellow drum vac — dark bumper bands, glass
+    // window, fan dome, black ribbed hose and a wide T-head floor
+    // nozzle held up top with twin cyan LEDs.
+    for (const sx of [-1, 1]) {
+      part(new THREE.TorusGeometry(0.062, 0.024, 10, 20), rubber, sx * 0.15, -0.095, 0, 0, Math.PI / 2, 0);
+      part(cyl(0.036, 0.036, 0.034, 12), M(0xf97316, 0.5, 0.3), sx * 0.152, -0.095, 0, 0, 0, Math.PI / 2);
+      part(cyl(0.014, 0.014, 0.04, 8), darkSteel, sx * 0.152, -0.095, 0, 0, 0, Math.PI / 2);
+    }
+    part(cyl(0.112, 0.12, 0.28, 22), M(0xfacc15, 0.42, 0.3), 0, 0.02, 0);
+    part(cyl(0.124, 0.124, 0.042, 22), M(0x1f2937, 0.55, 0.35), 0, 0.172, 0);
+    part(cyl(0.124, 0.124, 0.046, 22), M(0x1f2937, 0.55, 0.35), 0, -0.124, 0);
+    part(new THREE.TorusGeometry(0.121, 0.012, 8, 26), M(0xfde68a, 0.45, 0.35), 0, 0.098, 0, Math.PI / 2);
+    part(new THREE.SphereGeometry(0.095, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), M(0xeab308, 0.42, 0.3), 0, 0.19, 0, 0, 0, 0, 1, 0.6, 1);
+    part(new THREE.TorusGeometry(0.074, 0.011, 8, 22), darkSteel, 0, 0.248, 0, Math.PI / 2);
+    addSpinner(0, 0.253, 0, 0, 0, 0, 9, grp => fanBlades(grp, 0.064, 7, chrome, darkSteel, 0.022));
+    windowTank(0.1, 0.18, 0, -0.02, 0.115, 0xecac4c, 0x713f12);
+    hose([[0.085, 0.21, -0.025], [0.16, 0.29, -0.03], [0.18, 0.41, -0.005], [0.105, 0.5, 0.012], [0.03, 0.518, 0.015]],
+      0.028, rubber, M(0x3f3f46, 0.6, 0.3));
+    part(box(0.24, 0.07, 0.085), M(0xfacc15, 0.42, 0.3), 0, 0.545, 0.015);
+    part(box(0.262, 0.03, 0.1), black, 0, 0.507, 0.015);
+    part(box(0.21, 0.018, 0.014), chrome, 0, 0.552, 0.06);
+    part(box(0.13, 0.026, 0.062), rubber, 0, 0.586, 0.015);
+    part(box(0.145, 0.014, 0.074), chrome, 0, 0.602, 0.015);
+    glowPart(new THREE.SphereGeometry(0.012, 8, 6), 0x7dd3fc, 0x38bdf8, 1.4, -0.105, 0.548, 0.06);
+    glowPart(new THREE.SphereGeometry(0.012, 8, 6), 0x7dd3fc, 0x38bdf8, 1.4, 0.105, 0.548, 0.06);
+    nozzlePos = [0, 0.612, 0.015];
+    suctionColor = 0x38bdf8; suctionRadius = 0.085; suctionLength = 0.26;
   } else if (id === 'channelCutter') {
-    // U-channel cutter: tall purple walls, narrow floor, pointed
-    // nose; shaft ends in the socket behind the floor (fix 3).
-    handle(black, 0.46, -0.1, 0.027, -0.03);
-    part(cyl(0.038, 0.038, 0.13, 10), M(0x7c3aed, 0.5), 0, -0.31, -0.03);
-    socket(M(0x6d28d9, 0.45, 0.3), 0.16, 0.042);
-    blade([[-0.052, 0.22], [0.052, 0.22], [0.045, 0.52, 0, 0.64],
-           [-0.045, 0.52, -0.052, 0.22]], M(0x8b5cf6, 0.4, 0.4), 0.016, -0.02);
-    for (const sx of [-1, 1]) {
-      part(box(0.016, 0.34, 0.11), M(0x7c3aed, 0.4, 0.4), sx * 0.055, 0.4, 0.03, -0.05);
+    // Wadi Viper: violet capsule vac with gold rattle rings, a flared
+    // cobra hood (lathe, flattened front-to-back), glowing yellow eyes
+    // under slanted gold brows, and an open bell mouth with chrome fangs.
+    part(cyl(0.028, 0.034, 0.26, 12), M(0x1f2937, 0.75, 0.05), 0, -0.2, 0, 0, 0, 0, 1, 1, 0.8);
+    part(new THREE.SphereGeometry(0.036, 12, 8), M(0xfbbf24, 0.35, 0.6), 0, -0.335, 0, 0, 0, 0, 1, 0.8, 0.8);
+    for (const ry of [-0.29, -0.245]) {
+      part(new THREE.TorusGeometry(0.035, 0.008, 6, 16), M(0xfbbf24, 0.35, 0.6), 0, ry, 0, Math.PI / 2, 0, 0, 1, 0.8, 1);
     }
-    moundPos = [0, 0.44, 0.04]; moundBase = [0.7, 2.2, 0.8];
+    part(new THREE.CapsuleGeometry(0.088, 0.16, 8, 18), M(0x8b5cf6, 0.35, 0.3), 0, 0.1, 0, 0, 0, 0, 1, 1, 0.82);
+    windowTank(0.072, 0.15, 0, 0.03, 0.07, 0xecac4c, 0x4c1d95);
+    part(cyl(0.086, 0.096, 0.05, 18), M(0xb45309, 0.35, 0.7), 0, 0.22, 0, 0, 0, 0, 1, 1, 0.84);
+    part(new THREE.TorusGeometry(0.09, 0.014, 8, 24), M(0xfbbf24, 0.3, 0.75), 0, 0.245, 0, Math.PI / 2, 0, 0, 1, 0.84, 1);
+    const hoodMat = std({ color: 0x7c3aed, roughness: 0.35, metalness: 0.35, side: THREE.DoubleSide });
+    const hoodPts = [[0.05, 0.225], [0.1, 0.255], [0.135, 0.3], [0.14, 0.33],
+      [0.118, 0.36], [0.078, 0.388], [0.048, 0.405]].map(p => new THREE.Vector2(p[0], p[1]));
+    part(new THREE.LatheGeometry(hoodPts, 22), hoodMat, 0, 0, 0, 0, 0, 0, 1, 1, 0.5);
+    for (const sx of [-1, 1]) {
+      glowPart(new THREE.SphereGeometry(0.015, 8, 6), 0xfde047, 0xfacc15, 1.6, sx * 0.05, 0.318, 0.062, 0, 0, 0, 1, 0.7, 0.55);
+      part(box(0.044, 0.012, 0.024), M(0xfbbf24, 0.3, 0.7), sx * 0.052, 0.342, 0.06, 0, 0, sx * 0.38);
+    }
+    part(cyl(0.046, 0.052, 0.06, 14), M(0x6d28d9, 0.4, 0.35), 0, 0.425, 0, 0, 0, 0, 1, 1, 0.62);
+    part(cyl(0.058, 0.04, 0.07, 14), M(0x8b5cf6, 0.35, 0.3), 0, 0.48, 0, 0, 0, 0, 1.15, 1, 0.62);
+    part(new THREE.CylinderGeometry(0.072, 0.036, 0.07, 16, 1, true),
+      std({ color: 0x1f2937, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }),
+      0, 0.54, 0.008, 0, 0, 0, 1.1, 1, 0.6);
+    glowPart(cyl(0.032, 0.032, 0.02, 12), 0xa855f7, 0x8b5cf6, 1.2, 0, 0.514, 0.008);
+    glowPart(new THREE.TorusGeometry(0.072, 0.011, 8, 24), 0xc084fc, 0xa855f7, 1.3, 0, 0.573, 0.008, Math.PI / 2, 0, 0, 1.1, 0.6, 1);
+    for (const sx of [-1, 1]) {
+      part(new THREE.ConeGeometry(0.013, 0.075, 8), chrome, sx * 0.045, 0.544, 0.052, 2.55, 0, 0);
+    }
+    nozzlePos = [0, 0.585, 0.008];
+    suctionColor = 0xc084fc; suctionRadius = 0.085; suctionLength = 0.25;
   } else if (id === 'sluiceRake') {
-    // Rake with long CLAW teeth (round 2, the priority fix): every
-    // tine is the same length, drops well below the bar in the plane
-    // of the tool so it reads from the gameplay angle, then curves
-    // down and back toward the sand (-z) like a digging fork — never
-    // a horizontal comb sticking out sideways.
-    handle(wood, 0.52, -0.12, 0.026, -0.01);
-    ferrule(0.16);
-    part(box(0.36, 0.05, 0.05), M(0x65a30d, 0.5), 0, 0.4, 0);
-    part(box(0.36, 0.018, 0.056), M(0x3f6212, 0.5), 0, 0.375, 0);
-    for (let i = 0; i < 7; i++) {
-      const tx = -0.15 + i * 0.05;
-      // root at the bar -> straight drop -> claw bend down/back -> tip
-      strut([tx, 0.4, 0], [tx, 0.27, -0.015], 0.0115, steel);
-      strut([tx, 0.27, -0.015], [tx, 0.185, -0.075], 0.0095, steel);
-      part(new THREE.ConeGeometry(0.0095, 0.055, 6), steel,
-        tx, 0.165, -0.095, -2.5);
+    // Sluice Storm: twin sight-tube tanks strapped either side of a
+    // glowing violet core, ribbed hoses merging in a chrome Y coupling
+    // and a wide open funnel mouth with a spinning impeller inside.
+    handle(black, 0.16, -0.255, 0.03, -0.01);
+    part(cyl(0.036, 0.042, 0.06, 12), M(0x312e81, 0.5, 0.4), 0, -0.35, -0.01);
+    part(box(0.34, 0.045, 0.1), M(0x4c1d95, 0.45, 0.35), 0, -0.15, 0);
+    part(cyl(0.045, 0.055, 0.05, 12), M(0x4c1d95, 0.45, 0.35), 0, -0.165, 0);
+    tubeTank(0.066, 0.3, -0.082, -0.125, 0, 0x312e81, 0xecac4c);
+    tubeTank(0.066, 0.3, 0.082, -0.125, 0, 0x312e81, 0xecac4c);
+    tankPoint = [0, 0.05, 0.075];
+    for (const sx of [-1, 1]) {
+      part(new THREE.TorusGeometry(0.07, 0.011, 8, 22), M(0x4c1d95, 0.4, 0.45), sx * 0.082, 0.04, 0, Math.PI / 2);
     }
-    moundPos = [0, 0.45, 0.03]; moundBase = [2.1, 0.65, 0.45];
+    glowPart(box(0.026, 0.22, 0.036), 0xc4b5fd, 0x8b5cf6, 1.25, 0, 0.02, 0.015);
+    part(box(0.34, 0.055, 0.1), M(0x5b21b6, 0.45, 0.35), 0, 0.2, 0);
+    part(cyl(0.048, 0.06, 0.07, 16), chrome, 0, 0.3, 0.015);
+    for (const sx of [-1, 1]) {
+      hose([[sx * 0.08, 0.235, 0], [sx * 0.108, 0.27, 0.02], [sx * 0.062, 0.305, 0.028], [sx * 0.022, 0.298, 0.02]],
+        0.024, M(0x1f2937, 0.6, 0.25), M(0x4c1d95, 0.5, 0.4));
+    }
+    const funnelMat = std({ color: 0x4c1d95, roughness: 0.45, metalness: 0.35, side: THREE.DoubleSide });
+    part(new THREE.CylinderGeometry(0.112, 0.05, 0.11, 20, 1, true), funnelMat, 0, 0.395, 0.015, 0, 0, 0, 1.35, 1, 0.62);
+    glowPart(cyl(0.05, 0.04, 0.02, 14), 0xc4b5fd, 0x8b5cf6, 1.2, 0, 0.352, 0.015);
+    glowPart(new THREE.TorusGeometry(0.084, 0.011, 8, 26), 0xc084fc, 0xa855f7, 1.3, 0, 0.402, 0.015, Math.PI / 2, 0, 0, 1.35, 0.62, 1);
+    part(new THREE.TorusGeometry(0.114, 0.015, 8, 30), M(0x8b5cf6, 0.35, 0.45), 0, 0.452, 0.015, Math.PI / 2, 0, 0, 1.35, 0.62, 1);
+    addSpinner(0, 0.425, 0.045, Math.PI / 2, 0, 0, 8, grp => {
+      sm(grp, new THREE.TorusGeometry(0.056, 0.006, 6, 20), M(0x4c1d95, 0.4, 0.45), 0, 0, 0, Math.PI / 2, 0, 0);
+      for (let i = 0; i < 5; i++) {
+        const a = i * Math.PI * 2 / 5;
+        sm(grp, box(0.052, 0.008, 0.022), chrome, Math.cos(a) * 0.03, 0, -Math.sin(a) * 0.03, 0.3, a, 0);
+      }
+    });
+    nozzlePos = [0, 0.465, 0.018];
+    suctionColor = 0xc084fc; suctionRadius = 0.095; suctionLength = 0.26;
   } else if (id === 'crustBreaker') {
-    // wide rust blade with wedge teeth for cracking salt crust
-    handle(black, 0.46, -0.1, 0.03);
-    part(cyl(0.04, 0.04, 0.13, 10), M(0x9a3412, 0.6), 0, -0.31, 0);
-    ferrule(0.15);
-    blade([[-0.15, 0.2], [0.15, 0.2], [0.14, 0.42], [-0.14, 0.42]],
-      M(0xb45309, 0.6, 0.35), 0.02, 0);
-    for (let i = 0; i < 5; i++) {
-      part(new THREE.ConeGeometry(0.028, 0.11, 4), darkSteel,
-        -0.12 + i * 0.06, 0.47, 0.01, 0, Math.PI / 4, 0, 1, 1, 0.5);
+    // Salt Shredder: orange drum vac with glass window, flanking glow
+    // slots, a dark gearbox carrying two counter-rotating steel gears
+    // and a flared shredder throat bristling with salt-crystal teeth.
+    part(new THREE.SphereGeometry(0.038, 10, 8), M(0x9a3412, 0.5, 0.4), 0, -0.335, -0.01, 0, 0, 0, 1, 0.8, 0.8);
+    part(cyl(0.03, 0.036, 0.16, 12), black, 0, -0.25, -0.01, 0, 0, 0, 1, 1, 0.8);
+    part(cyl(0.045, 0.055, 0.06, 14), M(0x7c2d12, 0.5, 0.4), 0, -0.165, 0);
+    part(cyl(0.11, 0.12, 0.24, 22), M(0xf97316, 0.42, 0.3), 0, -0.02, 0);
+    part(cyl(0.126, 0.126, 0.045, 22), M(0x7c2d12, 0.55, 0.35), 0, -0.135, 0);
+    part(cyl(0.124, 0.124, 0.045, 22), M(0x7c2d12, 0.55, 0.35), 0, 0.088, 0);
+    windowTank(0.085, 0.15, 0, -0.095, 0.112, 0xecac4c, 0x7c2d12);
+    for (const sx of [-1, 1]) {
+      glowPart(box(0.012, 0.1, 0.02), 0xfdba74, 0xf97316, 1.3, sx * 0.08, -0.02, 0.081, 0, sx * 0.35, 0);
     }
-    part(box(0.3, 0.035, 0.03), M(0x7c2d12, 0.6), 0, 0.22, 0.015);
-    moundPos = [0, 0.34, 0.04]; moundBase = [2.1, 1.0, 0.55];
+    part(box(0.155, 0.105, 0.06), M(0x3f3f46, 0.55, 0.5), 0, 0.13, 0.058);
+    addSpinner(-0.047, 0.132, 0.094, Math.PI / 2, 0, 0, 5, grp => gear(grp, 0.036, 8, M(0x94a3b8, 0.35, 0.7), M(0x334155, 0.5, 0.5)));
+    addSpinner(0.047, 0.132, 0.094, Math.PI / 2, 0, 0, -5, grp => gear(grp, 0.036, 8, M(0xcbd5e1, 0.35, 0.65), M(0x334155, 0.5, 0.5)));
+    part(cyl(0.108, 0.078, 0.11, 18), M(0x27272a, 0.6, 0.45), 0, 0.165, 0.01, 0, 0, 0, 1.1, 1, 0.72);
+    part(new THREE.TorusGeometry(0.1, 0.012, 8, 24), M(0xf97316, 0.45, 0.3), 0, 0.185, 0.01, Math.PI / 2, 0, 0, 1.1, 0.72, 1);
+    part(new THREE.TorusGeometry(0.11, 0.012, 8, 26), chrome, 0, 0.221, 0.01, Math.PI / 2, 0, 0, 1.1, 0.72, 1);
+    glowPart(cyl(0.084, 0.06, 0.012, 16), 0xfdba74, 0xf97316, 1.1, 0, 0.206, 0.01, 0, 0, 0, 1.1, 1, 0.72);
+    for (const [yy, zz, xs] of [[0.245, 0.012, [-0.075, -0.025, 0.025, 0.075]], [0.262, -0.008, [-0.05, 0, 0.05]]]) {
+      for (const tx of xs) part(new THREE.ConeGeometry(0.017, 0.07, 5), whiteMat, tx, yy, zz, 0, tx * 4, 0);
+    }
+    nozzlePos = [0, 0.302, 0.01];
+    suctionColor = 0xc084fc; suctionRadius = 0.1; suctionLength = 0.24;
   } else if (id === 'beltScoop') {
-    // deep wide bowl with a black conveyor belt band and side rollers
-    handle(darkSteel, 0.4, -0.14, 0.03);
-    dGrip(black, -0.37);
-    part(cyl(0.03, 0.045, 0.22, 10), darkSteel, 0, 0.16, 0); // neck to bowl
-    const shellMat = std({ color: 0x0ea5e9, roughness: 0.4, metalness: 0.4,
-      side: THREE.DoubleSide });
-    part(new THREE.SphereGeometry(0.15, 20, 12, 0, Math.PI * 2,
-      Math.PI * 0.5, Math.PI * 0.5), shellMat, 0, 0.36, 0, Math.PI / 2, 0, 0, 1.35, 0.75, 1.1);
-    part(new THREE.SphereGeometry(0.15 * 0.94, 20, 12, 0, Math.PI * 2,
-      Math.PI * 0.5, Math.PI * 0.5),
-      std({ color: 0x075985, roughness: 0.95, metalness: 0,
-        side: THREE.BackSide }), 0, 0.36, 0.003, Math.PI / 2, 0, 0, 1.35, 0.75, 1.1);
-    part(new THREE.TorusGeometry(0.15, 0.014, 8, 30), black,
-      0, 0.36, 0, 0, 0, 0, 1.35, 1.1, 1);
+    // Mirage Maelstrom: twin sky-blue sight-tube tanks clamped around a
+    // glowing vortex core, a translucent funnel and three orbiting
+    // comet rings swirling above a central fan.
+    handle(black, 0.16, -0.25, 0.03, -0.01);
+    part(new THREE.SphereGeometry(0.036, 10, 8), M(0x0c4a6e, 0.5, 0.4), 0, -0.345, -0.01, 0, 0, 0, 1, 0.8, 0.8);
+    part(box(0.3, 0.045, 0.1), M(0x0369a1, 0.45, 0.35), 0, -0.145, 0);
+    part(cyl(0.045, 0.055, 0.05, 12), M(0x0369a1, 0.45, 0.35), 0, -0.16, 0);
+    tubeTank(0.06, 0.31, -0.115, -0.13, 0, 0x0c4a6e, 0xecac4c);
+    tubeTank(0.06, 0.31, 0.115, -0.13, 0, 0x0c4a6e, 0xecac4c);
+    tankPoint = [0, 0.07, 0.07];
     for (const sx of [-1, 1]) {
-      part(cyl(0.035, 0.035, 0.03, 12), M(0xf43f5e, 0.5), sx * 0.21, 0.3, 0, 0, 0, Math.PI / 2);
+      part(new THREE.TorusGeometry(0.064, 0.01, 8, 20), M(0x38bdf8, 0.4, 0.5), sx * 0.115, 0.03, 0, Math.PI / 2);
     }
-    moundPos = [0, 0.36, 0.02]; moundBase = [2.2, 1.5, 0.6];
+    part(box(0.31, 0.045, 0.1), M(0x0369a1, 0.45, 0.35), 0, 0.185, 0);
+    glowPart(cyl(0.03, 0.04, 0.28, 12), 0x67e8f9, 0x22d3ee, 1.3, 0, 0.06, 0);
+    glowPart(cyl(0.014, 0.02, 0.26, 10), 0xe0f2fe, 0x67e8f9, 1.6, 0, 0.06, 0);
+    part(new THREE.TorusGeometry(0.064, 0.01, 8, 22), darkSteel, 0, 0.222, 0, Math.PI / 2);
+    addSpinner(0, 0.228, 0, 0, 0, 0, 9, grp => fanBlades(grp, 0.058, 8, chrome, darkSteel, 0.022));
+    const funnelMat = std({ color: 0x38bdf8, roughness: 0.2, metalness: 0.1,
+      transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+    part(new THREE.CylinderGeometry(0.105, 0.05, 0.2, 22, 1, true), funnelMat, 0, 0.34, 0);
+    glowPart(new THREE.TorusGeometry(0.105, 0.008, 8, 28), 0x67e8f9, 0x22d3ee, 1.25, 0, 0.44, 0, Math.PI / 2);
+    const beadMat = std({ color: 0xe0f2fe, emissive: 0x67e8f9, emissiveIntensity: 1.5, roughness: 0.3 });
+    glows.push({ mat: beadMat, base: 1.5 });
+    const swirlRing = (y, r, speed, mat, beadA) => {
+      addSpinner(0, y, 0, 0, 0, 0, speed, grp => {
+        sm(grp, new THREE.TorusGeometry(r, 0.006, 6, 26), mat, 0, 0, 0, Math.PI / 2);
+        sm(grp, new THREE.SphereGeometry(0.014, 8, 6), beadMat, Math.cos(beadA) * r, 0, -Math.sin(beadA) * r);
+      });
+    };
+    swirlRing(0.28, 0.064, 5.5, M(0x7dd3fc, 0.3, 0.45), 0);
+    swirlRing(0.335, 0.082, -4.2, M(0x38bdf8, 0.3, 0.45), 0.9);
+    swirlRing(0.395, 0.099, 3.4, M(0xbae6fd, 0.3, 0.45), 2);
+    nozzlePos = [0, 0.45, 0];
+    suctionColor = 0x67e8f9; suctionRadius = 0.105; suctionLength = 0.26;
   } else if (id === 'shardHook') {
-    // long amber hook for working glass slots from the rim
-    handle(wood, 0.6, -0.1, 0.024);
-    part(cyl(0.034, 0.034, 0.12, 10), M(0xb8792a, 0.5), 0, -0.36, 0);
-    ferrule(0.23);
-    part(new THREE.TorusGeometry(0.11, 0.02, 10, 24, Math.PI * 1.25),
-      M(0xd97706, 0.35, 0.6), 0.02, 0.42, 0, 0, 0, -0.4);
-    part(new THREE.ConeGeometry(0.02, 0.1, 8), steel, -0.1, 0.36, 0, 0, 0, 2.2);
-    blade([[0.06, 0.26], [0.15, 0.3], [0.13, 0.44], [0.05, 0.4]],
-      M(0xf59e0b, 0.4, 0.5), 0.014, 0);
-    moundPos = [0.02, 0.42, 0.03]; moundBase = [1.0, 1.4, 0.6];
+    // Glass Phantom: translucent hexagonal ice crystal filled with a
+    // sand core, floating halo ring with three orbiting glass shards,
+    // side crystal fins and a faceted nozzle with a glowing tip.
+    part(cyl(0.026, 0.032, 0.26, 8), M(0xcbd5e1, 0.35, 0.35), 0, -0.23, 0, 0, 0, 0, 1, 1, 0.8);
+    part(new THREE.TorusGeometry(0.032, 0.008, 6, 14), M(0x7dd3fc, 0.3, 0.45), 0, -0.31, 0, Math.PI / 2, 0, 0, 1, 0.8, 1);
+    glowPart(new THREE.OctahedronGeometry(0.032, 0), 0x7dd3fc, 0x38bdf8, 1.3, 0, -0.36, 0, 0, 0, 0, 0.8, 1, 0.8);
+    const bodyPts = [[0.034, -0.12], [0.088, -0.04], [0.112, 0.06], [0.092, 0.17], [0.046, 0.26]]
+      .map(p => new THREE.Vector2(p[0], p[1]));
+    const bodyMat = std({ color: 0x7dd3fc, roughness: 0.15, metalness: 0.25,
+      transparent: true, opacity: 0.55, flatShading: true, side: THREE.DoubleSide, depthWrite: false });
+    part(new THREE.LatheGeometry(bodyPts, 6), bodyMat, 0, 0.02, 0);
+    const coreGeo = cyl(0.032, 0.062, 0.25, 6);
+    coreGeo.translate(0, 0.125, 0);
+    const coreFill = new THREE.Mesh(coreGeo, sandFillMat(0xecac4c));
+    coreFill.position.set(0, -0.075, 0);
+    g.add(coreFill);
+    tankFills.push({ mesh: coreFill });
+    const haloMat = std({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 1.4, roughness: 0.3, metalness: 0.2 });
+    part(new THREE.TorusGeometry(0.14, 0.008, 8, 32), haloMat, 0, 0.29, 0, Math.PI / 2);
+    glows.push({ mat: haloMat, base: 1.4 });
+    const shardMat = std({ color: 0xbae6fd, roughness: 0.1, metalness: 0.3, emissive: 0x38bdf8,
+      emissiveIntensity: 0.5, flatShading: true, transparent: true, opacity: 0.85 });
+    glows.push({ mat: shardMat, base: 0.5 });
+    addSpinner(0, 0.29, 0, 0, 0, 0, 2.6, grp => {
+      for (let i = 0; i < 3; i++) {
+        const a = i * Math.PI * 2 / 3;
+        const shard = sm(grp, new THREE.OctahedronGeometry(0.03, 0), shardMat,
+          Math.cos(a) * 0.14, (i - 1) * 0.025, -Math.sin(a) * 0.14);
+        shard.scale.set(0.65, 1.25, 0.65);
+        shard.rotation.z = a + 0.4;
+      }
+    });
+    const crystalMat = std({ color: 0xbae6fd, roughness: 0.16, metalness: 0.35, flatShading: true });
+    const crystalLight = std({ color: 0xe0f2fe, roughness: 0.14, metalness: 0.4, flatShading: true });
+    for (const sx of [-1, 1]) {
+      part(new THREE.ConeGeometry(0.026, 0.11, 5), crystalLight, sx * 0.105, 0.235, 0, 0, 0, sx * -0.55);
+    }
+    part(cyl(0.042, 0.05, 0.06, 6), crystalLight, 0, 0.3, 0);
+    part(cyl(0.036, 0.052, 0.16, 6), crystalMat, 0, 0.42, 0);
+    part(cyl(0.07, 0.036, 0.075, 6), crystalLight, 0, 0.535, 0, 0, 0, 0, 1, 1, 0.75);
+    glowPart(new THREE.TorusGeometry(0.066, 0.008, 8, 24), 0xffffff, 0x7dd3fc, 1.5, 0, 0.568, 0, Math.PI / 2, 0, 0, 1, 0.75, 1);
+    nozzlePos = [0, 0.582, 0];
+    suctionColor = 0x7dd3fc; suctionRadius = 0.08; suctionLength = 0.25;
+    tankPoint = [0, 0.07, 0];
   } else if (id === 'kilnScoop') {
-    // SQUARE kiln mouth (round 2): a rectangular iron hopper with a
-    // copper frame and kiln glow inside — a different SHAPE from the
-    // Belt Scoop's deep round bowl, not just a different colour, so
-    // the two read apart even with the colour stripped away.
-    handle(black, 0.42, -0.14, 0.032, -0.03);
-    dGrip(M(0x7c2d12, 0.55), -0.37);
-    socket(darkSteel, 0.1, 0.048); // shaft ends in the socket
-    // angled neck into the hopper back (belt scoop's neck is straight)
-    strut([0, 0.12, -0.03], [0, 0.26, -0.075], 0.034, darkSteel);
-    const iron = M(0x3f3f46, 0.5, 0.7), ironDark = M(0x27272a, 0.6, 0.6);
-    // hopper: back plate + four straight walls = rectangular mouth
-    part(box(0.27, 0.35, 0.02), ironDark, 0, 0.38, -0.075);
-    for (const sx of [-1, 1]) {
-      part(box(0.024, 0.35, 0.15), iron, sx * 0.135, 0.38, 0);
+    // Solar Pharaoh: obsidian octagonal canister with gold and lapis
+    // collars, a sand-filled gold window, spread gilded wings behind,
+    // a glowing sun held in a spinning armillary cage and a lotus-petal
+    // funnel mouth with a glowing rim.
+    const obsidian = std({ color: 0x1c1917, roughness: 0.35, metalness: 0.45, flatShading: true });
+    const gold = M(0xfbbf24, 0.3, 0.8), goldLight = M(0xfde68a, 0.25, 0.75);
+    const lapis = M(0x1d4ed8, 0.3, 0.35);
+    part(cyl(0.03, 0.036, 0.2, 10), M(0x1c1917, 0.6, 0.2), 0, -0.215, 0, 0, 0, 0, 1, 1, 0.8);
+    part(new THREE.SphereGeometry(0.038, 10, 8), gold, 0, -0.33, 0, 0, 0, 0, 1, 0.8, 0.8);
+    part(new THREE.TorusGeometry(0.04, 0.009, 6, 16), gold, 0, -0.285, 0, Math.PI / 2, 0, 0, 1, 0.8, 1);
+    part(cyl(0.098, 0.104, 0.28, 8), obsidian, 0, 0.02, 0, 0, Math.PI / 8, 0);
+    part(cyl(0.11, 0.108, 0.05, 8), gold, 0, -0.115, 0, 0, Math.PI / 8, 0);
+    part(cyl(0.107, 0.107, 0.026, 20), lapis, 0, -0.085, 0);
+    part(cyl(0.104, 0.1, 0.05, 8), gold, 0, 0.165, 0, 0, Math.PI / 8, 0);
+    part(cyl(0.106, 0.106, 0.026, 20), lapis, 0, 0.14, 0);
+    windowTank(0.08, 0.14, 0, -0.03, 0.098, 0xf5c542, 0xb45309);
+    function wingShape(sgn) {
+      const sh = new THREE.Shape();
+      sh.moveTo(sgn * 0.05, 0.1);
+      sh.quadraticCurveTo(sgn * 0.13, 0.24, sgn * 0.28, 0.3);
+      sh.quadraticCurveTo(sgn * 0.22, 0.17, sgn * 0.24, 0.06);
+      sh.quadraticCurveTo(sgn * 0.17, 0.08, sgn * 0.15, -0.02);
+      sh.quadraticCurveTo(sgn * 0.11, 0.04, sgn * 0.06, 0);
+      sh.closePath();
+      return sh;
     }
-    part(box(0.29, 0.024, 0.15), iron, 0, 0.545, 0); // top wall
-    part(box(0.29, 0.024, 0.15), iron, 0, 0.215, 0); // floor wall
-    // kiln glow on the inside back, framed by the square mouth
-    part(box(0.21, 0.27, 0.012),
-      std({ color: 0xff6a00, emissive: 0xcc4400, emissiveIntensity: 0.55,
-        roughness: 0.9 }), 0, 0.38, -0.06);
-    // copper frame around the mouth + corner rivets
-    const copper = M(0xb87333, 0.35, 0.85);
-    for (const sx of [-1, 1]) {
-      part(box(0.032, 0.37, 0.03), copper, sx * 0.14, 0.38, 0.075);
+    for (const sgn of [-1, 1]) {
+      part(new THREE.ExtrudeGeometry(wingShape(sgn), { depth: 0.022, bevelEnabled: false }), gold, 0, 0.04, -0.124);
+      part(new THREE.ExtrudeGeometry(wingShape(sgn), { depth: 0.012, bevelEnabled: false }), goldLight, 0, 0.045, -0.1);
     }
-    part(box(0.31, 0.032, 0.03), copper, 0, 0.555, 0.075);
-    part(box(0.31, 0.032, 0.03), copper, 0, 0.205, 0.075);
-    for (const sx of [-1, 1]) for (const sy of [0.23, 0.53]) {
-      part(new THREE.SphereGeometry(0.013, 8, 6), copper,
-        sx * 0.14, sy, 0.092);
+    part(cyl(0.045, 0.062, 0.08, 10), M(0xb45309, 0.35, 0.7), 0, 0.215, 0);
+    part(cyl(0.07, 0.04, 0.05, 12), gold, 0, 0.28, 0);
+    glowPart(new THREE.SphereGeometry(0.062, 18, 12), 0xffe066, 0xf59e0b, 1.5, 0, 0.34, 0.01);
+    addSpinner(0, 0.34, 0.01, 0, 0, 0, 2.8, grp => {
+      sm(grp, new THREE.TorusGeometry(0.088, 0.006, 6, 26), gold, 0, 0, 0, 0.5, 0, 0);
+      sm(grp, new THREE.TorusGeometry(0.088, 0.006, 6, 26), goldLight, 0, 0, 0, -0.6, 0, Math.PI / 2);
+      sm(grp, new THREE.TorusGeometry(0.092, 0.005, 6, 26), M(0xb45309, 0.35, 0.7), 0, 0, 0, Math.PI / 2, 0, 0);
+    });
+    const goldDS = std({ color: 0xfbbf24, roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide });
+    part(cyl(0.046, 0.05, 0.02, 12), M(0x1c1917, 0.5, 0.4), 0, 0.425, 0.005);
+    part(new THREE.CylinderGeometry(0.094, 0.044, 0.13, 16, 1, true), goldDS, 0, 0.49, 0.005);
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + Math.PI / 8;
+      part(new THREE.ConeGeometry(0.024, 0.08, 6), goldLight,
+        Math.cos(a) * 0.098, 0.565, 0.005 + Math.sin(a) * 0.098,
+        Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5, 1, 1, 0.7);
     }
-    moundPos = [0, 0.38, 0.03]; moundBase = [1.85, 1.95, 0.6];
+    part(cyl(0.066, 0.07, 0.016, 16), M(0x1c1917, 0.55, 0.4), 0, 0.55, 0.005);
+    glowPart(new THREE.TorusGeometry(0.082, 0.008, 8, 28), 0xffe066, 0xfbbf24, 1.4, 0, 0.56, 0.005, Math.PI / 2);
+    nozzlePos = [0, 0.606, 0.005];
+    suctionColor = 0xffc94d; suctionRadius = 0.09; suctionLength = 0.25;
   } else { // unknown id: plain shovel silhouette, never crash the boot
     handle(wood, 0.52, -0.04, 0.027);
     ferrule(0.24);
@@ -969,8 +1625,27 @@ function buildToolModel(id) {
   const len = Math.max(0.01, bbox.max.y - bbox.min.y);
   const s = (TOOL_LENGTH[id] || 0.85) / len;
   g.scale.setScalar(s);
-  return { group: g,
-    moundPos: moundPos.map(v => v * s),
+  // Vacuum rig anchors are parented pre-scale so they follow the model:
+  // the nozzle tip drives the suction cone/pour stream, the tank window
+  // is the catch-stream target.
+  const def = (typeof TOOLS !== 'undefined' && TOOLS[id]) || {};
+  const kind = def.kind || 'dig';
+  let nozzle = null, tank = null, suction = null;
+  if (kind === 'vacuum') {
+    nozzle = new THREE.Object3D();
+    nozzle.position.set(nozzlePos ? nozzlePos[0] : 0,
+      nozzlePos ? nozzlePos[1] : 0.5, nozzlePos ? nozzlePos[2] : 0);
+    g.add(nozzle);
+    tank = new THREE.Object3D();
+    const tp = tankPoint || nozzlePos || [0, 0.2, 0];
+    tank.position.set(tp[0], tp[1], tp[2]);
+    g.add(tank);
+    suction = makeSuction(suctionColor, suctionRadius, suctionLength);
+    suction.group.position.copy(nozzle.position);
+    g.add(suction.group);
+  }
+  return { group: g, kind, tankFills, spinners, glows, suction, nozzle, tank,
+    suctionColor, moundPos: moundPos.map(v => v * s),
     moundBase: moundBase.map(v => v * s) };
 }
 
@@ -1000,14 +1675,19 @@ function miniTool(id) {
   const g = new THREE.Group();
   built.group.position.y = 0.42;
   g.add(built.group);
-  // single-mesh heap on the shelf (draw calls: seven full mounds
-  // would cost 35 calls for a background prop)
-  const heap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
-    std({ color: 0xe8b977, roughness: 0.95 }));
-  heap.position.set(built.moundPos[0], built.moundPos[1] + 0.42, built.moundPos[2]);
-  heap.scale.set(built.moundBase[0] * 0.95, built.moundBase[1] * 0.8,
-    built.moundBase[2] * 0.95);
-  g.add(heap);
+  if (built.kind === 'vacuum') {
+    setToolFill(built, 0.7);
+    for (const sp of built.spinners) sp.o.rotation.y = 0.6;
+  } else {
+    // single-mesh heap on the shelf (draw calls: seven full mounds
+    // would cost 35 calls for a background prop)
+    const heap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
+      std({ color: 0xe8b977, roughness: 0.95 }));
+    heap.position.set(built.moundPos[0], built.moundPos[1] + 0.42, built.moundPos[2]);
+    heap.scale.set(built.moundBase[0] * 0.95, built.moundBase[1] * 0.8,
+      built.moundBase[2] * 0.95);
+    g.add(heap);
+  }
   g.rotation.y = -0.3;
   return g;
 }
@@ -1110,14 +1790,16 @@ function makeTerminal() {
   // B8: core tools on the shelves as their real models
   // (same builder as the hand tool), heaped with sand, sized to the
   // 0.6 m shelf gap; bags share the top shelf.
-  [['spoon', -1.3, 1.59], ['trowel', -0.65, 1.59], ['shovel', 0, 1.59],
-   ['wideScoop', 0.65, 1.59]
-  ].forEach(([tid, tx, ty]) => {
+  [['spoon', -1.3, 1.59, 0.68], ['shovel', -0.65, 1.59, 0.68],
+   ['goldenSpoon', 0, 1.59, 0.68], ['kilnScoop', 0.65, 1.59, 0.6]
+  ].forEach(([tid, tx, ty, ts]) => {
     const m = miniTool(tid);
-    m.scale.setScalar(0.68); m.position.set(tx, ty, -0.72); g.add(m);
+    m.scale.setScalar(ts); m.position.set(tx, ty, -0.72); g.add(m);
   });
-  const bagS = miniBag(0.55); bagS.position.set(-0.65, 2.19, -0.72); g.add(bagS);
-  const bagL = miniBag(0.62); bagL.position.set(0.1, 2.19, -0.72); g.add(bagL);
+  const bagS = miniBag(0.55); bagS.position.set(-1.25, 2.19, -0.72); g.add(bagS);
+  const bagL = miniBag(0.62); bagL.position.set(-0.72, 2.19, -0.72); g.add(bagL);
+  const shelfExc = miniTool('excavator');
+  shelfExc.scale.setScalar(0.62); shelfExc.position.set(0.05, 2.19, -0.72); g.add(shelfExc);
   const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
   crate.position.set(1.25, 1.87, -0.72); crate.castShadow = true; g.add(crate);
   // canopy: striped, front edge below the sign so it never hides it
@@ -3209,29 +3891,27 @@ function initScene() {
    bowl opens up-camera with its long axis on the handle, and the sand
    heap is sized to each tool. Scale from TOOLS[].modelScale. */
 function buildHandTool() {
-  if (handTool) { camera.remove(handTool); }
+  if (handTool) { camera.remove(handTool); disposeObject(handTool); }
   handTool = new THREE.Group();
   const tool = (typeof TOOLS !== 'undefined' && TOOLS[state.tool]) || null;
   // B8: distinct model per tool id (buildToolModel above); the heap
   // sits in that tool's bowl/blade and grows with the load (driven
   // from animate() in core.js via baseScale).
   const built = buildToolModel(state.tool);
-  // B8 review pose (coordinator fix 7): the tool is tilted DOWN toward
-  // the sand as if digging — head forward-down-left, grip exiting the
-  // right side, nothing crossing the centre crosshair — while the
-  // working face stays readable from the gameplay angle. core.js owns
-  // handTool's own transform every frame, so the pose lives on this
-  // inner wrapper (model + heap together). Bowl tools keep their
-  // opening tipped up toward the camera so the hollow reads; blade
-  // tools roll further forward so the face looks up at the player
-  // with the tip down in the sand.
+  // Held-tool pose: the head sits up-left near the crosshair, the grip
+  // runs down-right and exits the bottom-right corner, nothing crossing
+  // the centre crosshair, while the working face stays readable from
+  // the gameplay angle. core.js owns handTool's own transform every
+  // frame, so the pose lives on this inner wrapper (model + heap
+  // together). Bowl tools keep their opening tipped toward the camera
+  // so the hollow reads; blade tools roll their face up at the player.
   const pose = new THREE.Group();
-  const bowlTool = ['spoon', 'goldenSpoon', 'beltScoop', 'kilnScoop']
-    .includes(state.tool);
-  // Desired orientation in CAMERA space, built as a basis so both
-  // halves of fix 7 hold at once: model +y (grip->head) points
-  // down-left-forward into the sand, model +z (working face / bowl
-  // opening) turns up toward the camera so the face stays readable.
+  const bowlTool = state.tool === 'spoon' || built.kind === 'vacuum';
+  // Desired orientation in CAMERA space, built as a basis: model +y
+  // (grip->head) starts down-left-forward, model +z (working face /
+  // bowl opening) turns up toward the camera, then the whole basis is
+  // rolled clockwise about the view axis by 55 deg so the head points
+  // up-left toward the crosshair and the grip exits bottom-right.
   // core.js overwrites handTool with its nominal rotation (+ dip /
   // swing / pour animation) every frame, so pre-cancel the nominal
   // part here; the animation still rides on top.
@@ -3246,26 +3926,41 @@ function buildHandTool() {
   const side = new THREE.Vector3().crossVectors(axis, face);
   const desired = new THREE.Quaternion().setFromRotationMatrix(
     new THREE.Matrix4().makeBasis(side, axis, face));
+  desired.premultiply(new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 0, 1), -55 * Math.PI / 180));
   const nominal = new THREE.Quaternion().setFromEuler(new THREE.Euler(
     0.40 - over0 * 0.10, 0, -0.28 + over0 * 0.18));
-  pose.quaternion.copy(nominal.invert().multiply(desired));
-  // Shift right/down so the grip exits the right side and the head
-  // stays right of / below the centre crosshair; small tools get a
+  const nominalInv = nominal.clone().invert();
+  pose.quaternion.copy(nominalInv.clone().multiply(desired));
+  // Shift so the head stays just right of / below the centre crosshair
+  // while the grip exits the bottom-right corner; small tools get a
   // pose scale-up (effective length stays well under 0.9 m).
   const poseScale = state.tool === 'spoon' ? 1.32
-    : state.tool === 'goldenSpoon' ? 1.16
+    : state.tool === 'goldenSpoon' ? 1.1
     : state.tool === 'trowel' ? 1.2 : 1.0;
   pose.scale.setScalar(poseScale);
-  // up/left enough that the head clears the HUD and the scenery at
-  // the right edge, while the grip still exits the right side
-  pose.position.set(-0.02, 0.18, 0.02);
+  // Camera-space framing nudge (converted through the nominal rig
+  // transform, which core.js re-applies every frame): slightly right
+  // and down from the original spot so the rotated tool reads like the
+  // reference screenshots on every catalog scale.
+  const framing = new THREE.Vector3(0.04, -0.20, 0)
+    .applyQuaternion(nominalInv).multiplyScalar(1 / toolScale0);
+  pose.position.set(-0.02 + framing.x, 0.18 + framing.y, 0.02 + framing.z);
   pose.add(built.group);
-  sandMound = makeSandMound();
-  // heap sits IN the bowl/blade, never burying the working face
-  sandMound.userData.baseScale = built.moundBase.map(v => v * 0.62);
-  sandMound.position.set(built.moundPos[0], built.moundPos[1], built.moundPos[2]);
-  sandMound.visible = false;
-  pose.add(sandMound);
+  if (built.kind === 'vacuum') {
+    // vacuums show their load in the tank window, no sand heap
+    sandMound = null;
+    toolRig = { kind: 'vacuum', built, fillShown: 0, suctionVis: 0 };
+    setToolFill(built, 0);
+  } else {
+    sandMound = makeSandMound();
+    // heap sits IN the bowl/blade, never burying the working face
+    sandMound.userData.baseScale = built.moundBase.map(v => v * 0.62);
+    sandMound.position.set(built.moundPos[0], built.moundPos[1], built.moundPos[2]);
+    sandMound.visible = false;
+    pose.add(sandMound);
+    toolRig = { kind: 'dig', built };
+  }
   handTool.add(pose);
   // Same B3 framing as animate() in core.js (which overwrites this every
   // frame): bigger tools sit farther back, higher, a touch left and

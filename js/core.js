@@ -927,9 +927,38 @@ function scoopEvent(hit) {
     if (sandType.id === 'wadi' || sandType.id === 'bittern') { lastDigVariantAt = nowMs; sfx.digWet(); }
     else if (sandType.hardness >= 1.2) { lastDigVariantAt = nowMs; sfx.digRocky(); }
   }
-  spawnParticles(hit, 12, TOOLS[state.tool].radius); // B11 disc
+  const toolDef = TOOLS[state.tool];
+  // vacuums gulp instead of kicking a big dust puff every half kilo
+  spawnParticles(hit, toolDef.kind === 'vacuum' ? 4 : 12, toolDef.radius); // B11 disc
   spawnFloater('+0.5 kg', '');
   swing = 0; // tool swing arc starts
+}
+/* Vacuum presentation (per-frame, called from dig()): while a vacuum pulls
+   sand, grains stream from the dig disc into the nozzle (spawnSuction) and
+   the nozzle delivers them into the tank window (spawnCatch). Dig tools
+   keep the classic scoop puff. */
+let suctionAcc = 0, catchAcc = 0;
+const _suctionTarget = new THREE.Vector3(), _catchTarget = new THREE.Vector3();
+function toolCatchFx(hit, gained, dt) {
+  if (!toolRig || toolRig.kind !== 'vacuum' || !toolRig.built) return;
+  const b = toolRig.built;
+  if (b.nozzle) b.nozzle.getWorldPosition(_suctionTarget);
+  else toolNozzleWorld(_suctionTarget);
+  if (b.tank) b.tank.getWorldPosition(_catchTarget);
+  else _catchTarget.copy(_suctionTarget);
+  const power = Math.min(2, Math.max(0.6, TOOLS[state.tool].rate / 7.5));
+  suctionAcc += dt * 26 * power;
+  const ns = Math.floor(suctionAcc);
+  if (ns > 0) {
+    suctionAcc -= ns;
+    if (typeof spawnSuction === 'function') spawnSuction(hit, _suctionTarget, ns, TOOLS[state.tool].radius);
+  }
+  catchAcc += dt * 18 * power;
+  const nc = Math.floor(catchAcc);
+  if (nc > 0) {
+    catchAcc -= nc;
+    if (typeof spawnCatch === 'function') spawnCatch(_suctionTarget, _catchTarget, nc);
+  }
 }
 const digBlockers = []; // box colliders near the current dig hit (reused)
 function digCellBlocked(cx, cz) {
@@ -969,6 +998,7 @@ function dig(dt, hitOpt) {
     toast('Bag full! Sell at the SAND HUB hopper.');
   }
   state.totalRemoved += gained;
+  toolCatchFx(hit, gained, dt);
   scoopAcc += gained;
   while (scoopAcc >= 0.5) { scoopAcc -= 0.5; scoopEvent(hit); }
   field.settle(2, 60000); // slump right away, budget-capped
@@ -1026,19 +1056,25 @@ function sellLoad() {
   if (typeof hubFx !== 'undefined' && hubFx.onSell) hubFx.onSell(kg, cash);
   saveSoon();
 }
+const _sellFrom = new THREE.Vector3();
 function updateSellAnim(dt) {
   if (!sellAnim) return;
   sellAnim.t += dt;
   const p = sellProgress();
-  // sand stream: from in front of the player (the bag) into the funnel mouth
+  // sand stream: from the tool nozzle (vacuums pour out of the nozzle tip)
+  // or from in front of the player (the bag) into the funnel mouth
   const envelope = Math.max(0, Math.min(1, p / 0.12, (1 - p) / 0.12));
   sellAnim.spawnAcc += dt * 120 * envelope;
   const n = Math.floor(sellAnim.spawnAcc);
   if (n > 0) {
     sellAnim.spawnAcc -= n;
     const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
-    const from = new THREE.Vector3(
-      player.pos.x + fx * 0.45, eyeY() - 0.55, player.pos.z + fz * 0.45);
+    const from = _sellFrom;
+    if (toolRig && toolRig.kind === 'vacuum' && toolRig.built && toolRig.built.nozzle) {
+      toolNozzleWorld(from);
+    } else {
+      from.set(player.pos.x + fx * 0.45, eyeY() - 0.55, player.pos.z + fz * 0.45);
+    }
     const to = new THREE.Vector3(
       hopperPos.x + (Math.random() - 0.5) * 0.7, 3.55,
       hopperPos.z + (Math.random() - 0.5) * 0.7);
@@ -1335,7 +1371,12 @@ function animate() {
     if (swing < 1) swing = Math.min(1, swing + dt / 0.45);
     const swingDip = Math.sin(swing * Math.PI);
     const digging = digHeld && hit;
+    const vac = !!(toolRig && toolRig.kind === 'vacuum');
     const dip = digging ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
+    // vacuums hum and rattle while pulling: a fast small vibration on top
+    // of a gentler dip, instead of the dig tools' heavy scooping swing
+    const vib = (vac && digging) ? Math.sin(performance.now() * 0.055) : 0;
+    const dive = vac ? 0.35 : 1;
     const walkBob = player.moving ? Math.sin(player.walkTime) * 0.012 : 0;
     const idle = Math.sin(performance.now() * 0.0016) * 0.004;
     const pourP = sellProgress();
@@ -1353,11 +1394,11 @@ function animate() {
     // than the spoon. The pour also shifts left so its extra tilt does
     // not push the blade out of the right edge.
     const over = Math.max(0, toolScale - 0.78);
-    handTool.position.set(0.34 - over * 0.14 - pour * 0.05,
-      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) + pour * 0.1,
-      -0.72 - over * 0.85 - dip * 0.04 - swingDip * 0.05 - pour * 0.08);
-    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 + swingDip * 0.4 + pour * 0.85,
-      0, -0.28 + over * 0.18 - pour * 0.3);
+    handTool.position.set(0.34 - over * 0.14 - pour * 0.05 + vib * 0.004,
+      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive + pour * 0.1 + vib * 0.003,
+      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05 - pour * 0.08);
+    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4 + pour * 0.85 + vib * 0.012,
+      vib * 0.01, -0.28 + over * 0.18 - pour * 0.3 + vib * 0.008);
     handTool.scale.set(toolScale, toolScale * squash, toolScale);
     if (sandMound) {
       const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
@@ -1367,6 +1408,32 @@ function animate() {
       // it grows with the load and drains with the pour via displayLoadKg
       const b = sandMound.userData.baseScale || [1, 0.45, 1.25];
       sandMound.scale.set(b[0] * ms, b[1] * (0.55 + fill * 0.65), b[2] * ms);
+    }
+    if (vac && toolRig) {
+      // vacuum life: tank fills with the load, rotors spin faster while
+      // digging, emissive accents pulse, and the suction cone fades in
+      const built = toolRig.built;
+      const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
+      toolRig.fillShown += (fill - toolRig.fillShown) * Math.min(1, dt * 7);
+      setToolFill(built, toolRig.fillShown);
+      const spinRate = 0.35 + (digging ? 1.4 : 0);
+      for (const sp of built.spinners) sp.o.rotation.y += dt * sp.s * spinRate;
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.004);
+      for (const gl of built.glows) {
+        gl.mat.emissiveIntensity = gl.base *
+          (0.58 + toolRig.fillShown * 0.7 + pulse * 0.28 + (digging ? 0.5 : 0));
+      }
+      if (built.suction) {
+        toolRig.suctionVis += ((digging ? 1 : 0) - toolRig.suctionVis) * Math.min(1, dt * 12);
+        const sv = toolRig.suctionVis;
+        built.suction.group.visible = sv > 0.02;
+        if (built.suction.group.visible) {
+          const flick = 0.82 + 0.18 * Math.sin(performance.now() * 0.02);
+          built.suction.coneMat.opacity = 0.26 * sv * flick;
+          built.suction.ringMat.opacity = 0.75 * sv;
+          built.suction.ring.scale.setScalar(1 + 0.18 * sv + 0.08 * Math.sin(performance.now() * 0.012));
+        }
+      }
     }
   }
 
@@ -1551,7 +1618,7 @@ async function wipeSaveAndReset() {
   buildHandTool();
   loadNote = '';
   displayedMoney = 0;
-  scoopAcc = 0; swing = 1; shakeT = 0; sellAnim = null;
+  scoopAcc = 0; suctionAcc = 0; catchAcc = 0; swing = 1; shakeT = 0; sellAnim = null;
   stormReset();
   refreshProgress();
   updateHUD();

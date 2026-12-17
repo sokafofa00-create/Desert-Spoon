@@ -1306,7 +1306,8 @@ function makeParticleSystem(color, size, count, tex) {
   const data = Array.from({ length: N }, () => ({
     life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, size: size, alpha: 0.95,
     grow: 0, kind: 0, floorY: 0.03, rot: 0, spin: 0,
-    rollT: 0, rollDur: 0.5, rollSpin: 0, ang: 0, rad: 0, cx: 0, cy: 0, cz: 0
+    rollT: 0, rollDur: 0.5, rollSpin: 0, ang: 0, rad: 0, cx: 0, cy: 0, cz: 0,
+    sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0, t: 0, dur: 1, arc: 0
   }));
   for (let i = 0; i < N; i++) arr[i * 3 + 1] = -10;
   return { points, data, baseSize: size, cursor: 0 };
@@ -1552,6 +1553,59 @@ function spawnSandStream(from, to, n) {
     }
   }
 }
+/* Vacuum intake: grains peel off the dig disc and curve into the nozzle
+   (kind 4 in updateParticles); a share are chunky clumps from the clump
+   pool so a wide vacuum mouth reads as gulping sand, not mist. */
+function spawnSuction(point, target, n, radius) {
+  if (!sandParticles) return;
+  const total = Math.max(1, Math.round(n * 1.6));
+  for (let spawned = 0; spawned < total; spawned++) {
+    const isClump = clumpParticles && Math.random() < 0.28;
+    const sys = isClump ? clumpParticles : sandParticles;
+    const i = allocParticle(sys);
+    if (i < 0) continue;
+    const a = Math.random() * Math.PI * 2;
+    const rr = Math.sqrt(Math.random()) * (radius || 0.6);
+    const sx = point.x + Math.cos(a) * rr;
+    const sz = point.z + Math.sin(a) * rr;
+    const sy = ((typeof field !== 'undefined' && field) ? field.height(sx, sz) : point.y) + 0.03 + Math.random() * 0.1;
+    const dur = 0.3 + Math.random() * 0.16;
+    const size = isClump ? 0.07 + Math.random() * 0.09 : 0.035 + Math.random() * 0.055;
+    setParticle(sys, i, sx, sy, sz, 0, 0, 0, dur, size, 0.98, 4, point.y - 0.04);
+    const d = sys.data[i];
+    d.sx = sx; d.sy = sy; d.sz = sz;
+    d.tx = target.x + (Math.random() - 0.5) * 0.16;
+    d.ty = target.y + (Math.random() - 0.5) * 0.12;
+    d.tz = target.z + (Math.random() - 0.5) * 0.16;
+    d.t = 0; d.dur = dur;
+    d.arc = 0.35 + Math.random() * 0.55;
+    d.spin = (Math.random() - 0.5) * 7;
+  }
+}
+/* Tank catch: the nozzle delivers the load into the glass tank — short
+   quick streams (kind 4) from the nozzle tip to the tank window. */
+function spawnCatch(from, target, n) {
+  if (!sandParticles) return;
+  const total = Math.max(1, Math.round(n * 1.4));
+  for (let spawned = 0; spawned < total; spawned++) {
+    const i = allocParticle(sandParticles);
+    if (i < 0) continue;
+    const sx = from.x + (Math.random() - 0.5) * 0.08;
+    const sy = from.y + (Math.random() - 0.5) * 0.08;
+    const sz = from.z + (Math.random() - 0.5) * 0.08;
+    const dur = 0.3 + Math.random() * 0.14;
+    const size = 0.03 + Math.random() * 0.04;
+    setParticle(sandParticles, i, sx, sy, sz, 0, 0, 0, dur, size, 0.95, 4, sy - 1);
+    const d = sandParticles.data[i];
+    d.sx = sx; d.sy = sy; d.sz = sz;
+    d.tx = target.x + (Math.random() - 0.5) * 0.16;
+    d.ty = target.y + (Math.random() - 0.5) * 0.16;
+    d.tz = target.z + (Math.random() - 0.5) * 0.16;
+    d.t = 0; d.dur = dur;
+    d.arc = 0.25 + Math.random() * 0.4;
+    d.spin = (Math.random() - 0.5) * 6;
+  }
+}
 function spawnGold(point, n) { if (goldParticles) spawnInto(goldParticles, point, n, null); }
 
 /* ---- B2 sell readout: counting numbers + SELLING line above the funnel ----
@@ -1644,6 +1698,17 @@ function updateParticles(dt) {
       alphaArr[i] = d.alpha * fadeIn * fadeOut;
       d.rot += d.spin * dt;
       rotArr[i] = d.rot;
+      if (d.kind === 4) { // vacuum stream: eased lerp along an arc, shrinking
+        d.t += dt;
+        const k = Math.min(1, d.t / d.dur);
+        const e = k * k * (3 - 2 * k);
+        arr[i * 3] = d.sx + (d.tx - d.sx) * e;
+        arr[i * 3 + 1] = d.sy + (d.ty - d.sy) * e + Math.sin(Math.PI * k) * d.arc;
+        arr[i * 3 + 2] = d.sz + (d.tz - d.sz) * e;
+        sizeArr[i] = d.size * (1 - 0.55 * k);
+        if (k >= 1) { d.life = 0; arr[i * 3 + 1] = -10; alphaArr[i] = 0; }
+        continue;
+      }
       if (d.kind === 3) { // rolling into the funnel: spiral in and sink
         d.rollT += dt;
         const k = Math.min(1, d.rollT / d.rollDur);
