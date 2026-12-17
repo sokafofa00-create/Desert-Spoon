@@ -1614,7 +1614,7 @@ async function wipeSaveAndReset() {
   buildHandTool();
   loadNote = '';
   displayedMoney = 0;
-  scoopAcc = 0; suctionAcc = 0; catchAcc = 0; swing = 1; shakeT = 0; sellAnim = null;
+  scoopAcc = 0; suctionAcc = 0; swing = 1; shakeT = 0; sellAnim = null;
   stormReset();
   refreshProgress();
   updateHUD();
