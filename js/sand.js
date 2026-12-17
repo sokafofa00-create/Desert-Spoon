@@ -87,6 +87,21 @@ class SandField {
     if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return false;
     return this.plot[j * this.nx + i] === 1;
   }
+  /* Cells the bowl may take from: the plot, plus any cell inside the yard
+     bounds that the plot mask skipped. The plot is depth > 0.05 at build, so
+     the thin apron at the lot edge (2-5 cm, plainly sand on screen) was left
+     out and could not be dug. The decorative dunes outside the yard stay off
+     limits, so nothing outside the play area can be drained. */
+  canDig(i, j) {
+    if (this.plot[j * this.nx + i]) return true;
+    const x = this.x0 + i * this.cell, z = this.z0 + j * this.cell;
+    return Math.abs(x) <= YARD_X && Math.abs(z) <= YARD_Z;
+  }
+  canDigAt(x, z) {
+    const i = Math.round((x - this.x0) / this.cell), j = Math.round((z - this.z0) / this.cell);
+    if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return false;
+    return this.canDig(i, j);
+  }
   raycast(ox, oy, oz, dx, dy, dz, maxDist) {
     const step = this.cell * 0.5;
     let prevT = 0;
@@ -117,7 +132,7 @@ class SandField {
       const dz = this.z0 + j * c - z;
       for (let i = i0; i <= i1; i++) {
         const k = j * this.nx + i;
-        if (plotOnly && !this.plot[k]) continue;
+        if (plotOnly && !this.canDig(i, j)) continue;
         const dx = this.x0 + i * c - x, d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
         if (blocked && blocked(this.x0 + i * c, this.z0 + j * c)) continue;
@@ -134,7 +149,7 @@ class SandField {
         const dz = this.z0 + j * c - z;
         for (let i = i0; i <= i1; i++) {
           const k = j * this.nx + i;
-          if (plotOnly && !this.plot[k]) continue;
+          if (plotOnly && !this.canDig(i, j)) continue;
           const dx = this.x0 + i * c - x, d2 = dx * dx + dz * dz;
           if (d2 >= r2) continue;
           if (blocked && blocked(this.x0 + i * c, this.z0 + j * c)) continue;
@@ -265,12 +280,13 @@ function lotMask(x, z) {
   const d = Math.hypot(dx, dz);
   return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
 }
+const YARD_X = 33, YARD_Z = 30; // the fenced play area (STAGES bounds)
 function yardMask(x, z) {
   // B7a: 1 inside the fenced yard (|x| <= 33, |z| <= 30), 0 outside,
   // smoothstep over 1.5 m outside the fence line, so the base is flat
   // asphalt level everywhere inside and dunes only rise beyond it.
-  const dx = Math.max(Math.abs(x) - 33, 0);
-  const dz = Math.max(Math.abs(z) - 30, 0);
+  const dx = Math.max(Math.abs(x) - YARD_X, 0);
+  const dz = Math.max(Math.abs(z) - YARD_Z, 0);
   const d = Math.hypot(dx, dz);
   const t = Math.min(1, Math.max(0, d / 1.5));
   return 1 - t * t * (3 - 2 * t);

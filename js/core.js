@@ -842,7 +842,7 @@ function discHasSand(hit, r) {
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const k = j * field.nx + i;
-      if (!field.plot[k]) continue;
+      if (!field.canDig(i, j)) continue;
       const dx = field.x0 + i * c - hit.x, dz = field.z0 + j * c - hit.z;
       if (dx * dx + dz * dz >= r2) continue;
       if (field.top[k] - field.base[k] > DIG_MIN_DEPTH) return true;
@@ -856,7 +856,7 @@ function aimField(groundOpt) {
   const tool = TOOLS[state.tool];
   // no digging through buildings or the fence: both are solid boxes
   const open = !segmentBlocked(hit.eyeX, hit.eyeZ, hit.x, hit.z);
-  const direct = open && field.inPlot(hit.x, hit.z) &&
+  const direct = open && field.canDigAt(hit.x, hit.z) &&
     field.depthAt(hit.x, hit.z) > DIG_MIN_DEPTH;
   if (direct) {
     hit.diggable = true; hit.snapped = false;
@@ -882,7 +882,7 @@ function aimField(groundOpt) {
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const k = j * field.nx + i;
-      if (!field.plot[k]) continue;
+      if (!field.canDig(i, j)) continue;
       const depth = field.top[k] - field.base[k];
       if (depth <= DIG_MIN_DEPTH) continue;
       const x = field.x0 + i * c, z = field.z0 + j * c;
