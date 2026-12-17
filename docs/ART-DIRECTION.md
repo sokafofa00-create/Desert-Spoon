@@ -176,32 +176,25 @@ straight line.
 is no gap or z-fight where sand meets asphalt, and no bay line runs under the hopper or the
 kiosk footprint.
 
-### 4.2 The corrugated fence
+### 4.2 The wooden fence (B9)
 
-**Looks like.** A run of tall rectangular panels, each about three metres wide and chest-and-a
--half over the player's head, standing shoulder to shoulder with a dark post at every joint.
-The colour alternates in a fixed cycle, so it reads as one continuous ribbon of rust, teal and
-silver, with a mustard panel every seventh. Ribs run vertically, eight to a metre, with a
-highlight on one edge and a shadow on the other. Panels sit on a thin concrete plinth so they
-never float above uneven sand.
+**Looks like.** A simple wooden garden fence: brown posts with two horizontal rails per
+segment, over a low sand rim along its base. The coloured corrugated panels, plinth and
+cap rail are gone (B9 scene cleanup); brown wood was chosen over concrete/steel, with no
+plinth and no steel rails. The one flat advertising board stays on the south lot fence.
 
 **Build.**
-- Panel: `BoxGeometry(3.0, 2.4, 0.12)` shared geometry, position `y = 1.2`, `castShadow`.
-- Post: `BoxGeometry(0.14, 2.55, 0.14)` shared, at every panel joint, `y = 1.27`.
-- Cap rail: one `BoxGeometry(len, 0.08, 0.16)` per run at `y = 2.44`, post colour.
-- Plinth: `BoxGeometry(len, 0.22, 0.2)` at `y = 0.11`, colour `#6b7280`.
-- Texture: `fenceTexture(colorA, colorB)` in sand.js, 128 square, rib period 16 px (8 px
-  light, 8 px dark) plus a 2 px darker shadow line on the right of each rib, `repeat = 3`.
-  Build the four material sets once and share them (`fenceMats`).
-- Colour order: rust, teal, silver, rust, teal, silver, mustard, repeat. Keep the counter that
-  `fenceRun()` already threads through, so the cycle never restarts at a corner.
-- Collision: keep one `addBoxCollider` per panel, exactly the panel footprint. Never add a
-  world-bounds wall on top of it.
+- Rails: `BoxGeometry(3.0, 0.09, 0.05)` segments scaled to run length, at `y = 0.55` and
+  `y = 1.05`, merged into one mesh; posts `BoxGeometry(0.13, 1.3, 0.13)` at every joint,
+  merged into one mesh; the base sand rim is one merged mesh. Three draw calls total.
+- Material: plain brown wood (`#8a6b45`), no panel texture (`fenceTexture` removed in B9).
+- Collision: one rectangular box collider per fence side/run, not per segment.
+- The board keeps its place and gets two posts of its own in the merged post mesh.
 
-**Owner.** Hero (`fencePanel`, `fenceRun`, `makeFences`).
+**Owner.** برين (`fencePanel`, `fenceRun`, `makeFences`, `buildMergedFence`).
 
 **Reviewer check.** Walk the whole perimeter pressing into the fence: no crossing, no gap
-wider than 0.1 m, no stutter at a corner, and no two adjacent panels share a colour.
+wider than 0.1 m, no stutter at a corner.
 
 ### 4.3 Supply terminal kiosk
 
@@ -261,55 +254,35 @@ lamp on a short pole.
 visible at once, the fill window moves when sand is added, and the sacks do not intersect the
 collider box.
 
-### 4.5 Street lamps
+### 4.5 Street lamps (removed in B9)
 
-**Looks like.** A thin grey pole with a small forward arm and a flat rectangular head, spaced
-along the lot edges. In daylight they are silhouettes, not light sources.
+Street lamps are removed: the per-stage `decorations.lamps` data and the two plaza lamps
+that flanked the hub at `[-6.1, 13.4]` / `[6.1, 13.4]` are gone, with their colliders.
+The lighting rig is unchanged — there were never dynamic lamp lights to remove, only
+emissive heads. Do not re-add lamp props without a new brief.
 
-**Build.** Keep `makeLamp(x, z)`: `CylinderGeometry(0.09, 0.12, 5.2, 8)` at `y = 2.6`, arm
-`BoxGeometry(1.1, 0.09, 0.09)` at `y = 5.1`, head `BoxGeometry(0.55, 0.16, 0.3)` with a weak
-emissive `#ffe9a8` at intensity 0.9. **No point lights.** The emissive head plus bloom is the
-whole effect. Four lamps per stage, as `decorations.lamps` already places them.
+### 4.6 Palm trees (removed in B9)
 
-**Owner.** Hero.
+Palms are removed: the per-stage `decorations.palms` data is gone, nothing spawns palms,
+and the per-frame `palmSway` update is removed. The horizon reads as fence, low sand rim
+and sky. Do not re-add palm props without a new brief.
 
-**Reviewer check.** Look at a lamp against the sky: the pole is thin, the head is square, and
-no dynamic light is created (draw-call and light counts unchanged from before).
+### 4.7 Sand rim and horizon (B9)
 
-### 4.6 Palm trees
+**Looks like.** One low, wide sand rim just outside the fence rectangle closing the
+horizon, over an extended desert floor. The two tall dune rings are gone.
 
-**Looks like.** Short, cartoon palms: a segmented trunk that leans, a crown of six to nine
-flat fronds, and a small dark cluster at the base. They are scale markers on the dunes, never
-in the play space.
+**Build.** `makeDunes()`: a `CircleGeometry(260, 64)` floor at `y = -0.08` carrying the
+loose-sand colour and normal textures (`looseTexture` / `looseNormalTexture`, repeat 90)
+on its own material — same single mesh, no extra draw call. The rim is seeded flattened
+mounds (width 8–14 m, crest 0.6–1.0 m) in the 34–40 m band outside the fence, merged
+into **one** mesh with `duneMat` so stage palettes recolour it. Fog `65` to `190`,
+colour equal to the sky.
 
-**Build.** Keep `makePalm(x, z, scale)`, and if it is still a single cylinder plus cones,
-rebuild the trunk as four to six stacked `CylinderGeometry` segments with a 3 to 6 degree lean
-per segment, and the fronds as `PlaneGeometry` leaves with a canvas alpha texture, bent by a
-cheap vertex shader or by rotating each leaf down 25 to 40 degrees. Two leaf materials
-(`#3f8f3a` and `#2f7a2e`) give the crown depth.
+**Owner.** برين (`makeDunes`).
 
-**Owner.** Hero.
-
-**Reviewer check.** A palm at 30 m reads as a palm, not a green blob; fronds never intersect
-the fence or the dunes.
-
-### 4.7 Dune backdrop and horizon
-
-**Looks like.** Soft orange dunes on two rings, one near and one far, rising to a low ridge
-that meets a blue sky. The far ridge fades into fog of the same colour as the sky, so there is
-no visible edge to the world.
-
-**Build.** Keep `makeDunes()`: a `CircleGeometry(260, 64)` floor at `y = -0.08` sharing
-`duneMat`, then two seeded rings of `SphereGeometry` dunes with `scale.y` between 0.26 and
-0.40 (24 dunes at 54 to 68 m, 16 at 86 to 104 m). Fog `65` to `190`, colour equal to the sky.
-Actual in code: `scale.y = b / s` runs 0.24 to 0.64 overall — near ring 24 dunes at 56 to 66 m
-(`s` 13–17, `b` 5.0–8.3, `scale.y` 0.29–0.64), far ring 16 at 88 to 102 m (`s` 19–26,
-`b` 6.3–11.5, `scale.y` 0.24–0.61).
-
-**Owner.** Hero.
-
-**Reviewer check.** Stand at each corner of the play area and spin 360 degrees: no sky-coloured
-void, no hard mesh edge, no visible ring seam.
+**Reviewer check.** Stand at each corner of the play area and spin 360 degrees: no
+sky-coloured void, no hard mesh edge, no visible ring seam; the rim stays low and wide.
 
 ### 4.8 The held tool, and the sand in it
 

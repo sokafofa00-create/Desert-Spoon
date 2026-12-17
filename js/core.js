@@ -441,11 +441,6 @@ const STAGES = [
       { id: 'yard-brass-lamp', x: 12, z: -10, revealDepth: 0.3, value: 40, xp: 30, label: 'Brass lamp' },
       { id: 'yard-survey-marker', x: 0, z: -20, revealDepth: 0.3, value: 60, xp: 40, label: 'Survey marker' }
     ],
-    decorations: {
-      palms: [[-14, 16, 1], [14, 16, 1], [-20, 8, 1], [20, 8, 1],
-              [-8, -26, 0.9], [9, -27, 0.9], [-26, -6, 0.9], [27, -7, 0.9], [-30, 10, 0.9], [30, 12, 0.9]],
-      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]]
-    }
   },
   {
     id: 'wadi',
@@ -478,11 +473,6 @@ const STAGES = [
       { id: 'wadi-jade-beads', x: 20, z: -6, revealDepth: 0.3, value: 75, xp: 50, label: 'Jade beads' },
       { id: 'wadi-royal-seal', x: 0, z: -24, revealDepth: 0.3, value: 150, xp: 100, label: 'Royal seal' }
     ],
-    decorations: {
-      palms: [[-14, 16, 1], [14, 16, 1], [-22, 4, 0.95], [22, 4, 0.95],
-              [-16, -22, 0.9], [16, -22, 0.9], [-28, -14, 0.9], [28, -14, 0.9], [-30, 10, 0.9], [30, 12, 0.9]],
-      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]]
-    }
   },
   {
     // STAGES-3-4 1.1/4.3: low broad crust ridges, white palette, site fee.
@@ -511,8 +501,6 @@ const STAGES = [
     unlock: { requiresStage: 'wadi' },
     treasures: [],
     decorations: {
-      palms: [],
-      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]],
       gateDressing: 'weighhut'
     }
   },
@@ -542,8 +530,6 @@ const STAGES = [
     unlock: { requiresStage: 'saltpan' },
     treasures: [],
     decorations: {
-      palms: [],
-      lamps: [[-14.5, 2.6], [14.5, 2.6], [-14.5, 17.4], [14.5, 17.4]],
       gateDressing: 'signframe'
     }
   }
@@ -1667,7 +1653,7 @@ async function boot() {
       load: loadGame,
       get stageComplete() { return state.stageComplete; },
       get gateOpen() { return gateOpen; },
-      colliders: () => ({ circles: colliders.length, boxes: boxColliders.length, fencePanels: fencePanelCount }),
+      colliders: () => ({ circles: colliders.length, boxes: boxColliders.length }),
       hub: () => ({ hopper: { x: hopperPos.x, z: hopperPos.z }, terminal: { x: terminalPos.x, z: terminalPos.z },
         target: hubTarget(), scaleText: hubState.scaleText, lampOn: hubState.lampOn,
         mouth: { x: hubFx.hopperMouth.x, y: hubFx.hopperMouth.y, z: hubFx.hopperMouth.z } }),

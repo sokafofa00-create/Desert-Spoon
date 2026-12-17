@@ -256,9 +256,8 @@ function makeEnvironment() {
    sway with the palms. Still 4 draw calls. */
 let palmAssets = null;
 const palmGeos = { trunk: [], leafLight: [], leafDark: [], nut: [] };
-/* Shared sway uniforms: updateStormWall writes time/amp here once per
-   frame and every palm material (colour + depth) reads the same
-   objects, so the four merged meshes stay in step. */
+/* Shared sway uniforms (palms removed in B9; the per-frame update is
+   gone, so these stay at their calm defaults). */
 const palmSway = { uPalmTime: { value: 0 }, uPalmAmp: { value: 0.006 } };
 function palmSwayGLSL(vec, base) {
   /* Braced block: this snippet is injected twice into the same vertex
@@ -1165,7 +1164,7 @@ function makeTerminal() {
 
 /* Central hub dressing (Issue #19): plaza pad, ground paths with arrows
    from spawn to the hub and on to the sand, a SAND HUB gantry over the
-   centre path, and warm lamps. Pure dressing — no gameplay state. */
+   centre path. Pure dressing — no gameplay state. */
 function arrowTexture(label) {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
@@ -1232,16 +1231,6 @@ function makeHub() {
   hsF.position.set(0, 3.75, 13.03); scene.add(hsF);
   const hsB = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
   hsB.position.set(0, 3.75, 12.77); hsB.rotation.y = Math.PI; scene.add(hsB);
-  // warm lamps flanking the plaza (emissive heads only — no dynamic lights, ART-DIRECTION 4.5/§7)
-  [[-6.1, 13.4], [6.1, 13.4]].forEach(([lx, lz]) => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8),
-      std({ color: 0x374151, roughness: 0.6, metalness: 0.5 }));
-    pole.position.set(lx, 1.8, lz); pole.castShadow = true; scene.add(pole);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10),
-      std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.6, roughness: 0.4 }));
-    head.position.set(lx, 3.75, lz); scene.add(head);
-    colliders.push({ x: lx, z: lz, r: 0.3 });
-  });
   makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
 }
 
@@ -1250,7 +1239,7 @@ function makeHub() {
    signs, potted cacti by the gantry, string lights from the gantry to
    both roofs, a hopper vent pipe, spare bags and sand spills. Everything
    hangs off hubFx.group (identity transform, world coords); solid props
-   register circle colliders like the gantry posts/lamps, overhead and
+   register circle colliders like the gantry posts, overhead and
    walk-over dressing does not. Pure dressing — no gameplay state. */
 function makeHubDetails() {
   const g = hubFx.group; if (!g) return;
@@ -1485,30 +1474,25 @@ function makeGate() {
    rectangular collider per panel, plus the lot fence. The north run sits on
    the gate line and leaves the gate span open — the only way out, and only
    once the stage gate opens. Geometries/materials are shared by all panels. */
-let fencePanelGeo = null, fencePostGeo = null, fenceMats = null;
-let fencePostMat = null, fencePlinthMat = null, fencePanelCount = 0;
+let fenceRailGeo = null, fencePostGeo = null;
+let fencePostMat = null, fenceRimMat = null;
 const fencePostKeys = new Set();
-// Panels/posts are collected as transforms while the runs are laid out,
-// then merged into one mesh per panel colour plus one post mesh (PR #64
-// perf fix): 105 panel meshes + 107 post meshes became 5 draw calls.
-// All five cast shadows, so the fence shadow costs at most 5 extra
-// shadow-pass draw calls. Colliders stay per panel.
-const fencePanelTransforms = [[], [], [], []];
+// B9 scene cleanup: the coloured corrugated panels are gone. The fence
+// is a simple wooden garden fence — posts plus two horizontal rails per
+// segment — over a low sand rim along its base. Segments/posts are
+// collected as transforms while the runs are laid out, then merged
+// (rails one mesh, posts one mesh, rims one mesh: 3 draw calls).
+// Colliders: one box per fence side/run (B9), replacing the old
+// one-per-panel boxes; movement and dig-blocking are unchanged.
+const fenceSegmentTransforms = [];
 const fencePostPositions = [];
-// ART-DIRECTION 4.2 colour cycle: rust, teal, silver repeating, with a
-// mustard accent every seventh panel. The counter threads through every
-// run, so the cycle never restarts at a corner and no two neighbouring
-// panels share a colour.
-const FENCE_COLOUR_ORDER = [0, 1, 2, 0, 1, 2, 3];
+const fenceRimTransforms = [];
 function ensureFenceAssets() {
-  if (fencePanelGeo) return;
-  fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
-  fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
-  fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
-               ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
-    .map(pair => std({ color: 0xe1eaf5, map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
-  fencePostMat = std({ color: 0x2a3850, roughness: 0.7 });
-  fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
+  if (fenceRailGeo) return;
+  fenceRailGeo = new THREE.BoxGeometry(3.0, 0.09, 0.05);
+  fencePostGeo = new THREE.BoxGeometry(0.13, 1.3, 0.13);
+  fencePostMat = std({ color: 0x8a6b45, roughness: 0.9 });
+  fenceRimMat = std({ color: 0xd9b380, roughness: 0.95 });
 }
 function addFencePost(x, z) {
   const key = Math.round(x * 20) + ',' + Math.round(z * 20);
@@ -1518,13 +1502,8 @@ function addFencePost(x, z) {
 }
 function fencePanel(x, z, rotY, len, ci) {
   ensureFenceAssets();
-  const colour = FENCE_COLOUR_ORDER[ci % FENCE_COLOUR_ORDER.length];
-  fencePanelTransforms[colour].push({ x, z, rotY, len });
+  fenceSegmentTransforms.push({ x, z, rotY, len });
   addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
-  // one rectangular collider per panel, exactly the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.06);
-  else addBoxCollider(x, z, 0.06, len / 2);
-  fencePanelCount++;
 }
 /* Merge already-transformed indexed geometries (position/normal/uv,
    plus aPalm when the parts carry it) into one BufferGeometry. No
@@ -1563,30 +1542,43 @@ function buildMergedFence() {
   ensureFenceAssets();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
   const e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  fencePanelTransforms.forEach((list, colour) => {
-    if (!list.length) return;
-    const geos = list.map(t => {
+  if (fenceSegmentTransforms.length) {
+    const geos = [];
+    for (const t of fenceSegmentTransforms) {
       q.setFromEuler(e.set(0, t.rotY, 0));
-      m4.compose(v.set(t.x, 1.2, t.z), q, sc.set(t.len / 3.0, 1, 1));
-      return fencePanelGeo.clone().applyMatrix4(m4);
-    });
-    const mesh = new THREE.Mesh(mergeGeometries(geos), fenceMats[colour]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    scene.add(mesh);
-  });
+      for (const y of [0.55, 1.05]) { // two garden-fence rails
+        m4.compose(v.set(t.x, y, t.z), q, sc.set(t.len / 3.0, 1, 1));
+        geos.push(fenceRailGeo.clone().applyMatrix4(m4));
+      }
+    }
+    const rails = new THREE.Mesh(mergeGeometries(geos), fencePostMat);
+    rails.castShadow = true;
+    rails.receiveShadow = true;
+    scene.add(rails);
+  }
   if (fencePostPositions.length) {
     const geos = fencePostPositions.map(([x, z]) =>
-      fencePostGeo.clone().applyMatrix4(m4.makeTranslation(x, 1.27, z)));
+      fencePostGeo.clone().applyMatrix4(m4.makeTranslation(x, 0.65, z)));
     const posts = new THREE.Mesh(mergeGeometries(geos), fencePostMat);
     posts.castShadow = true;
     scene.add(posts);
   }
+  if (fenceRimTransforms.length) {
+    // low sand rim hugging the fence base, one merged mesh
+    const rimGeo = new THREE.BoxGeometry(1, 0.18, 0.55);
+    const geos = fenceRimTransforms.map(t => {
+      q.setFromEuler(e.set(0, t.rotY, 0));
+      m4.compose(v.set(t.x, 0.07, t.z), q, sc.set(t.len, 1, 1));
+      return rimGeo.clone().applyMatrix4(m4);
+    });
+    const rim = new THREE.Mesh(mergeGeometries(geos), fenceRimMat);
+    rim.receiveShadow = true;
+    scene.add(rim);
+  }
 }
-/* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
-   panels of at most 3 m so there are no gaps. A dark cap rail and a
-   concrete plinth run the full length so panels never float above
-   uneven sand. Returns the next colour index. */
+/* Axis-aligned run of fence segments from (x0, z0) to (x1, z1), split
+   into equal segments of at most 3 m so there are no gaps, with a low
+   sand rim along the full length. Returns the next segment index. */
 function fenceRun(x0, z0, x1, z1, ci) {
   ensureFenceAssets();
   const dx = x1 - x0, dz = z1 - z0;
@@ -1594,16 +1586,10 @@ function fenceRun(x0, z0, x1, z1, ci) {
   const n = Math.max(1, Math.ceil(len / 3.0));
   const panelLen = len / n;
   const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.16), fencePostMat);
-  cap.position.set((x0 + x1) / 2, 2.44, (z0 + z1) / 2);
-  cap.rotation.y = rotY;
-  cap.castShadow = true;
-  scene.add(cap);
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.2), fencePlinthMat);
-  plinth.position.set((x0 + x1) / 2, 0.11, (z0 + z1) / 2);
-  plinth.rotation.y = rotY;
-  plinth.receiveShadow = true;
-  scene.add(plinth);
+  fenceRimTransforms.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, rotY, len });
+  // B9: one rectangular collider per fence side/run, not per segment
+  if (rotY === 0) addBoxCollider((x0 + x1) / 2, z0, len / 2, 0.06);
+  else addBoxCollider(x0, (z0 + z1) / 2, 0.06, len / 2);
   addFencePost(x0, z0);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
@@ -1626,6 +1612,10 @@ function makeFences() {
   ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
   // one flat advertising board on the south lot fence, facing into the
   // yard; the fence collider behind it already blocks the player
+  // B9: the board stays exactly where it was and gets two posts of its
+  // own in the merged post mesh (no new draw call)
+  addFencePost(10.5 - 2.3, LOT.z1 + 0.49);
+  addFencePost(10.5 + 2.3, LOT.z1 + 0.49);
   const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
   board.position.set(10.5, 1.55, LOT.z1 + 0.49);
   board.castShadow = true;
@@ -2113,8 +2103,8 @@ function buildSignFrame() {
   addBoxCollider(x, z, 1.0, 0.3, true);
 }
 
-/* Stage decorations from data: palms + lamps in a group that loadStage
-   rebuilds per stage (props with gameplay roles arrive in Issue #18). */
+/* Stage decorations from data (gate dressing) in a group that
+   loadStage rebuilds per stage. */
 function buildDecorations(stage) {
   if (decorGroup) { scene.remove(decorGroup); }
   decorGroup = new THREE.Group();
@@ -2122,14 +2112,7 @@ function buildDecorations(stage) {
   for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].decor) colliders.splice(i, 1);
   for (let i = boxColliders.length - 1; i >= 0; i--) if (boxColliders[i].decor) boxColliders.splice(i, 1);
   const decor = stage.decorations || {};
-  (decor.palms || []).forEach(([x, z, s]) => makePalm(x, z, s));
-  (decor.lamps || []).forEach(([x, z]) => makeLamp(x, z));
-  // Issue #18: palms inside the lot's north corners, so the hub yard reads
-  // as a planted work lot from spawn (rebuilt with the stage decor, so
-  // their colliders are cleaned up with the rest).
-  makePalm(-13.8, 3.6, 0.95);
-  makePalm(13.8, 3.6, 0.95);
-  buildMergedPalms(); // 4.6: one mesh per material for all palms
+  // B9 scene cleanup: palms and lamps are removed.
   // Phase 3 (هيرو): zone flags/signs + extra buried treasures for this stage.
   ensurePhase3Treasures(stage);
   buildZoneMarkers(stage);
@@ -2847,44 +2830,54 @@ window.Contracts = {
   get open_() { return contractsOpen; }
 };
 
-/* Horizon closure (Issue #18): an extended desert floor under and beyond
-   the sand field, plus two overlapping dune rings, so no sky-coloured
-   void or world edge shows behind the field from any reachable point.
-   The floor disc reaches past the fog far plane (190 m), so its own edge
-   is fully fogged out; it shares duneMat so stage palettes recolour it
-   with the dunes. Ring placement is seeded — the old Math.random dunes
-   could leave a gap on the horizon. */
+/* Horizon closure (Issue #18, cleaned up in B9): an extended desert
+   floor under and beyond the sand field, plus a low sand rim outside
+   the fence, so no sky-coloured void or world edge shows behind the
+   field from any reachable point. The floor disc reaches past the fog
+   far plane (190 m), so its own edge is fully fogged out. The rim
+   uses duneMat so stage palettes recolour it. */
 function makeDunes() {
   const mat = std({ color: 0xd9b380, roughness: 0.95 });
   duneMat = mat;
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), mat);
+  // B9 round 2: the ground disc carries the loose-sand colour/normal
+  // textures on its own material (same single mesh, so no new draw
+  // call); repeat 90 puts one tile at ~5.8 m across the 520 m disc.
+  const loose = looseTexture(); loose.repeat.set(90, 90);
+  const looseN = looseNormalTexture(); looseN.repeat.set(90, 90);
+  const floorMat = std({ color: 0xd9b380, roughness: 0.95,
+    map: loose, normalMap: looseN });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.08; // just under the field base (0.02), no z-fight
   scene.add(floor);
+  // B9 scene cleanup: the two dune rings are gone. In their place a
+  // single low wide sand rim just outside the fence rectangle, merged
+  // into ONE mesh (round 2: was 26 separate mound meshes, which cost
+  // ~25 extra draw calls in the north shot). Mound width 8-14 m,
+  // crest 0.6-1.0 m. No colliders: it sits outside the fence.
   const rand = mulberry32(1818);
-  /* Height (b, the vertical semi-axis) is drawn independently of the
-     footprint radius s, and s is narrower than the old 16-23 / 20-30 for
-     the same heights. The old wide, flat ellipsoids (scale.y 0.26-0.40)
-     met their neighbours at a grazing angle, so the two surfaces ran
-     near-coincident along the crossing and showed a thin broken line on
-     the dune face. Steeper flanks cross at a clear angle instead: sampled
-     over the whole annulus, crossings with a normal angle under 22 degrees
-     go from 272 sample cells to 0, while the skyline stays put (min/mean/
-     max crest 3.7/6.5/9.9 m before, 3.2/6.4/9.7 m after). */
-  const ring = (count, rMin, rMax, sMin, sMax, bMin, bMax, y) => {
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + rand() * 0.08;
-      const r = rMin + rand() * (rMax - rMin);
-      const s = sMin + rand() * (sMax - sMin);
-      const b = bMin + rand() * (bMax - bMin);
-      const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), mat);
-      dune.scale.y = b / s;
-      dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-      scene.add(dune);
+  const bx = WORLD_BOUND_X + 4.5, bzN = GATE.z - 4.5, bzS = WORLD_BOUND_Z + 4.5; // 34-40 m band
+  const geos = [];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+  const v = new THREE.Vector3(), sc = new THREE.Vector3();
+  const rimRun = (x0, z0, x1, z1) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const n = Math.max(2, Math.round(len / 11));
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const s = 8 + rand() * 6;               // width 8-14 m
+      const peak = 0.6 + rand() * 0.4;        // crest 0.6-1.0 m
+      m4.compose(v.set(x0 + (x1 - x0) * t, 0, z0 + (z1 - z0) * t),
+        q, sc.set(1, peak / s, 1));
+      geos.push(new THREE.SphereGeometry(s, 16, 10).applyMatrix4(m4));
     }
   };
-  ring(24, 56, 66, 13, 17, 5.0, 8.3, -1.2);   // near ridge
-  ring(16, 88, 102, 19, 26, 6.3, 11.5, -1.6); // far ridge, into the fog
+  rimRun(-bx, bzN, bx, bzN);
+  rimRun(-bx, bzS, bx, bzS);
+  rimRun(-bx, bzN, -bx, bzS);
+  rimRun(bx, bzN, bx, bzS);
+  const rim = new THREE.Mesh(mergeGeometries(geos), mat);
+  scene.add(rim);
 }
 
 /* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
@@ -3074,10 +3067,6 @@ function updateStormWall(dt, phase, t) {
   const st = stormState;
   const p = Math.max(0, Math.min(1, st.phaseT));
   const intensity = Math.max(0, Math.min(1, st.intensity));
-  // Palm sway: up to 0.03 rad on a sine, amplitude follows the phase;
-  // a fifth of it remains as ordinary breeze in calm (living world).
-  palmSway.uPalmTime.value = st.clock;
-  palmSway.uPalmAmp.value = 0.03 * (0.2 + 0.8 * intensity);
   if (!stormWallGroup) return;
   if (!st.enabled || phase === 'calm' || phase === 'clear') {
     stormWallGroup.visible = false; // clear: wall has passed and faded
