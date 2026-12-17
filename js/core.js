@@ -826,14 +826,39 @@ function aimGround() {
   hit.eyeX = eye.x; hit.eyeZ = eye.z; hit.reach = reach;
   return hit;
 }
+/* Thinnest sand that still counts as sand under the bowl. The apron at the
+   lot edge and the ring left around a hole are a few centimetres deep, so
+   the old 0.12 / 0.06 depth gates refused spots the player could plainly
+   see sand on. Any sand at all is diggable; dig() credits the weight it
+   actually moved. */
+const DIG_MIN_DEPTH = 0.005;
+/* Is there any sand left under a dig disc of radius r centred on this aim? */
+function discHasSand(hit, r) {
+  const c = field.cell, r2 = r * r;
+  const i0 = Math.max(1, Math.floor((hit.x - r - field.x0) / c));
+  const i1 = Math.min(field.nx - 2, Math.ceil((hit.x + r - field.x0) / c));
+  const j0 = Math.max(1, Math.floor((hit.z - r - field.z0) / c));
+  const j1 = Math.min(field.nz - 2, Math.ceil((hit.z + r - field.z0) / c));
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const k = j * field.nx + i;
+      if (!field.plot[k]) continue;
+      const dx = field.x0 + i * c - hit.x, dz = field.z0 + j * c - hit.z;
+      if (dx * dx + dz * dz >= r2) continue;
+      if (field.top[k] - field.base[k] > DIG_MIN_DEPTH) return true;
+    }
+  }
+  return false;
+}
 function aimField(groundOpt) {
   const hit = groundOpt || aimGround();
   if (!hit) return null;
   const tool = TOOLS[state.tool];
   // no digging through buildings or the fence: both are solid boxes
-  const direct = field.inPlot(hit.x, hit.z) && field.depthAt(hit.x, hit.z) >= 0.03 &&
-    !segmentBlocked(hit.eyeX, hit.eyeZ, hit.x, hit.z);
-  if (direct && field.depthAt(hit.x, hit.z) >= 0.12) {
+  const open = !segmentBlocked(hit.eyeX, hit.eyeZ, hit.x, hit.z);
+  const direct = open && field.inPlot(hit.x, hit.z) &&
+    field.depthAt(hit.x, hit.z) > DIG_MIN_DEPTH;
+  if (direct) {
     hit.diggable = true; hit.snapped = false;
     return hit;
   }
@@ -859,7 +884,7 @@ function aimField(groundOpt) {
       const k = j * field.nx + i;
       if (!field.plot[k]) continue;
       const depth = field.top[k] - field.base[k];
-      if (depth < 0.06) continue;
+      if (depth <= DIG_MIN_DEPTH) continue;
       const x = field.x0 + i * c, z = field.z0 + j * c;
       const d = Math.hypot(x - hit.x, z - hit.z);
       if (d > searchR) continue;
@@ -876,7 +901,15 @@ function aimField(groundOpt) {
       diggable: true, snapped: true, aimX: hit.x, aimZ: hit.z
     };
   }
-  if (direct) { hit.diggable = true; hit.snapped = false; return hit; }
+  /* Nothing under the crosshair and nothing to snap to, but the bowl still
+     overlaps sand: the player is aiming at the middle of a hole he has
+     already dug, with sand inside the ring. Dig where he is looking rather
+     than refusing — field.dig only takes cells that hold sand, so the bowl
+     skims the ring and credits exactly what it moved. */
+  if (open && discHasSand(hit, tool.radius)) {
+    hit.diggable = true; hit.snapped = false;
+    return hit;
+  }
   return null;
 }
 /* 2D slab test: does the eye->hit segment cross a building or fence
@@ -963,7 +996,7 @@ function digCellBlocked(cx, cz) {
   }
   return false;
 }
-let lastBagFullAt = -10000;
+let lastBagFullAt = -10000, lastBareDigAt = -10000;
 function dig(dt, hitOpt) {
   if (state.loadKg >= bagCapacity()) {
     // Trying to dig on a full bag: soft double-thud warning, throttled so
@@ -985,7 +1018,12 @@ function dig(dt, hitOpt) {
   }
   const takenVol = field.dig(hit.x, hit.z, tool.radius, vol, true,
     digBlockers.length ? digCellBlocked : null);
-  if (takenVol <= 0) return;
+  if (takenVol <= 0) {
+    // holding the button on bare soil: say so instead of nothing happening
+    const nowMs = performance.now();
+    if (nowMs - lastBareDigAt > 2500) { lastBareDigAt = nowMs; toast('Nothing but soil here — find a sand pile'); }
+    return;
+  }
   const gained = takenVol * kgPerM3;
   state.loadKg += gained;
   if (state.loadKg >= bagCapacity()) { // the scoop that fills the bag
