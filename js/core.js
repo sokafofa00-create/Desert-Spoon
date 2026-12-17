@@ -418,7 +418,7 @@ const STAGES = [
   {
     id: 'yard',
     name: 'SAND YARD',
-    fieldGen: 3, // unchanged from v0.4 so Phase 0 saves keep their field
+    fieldGen: 5, // bumped: lot-edge piles moved north (field layout changed)
     sellPrice: 1.00, // $ per kg
     totalSandKg: 13200, // finite sand (game kg)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
@@ -426,9 +426,9 @@ const STAGES = [
     layout: {
       seed: 1337, moundSeed: 4242,
       mounds: [
-        [-18, -2], [-12, -10], [-4, -14], [4, -14], [12, -10],
-        [18, -2], [-22, -12], [22, -12], [0, -20],
-        [-6, 1], [7, 1] // close to the lot edge — digging within seconds of spawn
+        [-18, -5.5], [-12, -10], [-4, -14], [4, -14], [12, -10],
+        [18, -5.5], [-22, -12], [22, -12], [0, -20],
+        [-6, -6.5], [7, -6.5] // nearest the lot edge; no skirt reaches the boardwalk
       ],
       moundHMin: 2.4, moundHRange: 0.9, sigma: 2.2, cover: 0.12
     },
@@ -490,7 +490,7 @@ const STAGES = [
     // merged into this entry by ensurePhase3Treasures() in buildDecorations.
     id: 'saltpan',
     name: 'SALT PAN',
-    fieldGen: 5,
+    fieldGen: 7, // bumped: lot-edge piles moved north (field layout changed)
     sellPrice: 2.20,
     totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
@@ -500,7 +500,7 @@ const STAGES = [
       seed: 24601, moundSeed: 515,
       mounds: [
         [-26, -16], [-16, -20], [-4, -16], [4, -24], [16, -18], [24, -24],
-        [-22, -4], [-12, -6], [0, -4], [-6, 1], [7, 1], [12, -6], [22, -4]
+        [-22, -10], [-12, -10.5], [0, -10], [-6, -10.5], [7, -10.5], [12, -10.5], [22, -10]
       ],
       moundHMin: 1.4, moundHRange: 0.5, sigma: 3.8, cover: 0.10
     },
@@ -521,7 +521,7 @@ const STAGES = [
     // Treasures live in world.js STAGE_TREASURES.glassflat (12), merged as above.
     id: 'glassflat',
     name: 'GLASS FLATS',
-    fieldGen: 6,
+    fieldGen: 8, // bumped: lot-edge piles moved north (field layout changed)
     sellPrice: 3.00,
     totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
@@ -531,7 +531,7 @@ const STAGES = [
       seed: 31415, moundSeed: 2718,
       mounds: [
         [-24, -18], [-14, -22], [-6, -18], [2, -26], [14, -18], [24, -22],
-        [-22, -4], [-12, -8], [-2, -6], [8, -6], [-6, 1], [7, 1], [14, -8], [24, -4]
+        [-22, -4.5], [-12, -8], [-2, -6.5], [8, -6.5], [-6, -10], [7, -10], [14, -8], [24, -4.5]
       ],
       moundHMin: 3.4, moundHRange: 1.3, sigma: 2.4, cover: 0.14
     },
@@ -930,14 +930,14 @@ function scoopEvent(hit) {
   const toolDef = TOOLS[state.tool];
   // vacuums gulp instead of kicking a big dust puff every half kilo
   spawnParticles(hit, toolDef.kind === 'vacuum' ? 4 : 12, toolDef.radius); // B11 disc
-  spawnFloater('+0.5 kg', '');
+  spawnPickupFloater(0.5);
   swing = 0; // tool swing arc starts
 }
 /* Vacuum presentation (per-frame, called from dig()): while a vacuum pulls
-   sand, grains stream from the dig disc into the nozzle (spawnSuction) and
-   the nozzle delivers them into the tank window (spawnCatch). Dig tools
-   keep the classic scoop puff. */
-let suctionAcc = 0, catchAcc = 0;
+   sand, grains leave the dig disc, curve into the nozzle and run on through
+   the body into the tank window — one stream (spawnSuction), so it reads as
+   a single continuous pull. Dig tools keep the classic scoop puff. */
+let suctionAcc = 0;
 const _suctionTarget = new THREE.Vector3(), _catchTarget = new THREE.Vector3();
 function toolCatchFx(hit, gained, dt) {
   if (!toolRig || toolRig.kind !== 'vacuum' || !toolRig.built) return;
@@ -951,13 +951,9 @@ function toolCatchFx(hit, gained, dt) {
   const ns = Math.floor(suctionAcc);
   if (ns > 0) {
     suctionAcc -= ns;
-    if (typeof spawnSuction === 'function') spawnSuction(hit, _suctionTarget, ns, TOOLS[state.tool].radius);
-  }
-  catchAcc += dt * 18 * power;
-  const nc = Math.floor(catchAcc);
-  if (nc > 0) {
-    catchAcc -= nc;
-    if (typeof spawnCatch === 'function') spawnCatch(_suctionTarget, _catchTarget, nc);
+    if (typeof spawnSuction === 'function') {
+      spawnSuction(hit, _suctionTarget, _catchTarget, ns, TOOLS[state.tool].radius);
+    }
   }
 }
 const digBlockers = []; // box colliders near the current dig hit (reused)

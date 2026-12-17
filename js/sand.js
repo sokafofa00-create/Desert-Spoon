@@ -1307,7 +1307,8 @@ function makeParticleSystem(color, size, count, tex) {
     life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, size: size, alpha: 0.95,
     grow: 0, kind: 0, floorY: 0.03, rot: 0, spin: 0,
     rollT: 0, rollDur: 0.5, rollSpin: 0, ang: 0, rad: 0, cx: 0, cy: 0, cz: 0,
-    sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0, t: 0, dur: 1, arc: 0
+    sx: 0, sy: 0, sz: 0, bx: 0, by: 0, bz: 0, nx: 0, ny: 0, nz: 0,
+    tx: 0, ty: 0, tz: 0, t: 0, dur: 1, arc: 0
   }));
   for (let i = 0; i < N; i++) arr[i * 3 + 1] = -10;
   return { points, data, baseSize: size, cursor: 0 };
@@ -1468,6 +1469,16 @@ function spawnInto(sys, point, n, toward) {
       sys.baseSize * (0.6 + Math.random() * 0.9), 0.95, 0, 0.03);
   }
 }
+/* Height no grain may be drawn above: the vacuum's nozzle head. The head
+   sits below the top of a tall pile, so grains picked up on the pile face
+   are clamped down to it instead of drifting up into the sky. Dig tools
+   have no nozzle, so their puff is uncapped. */
+const _grainCeil = new THREE.Vector3();
+function grainCeiling() {
+  if (typeof toolRig === 'undefined' || !toolRig || toolRig.kind !== 'vacuum' ||
+      !toolRig.built || !toolRig.built.nozzle) return Infinity;
+  return toolNozzleWorld(_grainCeil).y;
+}
 /* B2 dig puff: every scoop kicks a puff of grains up out of the ground
    at the dig point — fine grains mostly, a few bigger ones, plus soft
    dust that billows and fades — instead of uniform square points
@@ -1478,6 +1489,11 @@ function spawnParticles(point, n, radius) {
   const total = n * 2; // denser puff, still one capped pool
   const tx = player.pos.x - point.x, tz = player.pos.z - point.z;
   const tl = Math.hypot(tx, tz) || 1;
+  const ceilY = grainCeiling(); // the vacuum's head: nothing may be drawn above it
+  // upward speed that still peaks at the ceiling, so a kick off a tall pile
+  // face cannot throw grains up over the tool
+  const rise = (from) => ceilY === Infinity ? Infinity
+    : Math.sqrt(Math.max(0, 2 * 9.8 * Math.max(0, ceilY - from)));
   for (let k = 0; k < total; k++) {
     const i = allocParticle(sys);
     if (i < 0) return;
@@ -1485,11 +1501,12 @@ function spawnParticles(point, n, radius) {
     const rr = Math.sqrt(Math.random()) * (radius || 0.2); // B11: anywhere on the dig disc
     const x = point.x + Math.cos(a) * rr;
     const z = point.z + Math.sin(a) * rr;
-    const y = (typeof field !== 'undefined' && field ? field.height(x, z) : point.y) + 0.03 + Math.random() * 0.08;
+    const y = Math.min(ceilY,
+      (typeof field !== 'undefined' && field ? field.height(x, z) : point.y) + 0.03 + Math.random() * 0.08);
     if (k % 7 === 6) { // dust: small share, faint, slow, slight growth
       setParticle(sys, i, x, y, z,
         Math.cos(a) * (0.12 + Math.random() * 0.25),
-        0.4 + Math.random() * 0.7,
+        Math.min(0.4 + Math.random() * 0.7, rise(y)),
         Math.sin(a) * (0.12 + Math.random() * 0.25),
         0.6 + Math.random() * 0.35,
         0.18 + Math.random() * 0.14, 0.2 + Math.random() * 0.08, 1, point.y - 0.04);
@@ -1498,7 +1515,7 @@ function spawnParticles(point, n, radius) {
       const out = 0.35 + Math.random() * 0.9;
       setParticle(sys, i, x, y, z,
         Math.cos(a) * out + (tx / tl) * 0.25,
-        1.0 + Math.random() * 1.5,
+        Math.min(1.0 + Math.random() * 1.5, rise(y)),
         Math.sin(a) * out + (tz / tl) * 0.25,
         0.45 + Math.random() * 0.35,
         0.035 + Math.pow(Math.random(), 2) * 0.11, 0.98, 0, point.y - 0.04);
@@ -1553,12 +1570,17 @@ function spawnSandStream(from, to, n) {
     }
   }
 }
-/* Vacuum intake: grains peel off the dig disc and curve into the nozzle
-   (kind 4 in updateParticles); a share are chunky clumps from the clump
-   pool so a wide vacuum mouth reads as gulping sand, not mist. */
-function spawnSuction(point, target, n, radius) {
+/* Vacuum intake: one continuous pull. Each grain is lifted from a random
+   point anywhere inside the dig disc (area-uniform, so the whole circle is
+   drawn in, not just the near side), curved into the nozzle mouth and then
+   carried on through the body into the tank window — one Bezier per grain,
+   evaluated in updateParticles (kind 4). A share are chunky clumps from the
+   clump pool so a wide mouth reads as gulping sand, not mist. The path is
+   capped at the nozzle head: nothing is ever drawn above the tool. */
+function spawnSuction(point, nozzle, tank, n, radius) {
   if (!sandParticles) return;
   const total = Math.max(1, Math.round(n * 1.6));
+  const ceilY = nozzle.y;
   for (let spawned = 0; spawned < total; spawned++) {
     const isClump = clumpParticles && Math.random() < 0.28;
     const sys = isClump ? clumpParticles : sandParticles;
@@ -1568,42 +1590,25 @@ function spawnSuction(point, target, n, radius) {
     const rr = Math.sqrt(Math.random()) * (radius || 0.6);
     const sx = point.x + Math.cos(a) * rr;
     const sz = point.z + Math.sin(a) * rr;
-    const sy = ((typeof field !== 'undefined' && field) ? field.height(sx, sz) : point.y) + 0.03 + Math.random() * 0.1;
-    const dur = 0.3 + Math.random() * 0.16;
+    const sy = Math.min(ceilY,
+      ((typeof field !== 'undefined' && field) ? field.height(sx, sz) : point.y) + 0.02 + Math.random() * 0.06);
+    const dur = 0.5 + Math.random() * 0.22;
     const size = isClump ? 0.07 + Math.random() * 0.09 : 0.035 + Math.random() * 0.055;
     setParticle(sys, i, sx, sy, sz, 0, 0, 0, dur, size, 0.98, 4, point.y - 0.04);
     const d = sys.data[i];
+    // control point: peeled off the disc surface, then the curve swings in
     d.sx = sx; d.sy = sy; d.sz = sz;
-    d.tx = target.x + (Math.random() - 0.5) * 0.16;
-    d.ty = target.y + (Math.random() - 0.5) * 0.12;
-    d.tz = target.z + (Math.random() - 0.5) * 0.16;
+    d.bx = sx + (nozzle.x - sx) * 0.24;
+    d.by = Math.min(ceilY, sy + 0.05);
+    d.bz = sz + (nozzle.z - sz) * 0.24;
+    d.nx = nozzle.x + (Math.random() - 0.5) * 0.1;
+    d.ny = nozzle.y + (Math.random() - 0.5) * 0.08;
+    d.nz = nozzle.z + (Math.random() - 0.5) * 0.1;
+    d.tx = tank.x + (Math.random() - 0.5) * 0.12;
+    d.ty = tank.y + (Math.random() - 0.5) * 0.12;
+    d.tz = tank.z + (Math.random() - 0.5) * 0.12;
     d.t = 0; d.dur = dur;
-    d.arc = 0.35 + Math.random() * 0.55;
     d.spin = (Math.random() - 0.5) * 7;
-  }
-}
-/* Tank catch: the nozzle delivers the load into the glass tank — short
-   quick streams (kind 4) from the nozzle tip to the tank window. */
-function spawnCatch(from, target, n) {
-  if (!sandParticles) return;
-  const total = Math.max(1, Math.round(n * 1.4));
-  for (let spawned = 0; spawned < total; spawned++) {
-    const i = allocParticle(sandParticles);
-    if (i < 0) continue;
-    const sx = from.x + (Math.random() - 0.5) * 0.08;
-    const sy = from.y + (Math.random() - 0.5) * 0.08;
-    const sz = from.z + (Math.random() - 0.5) * 0.08;
-    const dur = 0.3 + Math.random() * 0.14;
-    const size = 0.03 + Math.random() * 0.04;
-    setParticle(sandParticles, i, sx, sy, sz, 0, 0, 0, dur, size, 0.95, 4, sy - 1);
-    const d = sandParticles.data[i];
-    d.sx = sx; d.sy = sy; d.sz = sz;
-    d.tx = target.x + (Math.random() - 0.5) * 0.16;
-    d.ty = target.y + (Math.random() - 0.5) * 0.16;
-    d.tz = target.z + (Math.random() - 0.5) * 0.16;
-    d.t = 0; d.dur = dur;
-    d.arc = 0.25 + Math.random() * 0.4;
-    d.spin = (Math.random() - 0.5) * 6;
   }
 }
 function spawnGold(point, n) { if (goldParticles) spawnInto(goldParticles, point, n, null); }
@@ -1698,14 +1703,16 @@ function updateParticles(dt) {
       alphaArr[i] = d.alpha * fadeIn * fadeOut;
       d.rot += d.spin * dt;
       rotArr[i] = d.rot;
-      if (d.kind === 4) { // vacuum stream: eased lerp along an arc, shrinking
+      if (d.kind === 4) { // vacuum stream: disc -> nozzle -> tank, eased
         d.t += dt;
         const k = Math.min(1, d.t / d.dur);
-        const e = k * k * (3 - 2 * k);
-        arr[i * 3] = d.sx + (d.tx - d.sx) * e;
-        arr[i * 3 + 1] = d.sy + (d.ty - d.sy) * e + Math.sin(Math.PI * k) * d.arc;
-        arr[i * 3 + 2] = d.sz + (d.tz - d.sz) * e;
-        sizeArr[i] = d.size * (1 - 0.55 * k);
+        const e = k * k * (3 - 2 * k); // slow peel off the sand, quick through the mouth
+        const u = 1 - e;
+        const w0 = u * u * u, w1 = 3 * u * u * e, w2 = 3 * u * e * e, w3 = e * e * e;
+        arr[i * 3] = d.sx * w0 + d.bx * w1 + d.nx * w2 + d.tx * w3;
+        arr[i * 3 + 1] = d.sy * w0 + d.by * w1 + d.ny * w2 + d.ty * w3;
+        arr[i * 3 + 2] = d.sz * w0 + d.bz * w1 + d.nz * w2 + d.tz * w3;
+        sizeArr[i] = d.size * (1 - 0.45 * k);
         if (k >= 1) { d.life = 0; arr[i * 3 + 1] = -10; alphaArr[i] = 0; }
         continue;
       }

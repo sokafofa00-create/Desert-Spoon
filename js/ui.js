@@ -12,6 +12,38 @@ function spawnFloater(text, cls) {
   setTimeout(() => el.remove(), 700);
 }
 
+/* Pickup floaters ("+0.5 kg") accumulate into one live element, so a fast
+   vacuum reads "+1.5 kg" instead of three overlapping "+0.5 kg". It sits
+   up-left of the crosshair: the held tool hangs in from the bottom-right
+   with its head at the crosshair, so the old centre-of-frame spot landed
+   on the nozzle and covered the tool. */
+const PICKUP_FLOATER_AT = { x: 41, y: 33 };
+let pickupFloater = null, pickupKg = 0, pickupTimer = 0;
+function spawnPickupFloater(kg) {
+  pickupKg += kg;
+  const text = '+' + pickupKg.toFixed(1) + ' kg';
+  let el = pickupFloater;
+  if (!el || !el.isConnected) {
+    el = document.createElement('div');
+    el.className = 'floater';
+    el.style.left = (PICKUP_FLOATER_AT.x + (Math.random() * 6 - 3)) + '%';
+    el.style.top = (PICKUP_FLOATER_AT.y + (Math.random() * 4 - 2)) + '%';
+    $('floaters').appendChild(el);
+    pickupFloater = el;
+  } else {
+    // restart the float-up so the running total stays legible
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+  }
+  el.textContent = text;
+  clearTimeout(pickupTimer);
+  pickupTimer = setTimeout(() => {
+    el.remove();
+    if (pickupFloater === el) { pickupFloater = null; pickupKg = 0; }
+  }, 700);
+}
+
 
 /* ---------------- HUD ---------------- */
 function nextGoalText() {

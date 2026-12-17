@@ -624,6 +624,10 @@ const TOOL_LENGTH = { spoon: 0.55, goldenSpoon: 0.63, trowel: 0.62,
 /* Additive suction cone + intake ring, parented to the nozzle tip and hidden
    by default (core.js fades it in while digging). Sized in model units so it
    scales with the tool. */
+/* One intake look for every vacuum: a neutral, low-opacity funnel of the same
+   size relative to the tool. The effect never borrows a tier's colour, so no
+   cone can flare into a bright sheet over the pile. */
+const SUCTION_COLOR = 0x9fb6c8, SUCTION_RADIUS = 0.085, SUCTION_LENGTH = 0.25;
 function makeSuction(color, radius, length) {
   const group = new THREE.Group();
   group.visible = false;
@@ -752,8 +756,7 @@ function buildToolModel(id) {
   }
   /* ---------- vacuum rig parts (tanks, rotors, glows, hoses) ---------- */
   const tankFills = [], spinners = [], glows = [];
-  let nozzlePos = null, tankPoint = null, suctionColor = 0x38bdf8;
-  let suctionRadius = 0.1, suctionLength = 0.28;
+  let nozzlePos = null, tankPoint = null;
   /* Mesh add into a spinner group (same signature as part, different parent). */
   function sm(grp, geo, mat, px, py, pz, rx, ry, rz, sx, sy, sz) {
     const m = new THREE.Mesh(geo, mat);
@@ -1331,7 +1334,6 @@ function buildToolModel(id) {
     part(cyl(0.044, 0.036, 0.032, 14), M(0xf97316, 0.4, 0.2), 0, 0.528, 0.017, 0.1, 0, 0, 1, 1, 0.8);
     part(box(0.094, 0.012, 0.05), rubber, 0, 0.546, 0.019, 0.1, 0, 0, 1, 1, 0.8);
     nozzlePos = [0, 0.556, 0.022];
-    suctionColor = 0x38bdf8; suctionRadius = 0.075; suctionLength = 0.25;
   } else if (id === 'excavator') {
     // Cyclone Canister: red drum vac with glass sight window, top
     // turbine grille under an arched carry handle, and a ribbed chrome
@@ -1358,7 +1360,6 @@ function buildToolModel(id) {
     part(cyl(0.078, 0.046, 0.075, 16), M(0x1f2937, 0.55, 0.3), 0, 0.585, 0.03, 0, 0, 0, 1.05, 1, 0.6);
     part(cyl(0.086, 0.086, 0.018, 16), chrome, 0, 0.622, 0.03, 0, 0, 0, 1.05, 1, 0.6);
     nozzlePos = [0, 0.632, 0.03];
-    suctionColor = 0x38bdf8; suctionRadius = 0.078; suctionLength = 0.24;
   } else if (id === 'yardScraper') {
     // Dune Crawler: wheeled yellow drum vac — dark bumper bands, glass
     // window, fan dome, black ribbed hose and a wide T-head floor
@@ -1386,7 +1387,6 @@ function buildToolModel(id) {
     glowPart(new THREE.SphereGeometry(0.012, 8, 6), 0x7dd3fc, 0x38bdf8, 1.4, -0.105, 0.548, 0.06);
     glowPart(new THREE.SphereGeometry(0.012, 8, 6), 0x7dd3fc, 0x38bdf8, 1.4, 0.105, 0.548, 0.06);
     nozzlePos = [0, 0.612, 0.015];
-    suctionColor = 0x38bdf8; suctionRadius = 0.085; suctionLength = 0.26;
   } else if (id === 'channelCutter') {
     // Wadi Viper: violet capsule vac with gold rattle rings, a flared
     // cobra hood (lathe, flattened front-to-back), glowing yellow eyes
@@ -1419,7 +1419,6 @@ function buildToolModel(id) {
       part(new THREE.ConeGeometry(0.013, 0.075, 8), chrome, sx * 0.045, 0.544, 0.052, 2.55, 0, 0);
     }
     nozzlePos = [0, 0.585, 0.008];
-    suctionColor = 0xc084fc; suctionRadius = 0.085; suctionLength = 0.25;
   } else if (id === 'sluiceRake') {
     // Sluice Storm: twin sight-tube tanks strapped either side of a
     // glowing violet core, ribbed hoses merging in a chrome Y coupling
@@ -1454,7 +1453,6 @@ function buildToolModel(id) {
       }
     });
     nozzlePos = [0, 0.465, 0.018];
-    suctionColor = 0xc084fc; suctionRadius = 0.095; suctionLength = 0.26;
   } else if (id === 'crustBreaker') {
     // Salt Shredder: orange drum vac with glass window, flanking glow
     // slots, a dark gearbox carrying two counter-rotating steel gears
@@ -1480,7 +1478,6 @@ function buildToolModel(id) {
       for (const tx of xs) part(new THREE.ConeGeometry(0.017, 0.07, 5), whiteMat, tx, yy, zz, 0, tx * 4, 0);
     }
     nozzlePos = [0, 0.302, 0.01];
-    suctionColor = 0xc084fc; suctionRadius = 0.1; suctionLength = 0.24;
   } else if (id === 'beltScoop') {
     // Mirage Maelstrom: twin sky-blue sight-tube tanks clamped around a
     // glowing vortex core, a translucent funnel and three orbiting
@@ -1516,7 +1513,6 @@ function buildToolModel(id) {
     swirlRing(0.335, 0.082, -4.2, M(0x38bdf8, 0.3, 0.45), 0.9);
     swirlRing(0.395, 0.099, 3.4, M(0xbae6fd, 0.3, 0.45), 2);
     nozzlePos = [0, 0.45, 0];
-    suctionColor = 0x67e8f9; suctionRadius = 0.105; suctionLength = 0.26;
   } else if (id === 'shardHook') {
     // Glass Phantom: translucent hexagonal ice crystal filled with a
     // sand core, floating halo ring with three orbiting glass shards,
@@ -1560,7 +1556,6 @@ function buildToolModel(id) {
     part(cyl(0.07, 0.036, 0.075, 6), crystalLight, 0, 0.535, 0, 0, 0, 0, 1, 1, 0.75);
     glowPart(new THREE.TorusGeometry(0.066, 0.008, 8, 24), 0xffffff, 0x7dd3fc, 1.5, 0, 0.568, 0, Math.PI / 2, 0, 0, 1, 0.75, 1);
     nozzlePos = [0, 0.582, 0];
-    suctionColor = 0x7dd3fc; suctionRadius = 0.08; suctionLength = 0.25;
     tankPoint = [0, 0.07, 0];
   } else if (id === 'kilnScoop') {
     // Solar Pharaoh: obsidian octagonal canister with gold and lapis
@@ -1579,19 +1574,48 @@ function buildToolModel(id) {
     part(cyl(0.104, 0.1, 0.05, 8), gold, 0, 0.165, 0, 0, Math.PI / 8, 0);
     part(cyl(0.106, 0.106, 0.026, 20), lapis, 0, 0.14, 0);
     windowTank(0.08, 0.14, 0, -0.03, 0.098, 0xf5c542, 0xb45309);
-    function wingShape(sgn) {
-      const sh = new THREE.Shape();
-      sh.moveTo(sgn * 0.05, 0.1);
-      sh.quadraticCurveTo(sgn * 0.13, 0.24, sgn * 0.28, 0.3);
-      sh.quadraticCurveTo(sgn * 0.22, 0.17, sgn * 0.24, 0.06);
-      sh.quadraticCurveTo(sgn * 0.17, 0.08, sgn * 0.15, -0.02);
-      sh.quadraticCurveTo(sgn * 0.11, 0.04, sgn * 0.06, 0);
-      sh.closePath();
-      return sh;
+    /* Gilded wing: a tapered blade swept along a curved spine, with an
+       elliptical cross-section (chord down the span, real thickness across
+       it), so it reads as a wing from any angle instead of a flat sheet
+       seen edge-on. */
+    function wing(sgn, mat) {
+      const SP = 14, AR = 12;
+      const pos = [], idx = [];
+      for (let i = 0; i <= SP; i++) {
+        const t = i / SP;
+        const px = sgn * (0.05 + 0.31 * t - 0.04 * t * t);
+        const py = 0.055 + 0.30 * Math.pow(t, 0.9) - 0.06 * t * t;
+        const pz = -0.118 - 0.05 * Math.sin(Math.PI * t);
+        const chord = 0.15 * Math.pow(1 - t, 0.75) + 0.012;
+        const thick = 0.032 * Math.pow(1 - t, 0.7) + 0.005;
+        const sweep = 0.085 * t * t; // trailing edge lags behind the leading edge
+        for (let k = 0; k <= AR; k++) {
+          const a = (k / AR) * Math.PI * 2;
+          pos.push(px, py + Math.cos(a) * chord * 0.5 - sweep, pz + Math.sin(a) * thick * 0.5);
+        }
+      }
+      const row = AR + 1;
+      for (let i = 0; i < SP; i++) for (let k = 0; k < AR; k++) {
+        const a = i * row + k, b = a + 1, c = a + row, d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      return part(geo, mat, 0, 0, 0);
     }
     for (const sgn of [-1, 1]) {
-      part(new THREE.ExtrudeGeometry(wingShape(sgn), { depth: 0.022, bevelEnabled: false }), gold, 0, 0.04, -0.124);
-      part(new THREE.ExtrudeGeometry(wingShape(sgn), { depth: 0.012, bevelEnabled: false }), goldLight, 0, 0.045, -0.1);
+      wing(sgn, gold);
+      // bright leading-edge rib so the sweep reads even in silhouette
+      const rib = [];
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 8;
+        rib.push([sgn * (0.05 + 0.31 * t - 0.04 * t * t),
+          0.055 + 0.30 * Math.pow(t, 0.9) - 0.06 * t * t + (0.15 * Math.pow(1 - t, 0.75) + 0.012) * 0.5,
+          -0.118 - 0.05 * Math.sin(Math.PI * t)]);
+      }
+      hose(rib, 0.007, goldLight, null, 18);
     }
     part(cyl(0.045, 0.062, 0.08, 10), M(0xb45309, 0.35, 0.7), 0, 0.215, 0);
     part(cyl(0.07, 0.04, 0.05, 12), gold, 0, 0.28, 0);
@@ -1613,7 +1637,6 @@ function buildToolModel(id) {
     part(cyl(0.066, 0.07, 0.016, 16), M(0x1c1917, 0.55, 0.4), 0, 0.55, 0.005);
     glowPart(new THREE.TorusGeometry(0.082, 0.008, 8, 28), 0xffe066, 0xfbbf24, 1.4, 0, 0.56, 0.005, Math.PI / 2);
     nozzlePos = [0, 0.606, 0.005];
-    suctionColor = 0xffc94d; suctionRadius = 0.09; suctionLength = 0.25;
   } else { // unknown id: plain shovel silhouette, never crash the boot
     handle(wood, 0.52, -0.04, 0.027);
     ferrule(0.24);
@@ -1640,12 +1663,12 @@ function buildToolModel(id) {
     const tp = tankPoint || nozzlePos || [0, 0.2, 0];
     tank.position.set(tp[0], tp[1], tp[2]);
     g.add(tank);
-    suction = makeSuction(suctionColor, suctionRadius, suctionLength);
+    suction = makeSuction(SUCTION_COLOR, SUCTION_RADIUS, SUCTION_LENGTH);
     suction.group.position.copy(nozzle.position);
     g.add(suction.group);
   }
   return { group: g, kind, tankFills, spinners, glows, suction, nozzle, tank,
-    suctionColor, moundPos: moundPos.map(v => v * s),
+    moundPos: moundPos.map(v => v * s),
     moundBase: moundBase.map(v => v * s) };
 }
 
