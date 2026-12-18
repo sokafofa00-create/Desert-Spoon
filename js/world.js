@@ -3590,6 +3590,53 @@ function makeDunes() {
   };
   ring(24, 56, 66, 13, 17, 5.0, 8.3, -1.2);   // near ridge
   ring(16, 88, 102, 19, 26, 6.3, 11.5, -1.6); // far ridge, into the fog
+  makeDuneBerm();
+}
+
+/* Backdrop berm: a dune wall that starts half a metre behind the perimeter
+   fence and climbs to a 10-16 m crest within ~15 m of it, so from anywhere
+   inside the yard the ground outside the fence rises straight away instead
+   of running out as a flat empty strip to the far ridges. Decorative only:
+   it sits outside the field and outside the yard bounds, so the heightfield,
+   what is diggable and the player's ground height are untouched. Built as
+   one grid mesh in the shared dune material, so stage palettes recolour it. */
+function makeDuneBerm() {
+  const mat = duneMat || std({ color: 0xd9b380, roughness: 0.95 });
+  const fbm = makeNoise2D(4711);
+  const inX = WORLD_BOUND_X + 1.4, inZ = WORLD_BOUND_Z + 1.4; // just behind the fence
+  const outX = 74, outZ = 71, step = 2;
+  const nx = Math.round((2 * outX) / step) + 1, nz = Math.round((2 * outZ) / step) + 1;
+  const pos = [], idx = [];
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const x = -outX + i * step, z = -outZ + j * step;
+      const dx = Math.max(Math.abs(x) - inX, 0), dz = Math.max(Math.abs(z) - inZ, 0);
+      const d = Math.hypot(dx, dz);
+      let y = 0;
+      if (d > 0) {
+        // rise off the sand within 3 m of the fence, then climb to the crest
+        const foot = Math.min(1, d / 3);
+        const ramp = Math.min(1, d / 15);
+        const crest = 0.45 + 0.55 * (0.5 + 0.5 * fbm(x * 0.035, z * 0.035));
+        const ripple = 0.5 + 0.5 * fbm(x * 0.11 + 3, z * 0.11 + 7);
+        y = foot * (1.2 + 13.5 * ramp * crest) + 1.4 * ramp * ripple;
+      }
+      pos.push(x, y - 0.02, z);
+    }
+  }
+  for (let j = 0; j < nz - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, e = c + 1;
+      idx.push(a, c, b, b, c, e);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const berm = new THREE.Mesh(geo, mat);
+  berm.receiveShadow = false;
+  scene.add(berm);
 }
 
 /* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
