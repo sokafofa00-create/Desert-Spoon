@@ -2225,6 +2225,10 @@ function makeHubDetails() {
    colour, tank fill level (cycles every 500 kg sold, derived from the
    persisted totalRemoved so no save-schema change is needed). */
 function updateHub() {
+  if (skyDomeMat && typeof stormState !== 'undefined') {
+    skyDomeMat.uniforms.uStormMix.value = stormState.cur.mix;
+    skyDomeMat.uniforms.uStorm.value.copy(stormState.dustColor);
+  }
   /* Storm visuals ride this existing per-frame hook (core.js is Dave's);
      they read Dave's stormState absolutely, so a menu pause catches up
      on the next frame instead of drifting. */
@@ -3870,91 +3874,290 @@ window.Contracts = {
   get open_() { return contractsOpen; }
 };
 
-/* Horizon closure (Issue #18): an extended desert floor under and beyond
-   the sand field, plus two overlapping dune rings, so no sky-coloured
-   void or world edge shows behind the field from any reachable point.
-   The floor disc reaches past the fog far plane (190 m), so its own edge
-   is fully fogged out; it shares duneMat so stage palettes recolour it
-   with the dunes. Ring placement is seeded — the old Math.random dunes
-   could leave a gap on the horizon. */
-function makeDunes() {
-  const mat = std({ color: 0xd9b380, roughness: 0.95 });
-  duneMat = mat;
-  // the field is the sand yard; everything past the fence is packed dirt, so
-  // no second sand area shows on any side (Ahmed)
-  const dirtMat = std({ color: 0x8f7350, roughness: 1.0 });
-  /* Ground beyond the field: sand, not a flat plane. The old flat disc read
-     as an empty sheet beyond the perimeter fence (Ahmed); this ring starts
-     at the field edge and swells to 1-3 m of dune within ~25 m, so the fence
-     stands on sand with more sand behind it and the sky above, and no bare
-     ground shows anywhere in the yard's view. */
-  const fbmFloor = makeNoise2D(9137);
-  /* 160 x 40 instead of 96 x 14: the old 16 m radial step was coarser than the
-     lot, so one triangle bridged a flat lot vertex and a raised dune vertex
-     and the floor swelled up through the asphalt pad. */
-  const floorGeo = new THREE.RingGeometry(34, 260, 160, 40);
-  const fp = floorGeo.attributes.position;
-  for (let i = 0; i < fp.count; i++) {
-    const x = fp.getX(i), y = fp.getY(i);
-    const r = Math.hypot(x, y);
-    // the lot pad beyond the yard is flat ground, so the ring must not
-    // swell under it
-    const wz = -y; // the plane is XY before the -90 deg tilt onto the ground
-    const ldx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
-    const ldz = Math.max(LOT.z0 - wz, 0, wz - LOT.z1);
-    const lotD = Math.hypot(ldx, ldz);
-    const lotFlat = 1 - Math.min(1, Math.max(0, (lotD - 3.5) / 2.5));
-    const ramp = Math.min(1, Math.max(0, (r - 34) / 22)) * (1 - lotFlat);
-    const sw = 0.55 + 0.45 * (0.5 + 0.5 * fbmFloor(x * 0.045, y * 0.045));
-    let h = ramp * ramp * (1.1 + 2.2 * sw) + 0.6 * ramp * fbmFloor(x * 0.13 + 4, y * 0.13 + 2);
-    // outright flat under the lot footprint and its skirt, whatever the
-    // neighbours do: the pad edge and the far corner must not hump up
-    if (lotD <= 3.5) h = 0;
-    fp.setZ(i, h);
-  }
-  floorGeo.computeVertexNormals();
-  const floor = new THREE.Mesh(floorGeo, dirtMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.06; // just under the field base (0.02), no z-fight
-  floor.receiveShadow = false;
-  scene.add(floor);
-  const rand = mulberry32(1818);
-  /* Height (b, the vertical semi-axis) is drawn independently of the
-     footprint radius s, and s is narrower than the old 16-23 / 20-30 for
-     the same heights. The old wide, flat ellipsoids (scale.y 0.26-0.40)
-     met their neighbours at a grazing angle, so the two surfaces ran
-     near-coincident along the crossing and showed a thin broken line on
-     the dune face. Steeper flanks cross at a clear angle instead: sampled
-     over the whole annulus, crossings with a normal angle under 22 degrees
-     go from 272 sample cells to 0, while the skyline stays put (min/mean/
-     max crest 3.7/6.5/9.9 m before, 3.2/6.4/9.7 m after). */
-  const ring = (count, rMin, rMax, sMin, sMax, bMin, bMax, y) => {
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + rand() * 0.08;
-      let r = rMin + rand() * (rMax - rMin);
-      const s = sMin + rand() * (sMax - sMin);
-      const b = bMin + rand() * (bMax - bMin);
-      /* The lot pad reaches x 63, so its far end stands inside the near dune
-         ring's band: a dune planted there grows straight out of the asphalt.
-         Push any dune whose body would reach the pad further out along its own
-         bearing until it clears the footprint, instead of dropping it and
-         leaving a hole in the skyline. */
-      const clearR = 2.5; // clearance between a dune's skirt and the pad edge
-      for (let guard = 0; guard < 60; guard++) {
-        const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
-        const dx = Math.max(LOT.x0 - cx, 0, cx - LOT.x1);
-        const dz = Math.max(LOT.z0 - cz, 0, cz - LOT.z1);
-        if (Math.hypot(dx, dz) > s + clearR) break;
-        r += 1.5;
-      }
-      const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), dirtMat);
-      dune.scale.y = b / s;
-      dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-      scene.add(dune);
-    }
+/* ---------------- Behind-the-wall environment ----------------
+   Layered desert backdrop in the spirit of the reference the player
+   pointed at: a clean cobalt-to-pale-cyan gradient sky, a same-colour
+   sand apron immediately behind the container wall, then three sinuous
+   overlapping dune ridges whose crests get paler and lower-contrast with
+   distance, one soft brown dust mass swallowing the north-east horizon,
+   and very sparse readable props (palm pairs, one billboard, barriers, a
+   streetlight). One vertex-coloured terrain mesh carries the apron and
+   all ridges; ripple striping and speckle are baked into vertex colours,
+   so the whole backdrop costs a handful of draw calls and no dynamic
+   shadows or particles. Heights are a function of distance outside the
+   yard rectangle, so ridges wrap every side of the wall and never rise
+   inside the playable yard; the gate corridor north stays low. */
+let skyDomeMat = null;
+let backdropGeo = null;
+let backdropMeta = null;
+const backdropNoise = makeNoise2D(9137);
+const backdropNoise2 = makeNoise2D(4711);
+function backdropSmooth(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+function backdropDist(x, z) {
+  const dx = Math.max(-YARD_WALL.x - x, 0, x - YARD_WALL.x);
+  const dz = Math.max(YARD_WALL.zNorth - z, 0, z - YARD_WALL.zSouth);
+  return Math.hypot(dx, dz);
+}
+function backdropHeightAt(x, z) {
+  const d = backdropDist(x, z);
+  if (d <= 0) return -0.3; // hidden under the yard field/lot
+  // Sinuous crest wander so ridge lines curve instead of tracing the
+  // rectangle at a constant offset.
+  const wander = 12 * backdropNoise(x * 0.016 + 9, z * 0.016 - 4)
+    + 4.5 * backdropNoise2(x * 0.045, z * 0.045);
+  const dd = Math.max(0, d + wander * backdropSmooth(4, 22, d));
+  const band = (centre, width, amp) => {
+    const t = (dd - centre) / width;
+    return amp * Math.exp(-t * t);
   };
-  ring(24, 56, 66, 13, 17, 5.0, 8.3, -1.2);   // near ridge
-  ring(16, 88, 102, 19, 26, 6.3, 11.5, -1.6); // far ridge, into the fog
+  const swell = 0.34 + 1.05 * (0.5 + 0.5 * backdropNoise(x * 0.028 - 7, z * 0.028 + 3));
+  let h = 0.16 * backdropSmooth(0, 7, d);              // apron feather
+  h += band(11, 7, 5.6) * swell;                    // near ridge, towers over the wall
+  h += band(29, 13, 10) * (0.75 + 0.25 * swell);     // mid ridge
+  h += band(58, 24, 17) * (0.8 + 0.2 * swell);        // far ridge
+  h += 10 * backdropSmooth(82, 165, dd);               // horizon rise
+  h += 0.35 * backdropSmooth(6, 30, d)
+    * backdropNoise2(x * 0.11 + 4, z * 0.11 + 2);     // surface undulation
+  // Keep the gate corridor north of the yard low and readable.
+  if (z < YARD_WALL.zNorth) {
+    const corridor = backdropSmooth(5.5, 13, Math.abs(x));
+    h *= 0.38 + 0.62 * corridor;
+  }
+  return h;
+}
+function makeSkyDome() {
+  skyDomeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTop: { value: new THREE.Color('#1f5fc4') },
+      uHorizon: { value: new THREE.Color('#bfe3f5') },
+      uStorm: { value: new THREE.Color('#c9a071') },
+      uStormMix: { value: 0 }
+    },
+    vertexShader: [
+      'varying vec3 vDir;',
+      'void main() {',
+      '  vDir = normalize(position);',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform vec3 uTop;',
+      'uniform vec3 uHorizon;',
+      'uniform vec3 uStorm;',
+      'uniform float uStormMix;',
+      'varying vec3 vDir;',
+      'void main() {',
+      '  float h = clamp(vDir.y, -0.08, 1.0);',
+      '  float t = pow(smoothstep(-0.02, 0.45, h), 0.8);',
+      '  vec3 col = mix(uHorizon, uTop, t);',
+      // warm haze hugging the horizon line, like sunlit dust in the air
+      '  col = mix(col, vec3(0.98, 0.90, 0.76),',
+      '    (1.0 - smoothstep(0.0, 0.16, h)) * 0.35);',
+      '  col = mix(col, uStorm, uStormMix);',
+      '  gl_FragColor = vec4(col, 1.0);',
+      '}'
+    ].join('\n')
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(330, 32, 16), skyDomeMat);
+  dome.frustumCulled = false;
+  dome.renderOrder = -10;
+  scene.add(dome);
+}
+/* Recolour sky + backdrop from the stage palette. Crest/mid/lee/far
+   colours derive from the stage tints so every stage keeps its identity
+   (golden yard, dark wadi, white salt pan, dark glass flats) while the
+   layering and distance fade stay the same. */
+function applyBackdropPalette(stage) {
+  if (!stage || !stage.palette) return;
+  const pal = stage.palette;
+  if (skyDomeMat) {
+    skyDomeMat.uniforms.uTop.value.set(pal.skyTop || pal.sky);
+    skyDomeMat.uniforms.uHorizon.value.set(pal.skyHorizon || pal.sky);
+  }
+  if (!backdropGeo || !backdropMeta) return;
+  const crest = new THREE.Color(pal.tintA).lerp(new THREE.Color('#ffffff'), 0.22);
+  const mid = new THREE.Color(pal.dune);
+  const lee = new THREE.Color(pal.tintB).multiplyScalar(0.72);
+  const far = new THREE.Color(pal.dune)
+    .lerp(new THREE.Color(pal.skyHorizon || pal.sky), 0.3);
+  const pos = backdropGeo.attributes.position;
+  const nor = backdropGeo.attributes.normal;
+  const col = backdropGeo.attributes.color;
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const m = backdropMeta[i];
+    const hK = Math.max(0, Math.min(1, m.h / 11));
+    c.copy(mid).lerp(crest, Math.pow(hK, 0.65));
+    // lee side: slopes facing away from the sun go burnt-orange dark
+    const facing = nor.getX(i) * -0.45 + nor.getZ(i) * 0.62;
+    if (facing < 0) c.lerp(lee, Math.min(0.75, -facing * 1.15));
+    // distance: paler and lower contrast instead of volumetric fog
+    c.lerp(far, backdropSmooth(48, 130, m.d) * 0.55);
+    // contour-following ripple stripes + distance-fading speckle
+    const ripple = 0.94 + 0.06 * Math.sin(m.ripple);
+    const speckle = m.speckle > 0.93
+      ? 1 + 0.16 * (1 - backdropSmooth(18, 70, m.d)) : 1;
+    col.setXYZ(i, c.r * ripple * speckle, c.g * ripple * speckle,
+      c.b * ripple * speckle);
+  }
+  col.needsUpdate = true;
+  if (duneMat) duneMat.color.set(pal.dune);
+}
+function makeBackdropTerrain() {
+  const EXT = 175, STEP = 2.5;
+  const N = Math.floor((EXT * 2) / STEP) + 1;
+  const pos = new Float32Array(N * N * 3);
+  const col = new Float32Array(N * N * 3);
+  backdropMeta = new Array(N * N);
+  let k = 0;
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++, k++) {
+      const x = -EXT + i * STEP, z = -EXT + j * STEP;
+      const h = backdropHeightAt(x, z);
+      pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
+      const hash = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+      backdropMeta[k] = {
+        d: backdropDist(x, z), h,
+        ripple: (x * 0.55 + z * 1.15) + h * 1.7
+          + 2.2 * backdropNoise2(x * 0.08, z * 0.08),
+        speckle: hash - Math.floor(hash)
+      };
+    }
+  }
+  const idx = [];
+  for (let j = 0; j < N - 1; j++) {
+    for (let i = 0; i < N - 1; i++) {
+      const a = j * N + i, b = a + 1, c2 = a + N, d2 = c2 + 1;
+      idx.push(a, c2, b, b, c2, d2);
+    }
+  }
+  backdropGeo = new THREE.BufferGeometry();
+  backdropGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  backdropGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  backdropGeo.setIndex(idx);
+  backdropGeo.computeVertexNormals();
+  const mat = std({ vertexColors: true, roughness: 1.0 });
+  duneMat = mat;
+  const mesh = new THREE.Mesh(backdropGeo, mat);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
+/* One soft brown dust mass swallowing the north-east horizon, like the
+   reference's eastern sandstorm. Static billboards reusing the storm
+   dust texture; the animated storm wall still owns actual storms. */
+function makeBackdropDust() {
+  // Soft radial-alpha sprites, not planes: plane edges read as slabs.
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  let seed = 246813579;
+  const rand = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < 90; i++) {
+    const x = 28 + rand() * 200, y = 70 + rand() * 130, r = 22 + rand() * 58;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    const dark = rand() > 0.45;
+    rg.addColorStop(0, dark ? 'rgba(146,96,48,0.20)' : 'rgba(205,158,96,0.18)');
+    rg.addColorStop(1, 'rgba(170,118,62,0)');
+    g.fillStyle = rg;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  // Dissolve every edge so no rectangle silhouette survives.
+  g.globalCompositeOperation = 'destination-in';
+  const mask = g.createRadialGradient(128, 138, 10, 128, 138, 126);
+  mask.addColorStop(0, 'rgba(0,0,0,1)');
+  mask.addColorStop(0.62, 'rgba(0,0,0,0.85)');
+  mask.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = mask; g.fillRect(0, 0, 256, 256);
+  g.globalCompositeOperation = 'source-over';
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  const puffs = [
+    [58, 20, -52, 125, 52, 0.95],
+    [42, 16, -66, 100, 42, 0.85],
+    [78, 24, -30, 105, 46, 0.78]
+  ];
+  for (const [x, y, z, w, h, o] of puffs) {
+    const mat = new THREE.SpriteMaterial({
+      map: tex, transparent: true, opacity: o, depthWrite: false,
+      fog: false, color: 0xc79a66
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(x, y, z);
+    sprite.scale.set(w, h, 1);
+    sprite.renderOrder = 1;
+    scene.add(sprite);
+  }
+}
+/* Sparse, large, readable props beyond the wall: palm pairs, one
+   billboard with barriers, one streetlight. Asymmetric on purpose. */
+function makeBackdropProps() {
+  // palm pairs east and north-west, singles west and south-east
+  makePalm(21.5, -20, 2.1); makePalm(24.5, -16, 1.7);
+  makePalm(-21, -38, 1.95); makePalm(-24.5, -34.5, 1.6);
+  makePalm(-21.5, 6, 1.9);
+  makePalm(22, 30, 1.85);
+  buildMergedPalms();
+  const dark = std({ color: 0x374151, roughness: 0.6, metalness: 0.35 });
+  // billboard north-east, angled toward the yard
+  const bb = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.6, 0.18),
+    std({ color: 0x2a7d8c, roughness: 0.8 }));
+  board.position.y = 4.4; bb.add(board);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(6.9, 2.35),
+    new THREE.MeshBasicMaterial({ map: hoardingTexture() }));
+  face.position.set(0, 4.4, 0.11); bb.add(face);
+  [-2.6, 2.6].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 4.4, 0.24), dark);
+    post.position.set(px, 2.2, -0.1); bb.add(post);
+  });
+  bb.position.set(26, backdropHeightAt(26, -40) - 0.4, -40);
+  bb.rotation.y = -0.5;
+  scene.add(bb);
+  // red/white barriers under the billboard
+  const stripe = stripeTexture('#f3f4f6', '#dc2626');
+  [[24.5, -38.5, 0.4], [28.5, -37.5, 0.25]].forEach(([x, z, ry]) => {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.55, 0.18),
+      std({ map: stripe, roughness: 0.85 }));
+    bar.position.set(x, backdropHeightAt(x, z) + 0.75, z);
+    bar.rotation.y = ry;
+    scene.add(bar);
+    [-1.05, 1.05].forEach(off => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.8, 0.14), dark);
+      leg.position.set(x + Math.cos(ry) * off,
+        backdropHeightAt(x, z) + 0.4, z - Math.sin(ry) * off);
+      scene.add(leg);
+    });
+  });
+  // one streetlight north, clear of the gate corridor
+  const lampG = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.2, 8), dark);
+  pole.position.y = 3.1; lampG.add(pole);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 0.1), dark);
+  arm.position.set(-0.7, 6.05, 0); lampG.add(arm);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.32),
+    std({ color: 0x1f2937, roughness: 0.5, emissive: 0xffe9a8, emissiveIntensity: 0.9 }));
+  head.position.set(-1.35, 5.98, 0); lampG.add(head);
+  lampG.position.set(19.5, backdropHeightAt(19.5, -37), -37);
+  scene.add(lampG);
+}
+function makeDunes() {
+  makeSkyDome();
+  makeBackdropTerrain();
+  makeBackdropDust();
+  makeBackdropProps();
+  applyBackdropPalette(currentStage);
 }
 
 
@@ -4171,19 +4374,6 @@ function updateStormWall(dt, phase, t) {
   stormWallTex.offset.x = (st.clock * 0.02) % 1; // 0.02/s scroll (s.3.1)
 }
 
-function makeClouds() {
-  const mat = std({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.9 });
-  for (let i = 0; i < 7; i++) {
-    const cl = new THREE.Group();
-    for (let j = 0; j < 3; j++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(2.4 + Math.random() * 1.6, 10, 8), mat);
-      s.scale.y = 0.45; s.position.set(j * 3 - 3, Math.random(), 0);
-      cl.add(s);
-    }
-    cl.position.set((Math.random() - .5) * 140, 26 + Math.random() * 10, (Math.random() - .5) * 140);
-    scene.add(cl);
-  }
-}
 
 function initScene() {
   // Colour pipeline (r149): proper sRGB working space + physical lights,
@@ -4268,7 +4458,7 @@ function initScene() {
   makeHopper(); makeTerminal();
   makeHub();
   makeGate(); makeFences(); makeLotProps(); makeLotPad();
-  makeDunes(); makeStormWall(); makeClouds();
+  makeDunes(); makeStormWall();
   buildDecorations(currentStage);
   initParticles();
   buildHandTool();

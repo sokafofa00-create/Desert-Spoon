@@ -438,7 +438,7 @@ const STAGES = [
       ],
       moundHMin: 2.4, moundHRange: 0.9, sigma: 2.2, cover: 0.12
     },
-    palette: { tintA: '#e8b977', tintB: '#c99a5e', sky: '#7fb6e8', dune: '#d9b380' },
+    palette: { tintA: '#e8b977', tintB: '#c99a5e', sky: '#7fb6e8', skyTop: '#1f5fc4', skyHorizon: '#bfe3f5', dune: '#e0a458' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 200, bonusXp: 200 },
     unlock: null, // first stage: always available
@@ -470,7 +470,7 @@ const STAGES = [
       ],
       moundHMin: 3.0, moundHRange: 1.3, sigma: 2.6, cover: 0.16
     },
-    palette: { tintA: '#c98d54', tintB: '#9c6a38', sky: '#a8c8dc', dune: '#b98a5e' },
+    palette: { tintA: '#c98d54', tintB: '#9c6a38', sky: '#a8c8dc', skyTop: '#4a7fa8', skyHorizon: '#d8e6ea', dune: '#c08a52' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 350, bonusXp: 300 },
     unlock: { requiresStage: 'yard' }, // completing the yard opens the wadi
@@ -510,7 +510,7 @@ const STAGES = [
       ],
       moundHMin: 1.4, moundHRange: 0.5, sigma: 3.8, cover: 0.10
     },
-    palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#cfe3e8', dune: '#e6dcc6',
+    palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#cfe3e8', skyTop: '#7fb2cc', skyHorizon: '#eef4f2', dune: '#e8dfca',
                crust: 'salt', crustK: 0.85, sparkle: 0.8 },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 900, bonusXp: 700 },
@@ -541,7 +541,7 @@ const STAGES = [
       ],
       moundHMin: 3.4, moundHRange: 1.3, sigma: 2.4, cover: 0.14
     },
-    palette: { tintA: '#8a6a4a', tintB: '#4a3a2e', sky: '#8fa6c4', dune: '#7a5a42',
+    palette: { tintA: '#8a6a4a', tintB: '#4a3a2e', sky: '#8fa6c4', skyTop: '#3d5a86', skyHorizon: '#c3cfdd', dune: '#86644a',
                crust: 'glass', crustK: 0.75, sparkle: 1.6 },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 1600, bonusXp: 1200 },
@@ -1313,8 +1313,8 @@ function loadStage(stage, opts) {
     sandView.uniforms.uSparkle.value = stage.palette.sparkle != null ? stage.palette.sparkle : 1;
   scene.add(sandView.mesh);
   scene.background.set(stage.palette.sky);
-  if (scene.fog) scene.fog.color.set(stage.palette.sky);
-  if (duneMat) duneMat.color.set(stage.palette.dune);
+  if (scene.fog) scene.fog.color.set(stage.palette.skyHorizon || stage.palette.sky);
+  if (typeof applyBackdropPalette === 'function') applyBackdropPalette(stage);
   if (gateGroup) gateGroup.position.set(GATE.x, 0, GATE.z);
   updateGateSign();
   buildDecorations(stage);
