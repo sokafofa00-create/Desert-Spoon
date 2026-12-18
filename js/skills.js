@@ -198,17 +198,131 @@ wipeSaveAndReset = async function () {
 };
 
 /* ---- Skill tree panel (DOM built here so index.html stays untouched,
-   same pattern as the volume control in shop.js) ---- */
+   same pattern as the volume control in shop.js) ----
+   Layout follows Ahmed's reference: one radial node tree around a central
+   skill-point hub, connector lines between the nodes, amber icon nodes for
+   anything unlocked or learnable, "?" squares for what a prerequisite still
+   hides, the header block with points and learned count, the hint block on
+   the right, and RESET SKILLS with its note along the bottom. */
 let skillsOpen = false;
-let skillPanel = null, skillBtn = null;
+let skillPanel = null, skillBtn = null, skillTip = null;
+const SKILL_ICON = {
+  'strong-arms':   'M4 17 L10 5 L14 11 L19 3',
+  'wide-scoop':    'M6 9 a5 5 0 1 0 7 7 M12.5 15 L20 21',
+  'long-reach':    'M3 12 h15 M14 7 l5 5 -5 5',
+  'dune-breaker':  'M2 19 L9 7 L13 14 L16 9 L22 19 Z',
+  'deep-pockets':  'M7 9 h10 l1.6 12 H5.4 Z M9 9 a3 3 0 0 1 6 0',
+  'haggler':       'M3 9 h11 l-3.5 -3.5 M21 15 H10 l3.5 3.5',
+  'golden-touch':  'M12 2.5 l2.6 6.4 6.4 2.6 -6.4 2.6 -2.6 6.4 -2.6 -6.4 -6.4 -2.6 6.4 -2.6 Z',
+  'quick-learner': 'M13 2 L6 14 h5 l-1 8 8 -12 h-5 Z',
+  'prospector':    'M10.5 3.5 a7 7 0 1 0 0 14 a7 7 0 0 0 0 -14 M15.5 15.5 L21 21',
+  'desert-sage':   'M3 20 h18 M7 20 l5 -13 l5 13'
+};
+function skillIconSVG(id) {
+  const d = SKILL_ICON[id];
+  if (!d) return '';
+  return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"' +
+    ' stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>';
+}
+/* angle (degrees, 0 = right, -90 = up) and radius from the hub, by tier */
+const SKILL_LAYOUT = {
+  'strong-arms':   { a: -90, r: 88 },
+  'deep-pockets':  { a: 30,  r: 88 },
+  'quick-learner': { a: 150, r: 88 },
+  'wide-scoop':    { a: -125, r: 155 },
+  'long-reach':    { a: -55,  r: 155 },
+  'haggler':       { a: 65,   r: 155 },
+  'prospector':    { a: 115,  r: 155 },
+  'dune-breaker':  { a: -90, r: 215 },
+  'golden-touch':  { a: 30,  r: 215 },
+  'desert-sage':   { a: 150, r: 215 }
+};
+/* which node each connector line runs from (the hub feeds the tier-1 row) */
+const SKILL_PARENT = {
+  'wide-scoop': 'strong-arms', 'long-reach': 'wide-scoop', 'dune-breaker': 'wide-scoop',
+  'haggler': 'deep-pockets', 'golden-touch': 'haggler',
+  'prospector': 'quick-learner', 'desert-sage': 'prospector'
+};
+const SKILL_STAGE_W = 640, SKILL_STAGE_H = 470, SKILL_HUB_X = 320, SKILL_HUB_Y = 245;
+const SKILL_TABS = [['skills', 'SKILLS', true], ['areas', 'AREAS', false],
+  ['collection', 'COLLECTION', false], ['records', 'RECORDS', false]];
 function updateSkillButton() {
   if (!skillBtn) return;
   const pts = skillPointsAvailable();
   skillBtn.textContent = 'SKILLS [K]' + (pts > 0 ? ' · ' + pts + ' pt' : '');
   skillBtn.style.borderColor = pts > 0 ? '#f59e0b' : 'rgba(148,163,184,.45)';
 }
+function ensureSkillStyles() {
+  if (document.getElementById('skill-styles')) return;
+  const st = document.createElement('style');
+  st.id = 'skill-styles';
+  st.textContent = [
+    '#skill-tree{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;',
+    'background:rgba(9,15,26,.78);pointer-events:auto;}',
+    '.sk-card{background:linear-gradient(180deg,#1b2537,#121a28);border:1px solid rgba(120,150,190,.35);',
+    'border-radius:14px;width:min(900px,calc(100% - 24px));max-height:calc(100% - 24px);display:flex;',
+    'flex-direction:column;color:#e6ebf5;font-family:system-ui,sans-serif;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.55);}',
+    '.sk-top{display:flex;align-items:center;gap:8px;padding:9px 12px;background:rgba(96,128,170,.16);',
+    'border-bottom:1px solid rgba(120,150,190,.22);}',
+    '.sk-tab{padding:6px 18px;border-radius:8px;font:700 11px system-ui,sans-serif;letter-spacing:.09em;',
+    'color:#9fb0c8;background:rgba(255,255,255,.04);border:1px solid rgba(140,160,190,.25);cursor:pointer;}',
+    '.sk-tab.on{background:linear-gradient(180deg,#f6c64c,#dfa52c);color:#2a1e05;border-color:#f8d97e;',
+    'box-shadow:0 2px 10px rgba(245,180,60,.35);cursor:default;}',
+    '.sk-tab.soon{opacity:.42;cursor:default;}',
+    '.sk-closehint{margin-left:auto;display:flex;align-items:center;gap:10px;font:600 10px system-ui,sans-serif;',
+    'letter-spacing:.08em;color:#9fb0c8;}',
+    '.sk-x{width:26px;height:26px;border-radius:7px;border:1px solid rgba(140,160,190,.35);background:rgba(255,255,255,.06);',
+    'color:#dbe4f2;font:700 13px system-ui,sans-serif;cursor:pointer;}',
+    '.sk-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:14px 20px 2px;}',
+    '.sk-points{font:800 21px system-ui,sans-serif;letter-spacing:.04em;color:#f6c64c;}',
+    '.sk-level{font:700 10px system-ui,sans-serif;letter-spacing:.1em;color:#9fb0c8;margin-top:5px;}',
+    '.sk-right{text-align:right;}',
+    '.sk-learned{font:800 11px system-ui,sans-serif;letter-spacing:.08em;color:#e6ebf5;}',
+    '.sk-hint{font:500 10.5px/1.55 system-ui,sans-serif;color:#8fa1ba;margin-top:6px;}',
+    '.sk-stage{position:relative;width:100%;height:' + SKILL_STAGE_H + 'px;flex:0 0 auto;}',
+    '.sk-plot{position:absolute;left:50%;top:0;transform:translateX(-50%);width:' + SKILL_STAGE_W +
+      'px;height:' + SKILL_STAGE_H + 'px;}',
+    /* phone width: the same graph, scaled to fit instead of scrolling sideways */
+    '@media (max-width:720px){.sk-stage{height:300px}.sk-plot{transform:translateX(-50%) scale(.6);',
+    'transform-origin:top center}.sk-head{padding:10px 14px 0}.sk-points{font-size:17px}',
+    '.sk-hint{display:none}.sk-tab{padding:6px 10px;font-size:10px}.sk-foot{padding:8px 14px 12px}}',
+    '.sk-links{position:absolute;left:0;top:0;}',
+    '.sk-links line{stroke:rgba(138,158,188,.42);stroke-width:2;}',
+    '.sk-links line.on{stroke:rgba(246,198,76,.8);stroke-width:2.5;}',
+    '.sk-node{position:absolute;width:46px;height:46px;transform:translate(-50%,-50%);border-radius:11px;',
+    'display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(255,255,255,.05);',
+    'border:2px solid rgba(140,160,190,.32);color:#7d8ea6;cursor:pointer;transition:box-shadow .12s,border-color .12s;}',
+    '.sk-node.hidden{border-style:dashed;}',
+    '.sk-node.ready{border-color:#f6c64c;color:#f6c64c;background:rgba(246,198,76,.10);',
+    'box-shadow:0 0 16px rgba(246,198,76,.18);}',
+    '.sk-node.owned{border-color:#f6c64c;background:linear-gradient(180deg,#f6c64c,#dfa52c);color:#2a1e05;',
+    'box-shadow:0 0 18px rgba(246,198,76,.32);}',
+    '.sk-node:hover{box-shadow:0 0 20px rgba(246,198,76,.45);}',
+    '.sk-node.hidden:hover{box-shadow:0 0 14px rgba(140,160,190,.25);}',
+    '.sk-rank{position:absolute;bottom:-8px;right:-8px;background:#0d1626;border:1px solid rgba(140,160,190,.5);',
+    'border-radius:8px;font:700 9px system-ui,sans-serif;padding:1px 4px;color:#cfd8e6;}',
+    '.sk-hub{position:absolute;left:' + SKILL_HUB_X + 'px;top:' + SKILL_HUB_Y + 'px;width:62px;height:62px;',
+    'transform:translate(-50%,-50%) rotate(45deg);border-radius:13px;',
+    'background:linear-gradient(180deg,#f6c64c,#dfa52c);border:2px solid #fbe08a;display:flex;align-items:center;',
+    'justify-content:center;box-shadow:0 0 28px rgba(246,198,76,.45);}',
+    '.sk-hub>div{transform:rotate(-45deg);text-align:center;color:#2a1e05;line-height:1.05;}',
+    '.sk-hub b{display:block;font:800 17px system-ui,sans-serif;}',
+    '.sk-hub span{font:700 8px system-ui,sans-serif;letter-spacing:.12em;}',
+    '.sk-foot{display:flex;align-items:center;gap:18px;padding:10px 20px 16px;border-top:1px solid rgba(120,150,190,.16);}',
+    '.sk-note{font:500 10.5px/1.5 system-ui,sans-serif;color:#8fa1ba;}',
+    '#skill-respec{background:linear-gradient(180deg,#5d80b6,#3f5f92);border:1px solid rgba(180,200,230,.4);',
+    'border-radius:8px;color:#fff;font:700 11px system-ui,sans-serif;letter-spacing:.08em;padding:9px 18px;cursor:pointer;}',
+    '.sk-tip{position:absolute;z-index:6;pointer-events:none;display:none;background:rgba(10,17,29,.97);',
+    'border:1px solid rgba(140,160,190,.5);border-radius:10px;padding:8px 10px;max-width:230px;',
+    'font:500 11px/1.45 system-ui,sans-serif;color:#dfe6f2;box-shadow:0 10px 26px rgba(0,0,0,.5);}',
+    '.sk-tip b{color:#f6c64c;display:block;margin-bottom:2px;font-size:12px;}',
+    '.sk-tip i{display:block;margin-top:4px;color:#9fb0c8;font-style:normal;}'
+  ].join('');
+  document.head.appendChild(st);
+}
 function buildSkillUI() {
   if (skillPanel) return;
+  ensureSkillStyles();
   skillBtn = document.createElement('button');
   skillBtn.id = 'skills-btn';
   skillBtn.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:40;pointer-events:auto;' +
@@ -219,73 +333,98 @@ function buildSkillUI() {
 
   skillPanel = document.createElement('div');
   skillPanel.id = 'skill-tree';
-  skillPanel.style.cssText = 'position:fixed;inset:0;z-index:60;display:none;align-items:center;' +
-    'justify-content:center;background:rgba(15,23,42,.72);pointer-events:auto;';
   skillPanel.innerHTML =
-    '<div style="background:rgba(30,41,59,.97);border:1px solid rgba(148,163,184,.45);border-radius:16px;' +
-    'padding:20px 22px;max-width:860px;width:calc(100% - 32px);max-height:calc(100% - 32px);overflow:auto;' +
-    'color:#e2e8f0;font-family:system-ui,sans-serif;">' +
-    '<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;">' +
-    '<b style="font-size:20px;letter-spacing:.08em;">SKILL TREE</b>' +
-    '<span id="skill-points" style="color:#fbbf24;font-weight:700;"></span>' +
-    '<span style="color:#94a3b8;font-size:12px;">1 point per level · capstones cost 2</span>' +
-    '<span style="flex:1;"></span>' +
-    '<button id="skill-respec" style="pointer-events:auto;background:none;border:1px solid rgba(148,163,184,.5);' +
-    'border-radius:8px;color:#e2e8f0;padding:6px 10px;cursor:pointer;font:600 11px system-ui,sans-serif;">RESET SKILLS</button>' +
-    '<button id="skill-close" style="pointer-events:auto;background:none;border:1px solid rgba(148,163,184,.5);' +
-    'border-radius:8px;color:#e2e8f0;padding:6px 10px;cursor:pointer;font:600 11px system-ui,sans-serif;">CLOSE [K / Esc]</button>' +
-    '</div><div id="skill-branches" style="display:flex;gap:14px;margin-top:14px;flex-wrap:wrap;"></div></div>';
+    '<div class="sk-card">' +
+      '<div class="sk-top">' +
+        SKILL_TABS.map(([id, label, live]) =>
+          '<button class="sk-tab ' + (live ? 'on' : 'soon') + '"' +
+          (live ? '' : ' disabled title="Not built yet"') + '>' + label + '</button>').join('') +
+        '<div class="sk-closehint"><span>K / ESC close</span>' +
+        '<button class="sk-x" id="skill-close">×</button></div>' +
+      '</div>' +
+      '<div class="sk-head">' +
+        '<div><div class="sk-points" id="skill-points"></div>' +
+        '<div class="sk-level" id="skill-level"></div></div>' +
+        '<div class="sk-right"><div class="sk-learned" id="skill-learned"></div>' +
+        '<div class="sk-hint">Hover a skill to read it.<br>Click to learn it.<br>One skill point per level.</div></div>' +
+      '</div>' +
+      '<div class="sk-stage"><div class="sk-plot" id="skill-stage">' +
+        '<svg class="sk-links" id="skill-links" width="' + SKILL_STAGE_W + '" height="' + SKILL_STAGE_H + '"></svg>' +
+        '<div class="sk-hub" id="skill-hub"><div><b id="skill-hub-pts">0</b><span>SP</span></div></div>' +
+      '</div></div>' +
+      '<div class="sk-foot">' +
+        '<div class="sk-note">Sell your sand and finds first,<br>then every point back, free.</div>' +
+        '<button id="skill-respec">RESET SKILLS</button>' +
+      '</div>' +
+    '</div>';
   document.body.appendChild(skillPanel);
+  skillTip = document.createElement('div');
+  skillTip.className = 'sk-tip';
+  skillPanel.appendChild(skillTip);
   $('skill-close').addEventListener('click', closeSkillTree);
   $('skill-respec').addEventListener('click', respecSkills);
   skillPanel.addEventListener('click', e => { if (e.target === skillPanel) closeSkillTree(); });
   updateSkillButton();
 }
+function skillNodePos(id) {
+  const l = SKILL_LAYOUT[id];
+  const rad = l.a * Math.PI / 180;
+  return { x: SKILL_HUB_X + Math.cos(rad) * l.r, y: SKILL_HUB_Y + Math.sin(rad) * l.r };
+}
 function renderSkillTree() {
   updateSkillButton();
   if (!skillPanel || !skillsOpen) return;
-  $('skill-points').textContent = skillPointsAvailable() + ' point(s) available · level ' + state.level;
-  const wrap = $('skill-branches');
-  wrap.innerHTML = '';
-  for (const branch of SKILL_BRANCHES) {
-    const col = document.createElement('div');
-    col.style.cssText = 'flex:1 1 220px;min-width:210px;';
-    col.innerHTML = '<div style="font:700 12px system-ui,sans-serif;letter-spacing:.1em;color:#fbbf24;' +
-      'margin-bottom:8px;">' + branch.name + '</div>';
-    const ids = Object.keys(SKILLS)
-      .filter(id => SKILLS[id].branch === branch.id)
-      .sort((a, b) => SKILLS[a].tier - SKILLS[b].tier);
-    for (const id of ids) {
-      const s = SKILLS[id], rank = skillRank(id), blocker = skillBuyBlocker(id);
-      const pips = '●'.repeat(rank) + '○'.repeat(s.max - rank);
-      const req = s.requires
-        ? '<div style="font-size:11px;color:#94a3b8;">Needs ' +
-          Object.keys(s.requires).map(r => SKILLS[r].name + ' ' + s.requires[r]).join(' + ') + '</div>'
-        : '';
-      const card = document.createElement('div');
-      card.style.cssText = 'background:rgba(255,255,255,.06);border:1px solid ' +
-        (rank > 0 ? 'rgba(245,158,11,.65)' : 'rgba(148,163,184,.3)') +
-        ';border-radius:10px;padding:10px 12px;margin-bottom:8px;opacity:' +
-        (blocker && rank === 0 && !skillPrereqsMet(id) ? '.55' : '1') + ';';
-      card.innerHTML =
-        '<div style="display:flex;justify-content:space-between;gap:8px;">' +
-        '<b style="font-size:14px;">' + s.name + '</b>' +
-        '<span style="color:#fbbf24;font-size:12px;letter-spacing:2px;">' + pips + '</span></div>' +
-        '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">' + s.desc + '</div>' + req;
-      const btn = document.createElement('button');
-      btn.style.cssText = 'margin-top:7px;width:100%;pointer-events:auto;border:0;border-radius:8px;' +
-        'padding:7px 0;font:700 12px system-ui,sans-serif;cursor:pointer;color:#fff;background:' +
-        (blocker ? '#374151' : 'linear-gradient(180deg,#22c55e,#16a34a)') + ';';
-      btn.textContent = rank >= s.max ? 'MAXED'
-        : blocker ? blocker.toUpperCase()
-        : 'LEARN · ' + s.cost + ' PT';
-      btn.disabled = !!blocker;
-      btn.addEventListener('click', () => buySkill(id));
-      card.appendChild(btn);
-      col.appendChild(card);
-    }
-    wrap.appendChild(col);
+  const card = skillPanel.querySelector('.sk-card');
+  const keepScroll = card ? card.scrollTop : 0;
+  const learned = Object.keys(SKILLS).filter(id => skillRank(id) > 0).length;
+  $('skill-points').textContent = skillPointsAvailable() + ' SKILL POINTS';
+  $('skill-level').textContent = 'LEVEL ' + state.level + ' · ' + Math.floor(state.xp) +
+    ' / ' + xpForLevel(state.level) + ' XP';
+  $('skill-learned').textContent = learned + ' / ' + Object.keys(SKILLS).length + ' LEARNED';
+  $('skill-hub-pts').textContent = skillPointsAvailable();
+
+  const stage = $('skill-stage');
+  const links = $('skill-links');
+  [...stage.querySelectorAll('.sk-node')].forEach(n => n.remove());
+  links.innerHTML = '';
+
+  // connector lines: hub -> tier 1, then each skill from the node that gates it
+  for (const id of Object.keys(SKILLS)) {
+    const to = skillNodePos(id);
+    const from = SKILL_PARENT[id] ? skillNodePos(SKILL_PARENT[id]) : { x: SKILL_HUB_X, y: SKILL_HUB_Y };
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', from.x.toFixed(1)); line.setAttribute('y1', from.y.toFixed(1));
+    line.setAttribute('x2', to.x.toFixed(1)); line.setAttribute('y2', to.y.toFixed(1));
+    if (skillRank(id) > 0 || skillPrereqsMet(id)) line.setAttribute('class', 'on');
+    links.appendChild(line);
   }
+
+  for (const id of Object.keys(SKILLS)) {
+    const s = SKILLS[id], rank = skillRank(id), pos = skillNodePos(id);
+    const ready = skillPrereqsMet(id) && !skillBuyBlocker(id);
+    const hidden = !skillPrereqsMet(id);
+    const node = document.createElement('button');
+    node.className = 'sk-node ' + (rank > 0 ? 'owned' : ready ? 'ready' : 'hidden');
+    node.style.left = pos.x + 'px';
+    node.style.top = pos.y + 'px';
+    node.dataset.skill = id;
+    node.innerHTML = (hidden && rank === 0 ? '?' : skillIconSVG(id)) +
+      (s.max > 1 ? '<span class="sk-rank">' + rank + '/' + s.max + '</span>' : '');
+    node.addEventListener('mouseenter', () => {
+      const blocker = skillBuyBlocker(id);
+      skillTip.innerHTML = '<b>' + s.name + '</b>' + s.desc +
+        '<i>Rank ' + rank + ' / ' + s.max + ' · costs ' + s.cost + ' point' + (s.cost > 1 ? 's' : '') +
+        (blocker ? '<br>' + blocker : '<br>Click to learn') + '</i>';
+      skillTip.style.display = 'block';
+      const box = node.getBoundingClientRect(), host = skillPanel.getBoundingClientRect();
+      skillTip.style.left = Math.max(8, box.left - host.left - 90) + 'px';
+      skillTip.style.top = Math.max(8, box.top - host.top + box.height + 8) + 'px';
+    });
+    node.addEventListener('mouseleave', () => { skillTip.style.display = 'none'; });
+    node.addEventListener('click', () => { buySkill(id); });
+    stage.appendChild(node);
+  }
+  if (card) card.scrollTop = keepScroll;
 }
 function openSkillTree() {
   /* paused guard: K must not open the tree over another panel that

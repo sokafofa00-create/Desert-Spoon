@@ -131,6 +131,27 @@
   .small-note { margin-top:14px; font-size:12px; color:#9ca3af; }
   #loading-note { margin-top:14px; font-size:14px; color:#fde68a; font-weight:700; min-height:20px; }
 
+  /* ---------- Scrollbars (Ahmed) ----------
+     The default thin browser bar did not match the panels, so every
+     scrollable surface in the game uses the same bar: slate track, blue
+     grip that turns amber on hover, thin variant for Firefox. */
+  .ds-list, .sk-card, #shop-items, .scrollable {
+    scrollbar-width: thin;
+    scrollbar-color: #5d80b6 rgba(255,255,255,.06);
+  }
+  .ds-list::-webkit-scrollbar, .sk-card::-webkit-scrollbar,
+  #shop-items::-webkit-scrollbar, .scrollable::-webkit-scrollbar { width:10px; height:10px; }
+  .ds-list::-webkit-scrollbar-track, .sk-card::-webkit-scrollbar-track,
+  #shop-items::-webkit-scrollbar-track, .scrollable::-webkit-scrollbar-track {
+    background:rgba(255,255,255,.05); border-radius:6px; }
+  .ds-list::-webkit-scrollbar-thumb, .sk-card::-webkit-scrollbar-thumb,
+  #shop-items::-webkit-scrollbar-thumb, .scrollable::-webkit-scrollbar-thumb {
+    background:linear-gradient(180deg,#6f93c9,#3f5f92); border-radius:6px;
+    border:2px solid transparent; background-clip:padding-box; }
+  .ds-list::-webkit-scrollbar-thumb:hover, .sk-card::-webkit-scrollbar-thumb:hover,
+  #shop-items::-webkit-scrollbar-thumb:hover, .scrollable::-webkit-scrollbar-thumb:hover {
+    background:linear-gradient(180deg,#f6c64c,#dfa52c); background-clip:padding-box; }
+
   /* ---------- Shop ---------- */
   #shop { position:fixed; inset:0; z-index:30; display:none; align-items:center; justify-content:center;
     background:rgba(5,8,16,.72);

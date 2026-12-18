@@ -845,7 +845,22 @@ function shopChips(item, kind) {
   if (mult > 1) html += chip('', 'x' + mult + ' BIGGER', '#fccc24');
   return html;
 }
-function renderShop() {
+/* Scroll memory for the item list (Ahmed): the list is rebuilt from
+   scratch on every buy/equip, which used to throw the player back to the
+   top. Keep the list's own scrollTop, and when a specific row is passed,
+   put that row back at the same height on screen so the thing just acted
+   on does not jump under the pointer. */
+let shopScrollTop = 0;
+function renderShop(anchorId) {
+  const prevList = document.querySelector('#shop-items .ds-list');
+  let anchorOffset = null;
+  if (prevList) {
+    shopScrollTop = prevList.scrollTop;
+    if (anchorId) {
+      const prevRow = prevList.querySelector('[data-item="' + anchorId + '"]');
+      if (prevRow) anchorOffset = prevRow.getBoundingClientRect().top - prevList.getBoundingClientRect().top;
+    }
+  }
   ensureShopStyles();
   $('shop-money').innerHTML = '<span class="ds-balance"><span class="ds-coin">$</span>' +
     state.money.toFixed(2) + '</span>';
@@ -894,6 +909,7 @@ function renderShop() {
     const rarCol = kind === 'tool' && item.rarity ? RARITY[item.rarity] : null;
     const tierColor = rarCol || TIER_COLORS[Math.min(tier, TIER_COLORS.length - 1)];
     const row = document.createElement('div');
+    row.dataset.item = item.id;
     row.className = 'ds-row' + (lock ? ' ds-locked' : '') + (rarCol ? ' ds-rar-row' : '');
     if (rarCol) {
       row.style.borderColor = rarCol + '66';
@@ -932,6 +948,17 @@ function renderShop() {
     list.appendChild(row);
   });
 
+  // restore the scroll position, then pin the acted row to where it was
+  list.addEventListener('scroll', () => { shopScrollTop = list.scrollTop; }, { passive: true });
+  list.scrollTop = shopScrollTop;
+  if (anchorId && anchorOffset !== null) {
+    const row = list.querySelector('[data-item="' + anchorId + '"]');
+    if (row) {
+      list.scrollTop += (row.getBoundingClientRect().top - list.getBoundingClientRect().top) - anchorOffset;
+      shopScrollTop = list.scrollTop;
+    }
+  }
+
   const foot = document.createElement('div');
   foot.className = 'ds-footer';
   foot.textContent = 'E or Esc closes the terminal · skill points are spent in the skill tree (K)';
@@ -957,7 +984,7 @@ function buyItem(id, kind) {
   setTimeout(() => { if (kind === 'tool') sfx.equipTool(); else sfx.equipBag(); }, 190);
   toast('Bought ' + item.name + '!');
   buildHandTool(); applyToolModelScale();
-  renderShop(); updateHUD();
+  renderShop(id); updateHUD();
   saveGame(); // money spent + item owned: persist now, not after a delay
   return true;
 }
@@ -986,11 +1013,12 @@ function equip(id, kind) {
   }
   if (kind === 'tool') sfx.equipTool(); else sfx.equipBag();
   buildHandTool(); applyToolModelScale();
-  renderShop(); updateHUD();
+  renderShop(id); updateHUD();
   saveGame(); // equipBag may auto-sell excess sand: persist cash/XP now
 }
 function openShop() {
   shopOpen = true;
+  shopScrollTop = 0; // a fresh open starts at the top
   renderShop();
   $('shop').classList.add('on');
   if (document.pointerLockElement) document.exitPointerLock();
