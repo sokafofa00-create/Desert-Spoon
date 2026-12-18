@@ -846,7 +846,13 @@ function moveStick(t, zone, knob) {
 
 /* ---------------- Interaction helpers ---------------- */
 function dist2d(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
-function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < 3.4; }
+/* Selling works from a distance the way the shop does: 6 m from the
+   hopper, one constant for nearHopper() and hubTarget() so the prompt
+   pill and E agree. The hopper and the shop are ~14 m apart, so the two
+   radii cannot overlap; the nearest-building rule still decides if they
+   ever do. */
+const HOPPER_RADIUS = 6.0;
+function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < HOPPER_RADIUS; }
 /* The shop is 3.9 x 3.5 m with a collider on all sides, so a tight radius
    forced the player up against the counter and made the back of the shop
    unreachable (the display table's run stands between). Six metres from
@@ -859,9 +865,9 @@ function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.
 function hubTarget() {
   const dh = dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z);
   const dt2 = dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z);
-  if (dh < 3.4 && dh <= dt2) return 'hopper';
+  if (dh < HOPPER_RADIUS && dh <= dt2) return 'hopper';
   if (dt2 < TERMINAL_RADIUS) return 'terminal';
-  if (dh < 3.4) return 'hopper';
+  if (dh < HOPPER_RADIUS) return 'hopper';
   return null;
 }
 function onLot(x, z) { return lotMask(x, z) > 0.5; }
@@ -1159,6 +1165,8 @@ function updateSellAnim(dt) {
     const from = _sellFrom;
     if (toolRig && toolRig.kind === 'vacuum' && toolRig.built && toolRig.built.nozzle) {
       toolNozzleWorld(from);
+    } else if (typeof toolPourEdgeWorld === 'function' && toolPourEdgeWorld(from)) {
+      // dig tools pour off their own blade rim, not from a point in mid-air
     } else {
       from.set(player.pos.x + fx * 0.45, eyeY() - 0.55, player.pos.z + fz * 0.45);
     }
@@ -1479,11 +1487,15 @@ function animate() {
     // than the spoon. The pour also shifts left so its extra tilt does
     // not push the blade out of the right edge.
     const over = Math.max(0, toolScale - 0.78);
-    handTool.position.set(0.34 - over * 0.14 - pour * 0.05 + vib * 0.004,
-      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive + pour * 0.1 + vib * 0.003,
-      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05 - pour * 0.08);
-    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4 + pour * 0.85 + vib * 0.012,
-      vib * 0.01, -0.28 + over * 0.18 - pour * 0.3 + vib * 0.008);
+    /* The pour pivots on the wrist on ONE axis: pitch from 0.40 rad at hold
+       to 1.01 rad at full pour (the blade tips to 58 deg), with the roll
+       held at its hold value so the blade never twists across the view.
+       The hand only lifts a little and pulls back; nothing swings. */
+    handTool.position.set(0.34 - over * 0.14 - pour * 0.02 + vib * 0.004,
+      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive + pour * 0.04 + vib * 0.003,
+      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05 - pour * 0.05);
+    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4 + pour * 0.61 + vib * 0.012,
+      vib * 0.01, -0.28 + over * 0.18 + vib * 0.008);
     handTool.scale.set(toolScale, toolScale * squash, toolScale);
     if (sandMound) {
       const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));

@@ -681,6 +681,17 @@ function setToolFill(built, frac) {
    posed this frame): the nozzle tip for suction/pour streams and the tank
    window for the catch stream. Fall back to the camera origin if no rig. */
 const _toolWorldTmp = new THREE.Vector3();
+/* World position of the held tool's blade rim (dig tools), the point the
+   pour stream starts from. Falls back to false for a vacuum, which pours
+   from its nozzle instead. */
+const _pourEdge = new THREE.Vector3();
+function toolPourEdgeWorld(out) {
+  if (!toolRig || toolRig.kind === 'vacuum' || !toolRig.built || !toolRig.pourEdge) return false;
+  _pourEdge.copy(toolRig.pourEdge);
+  toolRig.built.group.localToWorld(_pourEdge);
+  out.copy(_pourEdge);
+  return true;
+}
 function toolNozzleWorld(out) {
   const v = out || _toolWorldTmp;
   if (toolRig && toolRig.built && toolRig.built.nozzle) return toolRig.built.nozzle.getWorldPosition(v);
@@ -4333,7 +4344,17 @@ function buildHandTool() {
     sandMound.position.set(built.moundPos[0], built.moundPos[1], built.moundPos[2]);
     sandMound.visible = false;
     pose.add(sandMound);
-    toolRig = { kind: 'dig', built };
+    /* The pour leaves from the blade's low rim, which is a different point
+       on every tool: the bowl rim of the spoon, the lip of the trowel, the
+       cutting edge of the shovel. Anchor it on each model's own geometry
+       (built.group is still at identity here) so the stream never starts
+       in mid-air beside the tool. */
+    const bb = new THREE.Box3().setFromObject(built.group);
+    const rim = new THREE.Vector3(
+      built.moundPos[0],
+      built.moundPos[1] - (bb.max.y - bb.min.y) * 0.04,
+      built.moundPos[2] + (bb.max.z - built.moundPos[2]) * 0.82);
+    toolRig = { kind: 'dig', built, pourEdge: rim };
   }
   handTool.add(pose);
   // Same B3 framing as animate() in core.js (which overwrites this every
