@@ -1110,7 +1110,8 @@ function dig(dt, hitOpt) {
   if (!hit) return;
   const tool = TOOLS[state.tool];
   const roomKg = bagCapacity() - state.loadKg;
-  const vol = Math.min(tool.rate * dt, roomKg) / kgPerM3;
+  const digMult = typeof skillDigRateMultiplier === 'function' ? skillDigRateMultiplier(hit) : 1;
+  const vol = Math.min(tool.rate * digMult * dt, roomKg) / kgPerM3;
   // the dig bowl must not eat sand out from under a building or fence panel,
   // even when its centre is on the player's side of the line
   digBlockers.length = 0;
@@ -1150,11 +1151,12 @@ function checkTreasures(hit) {
     if (dist2d(hit.x, hit.z, t.x, t.z) > TOOLS[state.tool].radius + 1.2) continue;
     if (field.depthAt(t.x, t.z) > t.revealDepth) continue;
     state.treasuresFound.push(t.id);
-    state.money += t.value;
+    const treasureValue = typeof skillTreasureValue === 'function' ? skillTreasureValue(t.value) : t.value;
+    state.money += treasureValue;
     addXp(t.xp);
-    sfx.treasure(t.value >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
+    sfx.treasure(treasureValue >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
     spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
-    toast('Treasure found: ' + t.label + '! +$' + t.value + ' +' + t.xp + ' XP', 3400);
+    toast('Treasure found: ' + t.label + '! +$' + treasureValue + ' +' + t.xp + ' XP', 3400);
     saveSoon();
   }
 }
@@ -1178,14 +1180,15 @@ function sellLoad() {
   if (sellAnim) return; // a sale is already pouring — never sell twice
   if (state.loadKg <= 0) { toast('Bag is empty — go dig first!'); sfx.denied(); return; }
   const kg = state.loadKg;
-  const cash = kg * sellPrice();
+  const cash = kg * sellPrice() * (typeof skillSellCashMultiplier === 'function' ? skillSellCashMultiplier(kg) : 1);
   const startMoney = state.money;
   state.money += cash;
   stormState.sales++; /* first-storm gate: one sale done (Phase 4) */
   state.loadKg = 0;
   addXp(kg * XP_PER_KG);
   const fillFrac = Math.min(1, kg / bagCapacity());
-  sellAnim = { kg, cash, startMoney, t: 0, dur: 0.8 + 1.2 * fillFrac, spawnAcc: 0 };
+  const baseSellDur = 0.8 + 1.2 * fillFrac;
+  sellAnim = { kg, cash, startMoney, t: 0, dur: typeof skillUnloadDuration === 'function' ? skillUnloadDuration(baseSellDur) : baseSellDur, spawnAcc: 0 };
   displayedMoney = startMoney; // counter counts up from here in updateSellAnim
   if (kg >= BIG_SALE_KG) sfx.bigSell(); else sfx.sell();
   if (typeof hubFx !== 'undefined' && hubFx.onSell) hubFx.onSell(kg, cash);
@@ -1393,6 +1396,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
+  if (typeof updateSkillRuntime === 'function') updateSkillRuntime(dt);
   if (!started || paused || shopOpen) {
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer
@@ -1425,8 +1429,11 @@ function animate() {
   player.moving = len > 0.01;
   if (player.moving) {
     fwd /= Math.max(1, len); str /= Math.max(1, len);
-    const sprint = keys['shift'] ? 1.7 : 1;
-    const speed = 4.4 * sprint;
+    const move = typeof skillMovementSpeed === 'function'
+      ? skillMovementSpeed(dt, !!keys['shift'], true)
+      : { speed: 4.4 * (keys['shift'] ? 1.7 : 1), sprinting: !!keys['shift'] };
+    const sprint = move.sprinting ? 1.7 : 1;
+    const speed = move.speed;
     const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
     const mx = (-sin * fwd + cos * str) * speed * dt;
     const mz = (-cos * fwd - sin * str) * speed * dt;
@@ -1438,6 +1445,9 @@ function animate() {
       stepAcc = 0;
       if (onLot(player.pos.x, player.pos.z)) sfx.stepHard(); else sfx.stepSand();
     }
+  }
+  if (!player.moving && typeof skillMovementSpeed === 'function') {
+    skillMovementSpeed(dt, false, false);
   }
   // bounds + colliders
   clampWalkBounds();
