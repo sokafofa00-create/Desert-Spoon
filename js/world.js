@@ -174,7 +174,7 @@ let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
    so selling and shopping are one short stop instead of two corners. */
 const HUB_DX = 0; // the hub sits at the lot centre again: the lot is inside the yard
 let hopperPos = new THREE.Vector3(3.6 + HUB_DX, 0, 10);
-let terminalPos = new THREE.Vector3(-6.9 + HUB_DX, 0, 10); // one 5.5 m bay left of the hopper
+let terminalPos = new THREE.Vector3(-10.4 + HUB_DX, 0, 13); // two bays left and 3 m south of the hopper
 /* Integration points for the rest of Phase 2: برين's sell animation streams
    sand to hubFx.hopperMouth and can hook hubFx.onSell(kg, cash); هيرو's hub
    detail can extend hubFx.group. updateHub() (below) drives the scale,
