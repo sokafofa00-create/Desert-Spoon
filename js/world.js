@@ -172,8 +172,9 @@ let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
 /* Phase 2 central hub (Issue #19): hopper + shop stall flank the spawn ->
    sand path at the lot centre (0, 10), fronts facing spawn (south, +z),
    so selling and shopping are one short stop instead of two corners. */
-let hopperPos = new THREE.Vector3(3.6, 0, 10);
-let terminalPos = new THREE.Vector3(-3.6, 0, 10);
+const HUB_DX = 48; // the lot, the hub and their props sit right of the yard
+let hopperPos = new THREE.Vector3(3.6 + HUB_DX, 0, 10);
+let terminalPos = new THREE.Vector3(-3.6 + HUB_DX, 0, 10);
 /* Integration points for the rest of Phase 2: برين's sell animation streams
    sand to hubFx.hopperMouth and can hook hubFx.onSell(kg, cash); هيرو's hub
    detail can extend hubFx.group. updateHub() (below) drives the scale,
@@ -2036,6 +2037,7 @@ function makeHub() {
     colliders.push({ x: lx, z: lz, r: 0.3 });
   });
   makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
+  g.position.x = HUB_DX; // the whole hub rides with the lot, right of the yard
 }
 
 /* Hub detail dressing (Phase 2, هيرو): crates/barrels flanking both
@@ -2380,6 +2382,35 @@ function buildMergedFence() {
     scene.add(posts);
   }
 }
+/* Low timber boundary rail (Ahmed's reference): posts planted in the ground
+   at even spacing with two horizontal rails between them. Used where the
+   sand yard meets the asphalt lot, so the shop side stays visible over it. */
+function timberRail(x0, z0, x1, z1) {
+  ensureFenceAssets();
+  const dx = x1 - x0, dz = z1 - z0;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.4) return;
+  const n = Math.max(1, Math.round(len / 2.6));
+  const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
+  const railMat = std({ color: 0x8a5f36, roughness: 0.9 });
+  [0.55, 1.02].forEach(ry => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.13, 0.1), railMat);
+    rail.position.set((x0 + x1) / 2, ry, (z0 + z1) / 2);
+    rail.rotation.y = rotY;
+    rail.castShadow = true;
+    scene.add(rail);
+  });
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const px = x0 + dx * t, pz = z0 + dz * t;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.35, 0.16), railMat);
+    post.position.set(px, 0.62, pz); // planted: 0.05 of it sits below grade
+    post.castShadow = true;
+    scene.add(post);
+  }
+  if (rotY === 0) addBoxCollider((x0 + x1) / 2, (z0 + z1) / 2, len / 2, 0.12);
+  else addBoxCollider((x0 + x1) / 2, (z0 + z1) / 2, 0.12, len / 2);
+}
 /* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
    panels of at most 3 m so there are no gaps. A dark cap rail and a
    concrete plinth run the full length so panels never float above
@@ -2415,11 +2446,18 @@ function makeFences() {
   ci = fenceRun(-bx, GATE.z, GATE.x - GATE.half, GATE.z, ci);
   ci = fenceRun(GATE.x + GATE.half, GATE.z, bx, GATE.z, ci);
   ci = fenceRun(-bx, GATE.z, -bx, bz, ci);   // west
-  ci = fenceRun(bx, GATE.z, bx, bz, ci);     // east
+  // east: the yard's right boundary. Container panels north and south of the
+  // lot, a low timber rail where the lot is, and one opening onto the
+  // walkway so the player can reach the shop and the hopper.
+  ci = fenceRun(bx, GATE.z, bx, 2, ci);
+  ci = fenceRun(bx, 18, bx, bz, ci);
+  timberRail(bx, 2, bx, 8);
+  timberRail(bx, 14, bx, 18);
   ci = fenceRun(-bx, bz, bx, bz, ci);        // south
   // lot fence (hub yard): south + sides, open to the sand at the north end
   ci = fenceRun(LOT.x0 - 0.6, LOT.z1 + 0.6, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
-  ci = fenceRun(LOT.x0 - 0.6, LOT.z0, LOT.x0 - 0.6, LOT.z1 + 0.6, ci);
+  // the lot's yard-facing side is the arena boundary itself (container
+  // panels plus the timber rail and its opening), so no fence here
   ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
   // one flat advertising board on the south lot fence, facing into the
   // yard; the fence collider behind it already blocks the player
@@ -3057,14 +3095,14 @@ function makeYardApron() {
   scene.add(apron);
 }
 function makeLotProps() {
-  makeContractsBoard(-5, 16.6);
-  makeWaterTank(12.6, 13.2);
-  makeCart(-12.3, 10.5, 0xd97706);
-  makeCart(5.8, 16.7, 0x2563eb);
-  makeRockCluster(-13.6, 6.4, 1);
-  makeRockCluster(13.9, 8.4, 0.9);
-  makeRockCluster(-9, 17.1, 0.8);
-  makeRockCluster(-3.6, 3.1, 0.75);
+  makeContractsBoard(-5 + HUB_DX, 16.6);
+  makeWaterTank(12.6 + HUB_DX, 13.2);
+  makeCart(-12.3 + HUB_DX, 10.5, 0xd97706);
+  makeCart(5.8 + HUB_DX, 16.7, 0x2563eb);
+  makeRockCluster(-13.6 + HUB_DX, 6.4, 1);
+  makeRockCluster(13.9 + HUB_DX, 8.4, 0.9);
+  makeRockCluster(-9 + HUB_DX, 17.1, 0.8);
+  makeRockCluster(-3.6 + HUB_DX, 3.1, 0.75);
 }
 
 /* ---------------- Contracts board (Option A) ----------------
@@ -3079,7 +3117,7 @@ function makeLotProps() {
    the 3.0 m board radius never overlaps the terminal (3.2 m) or hopper
    (3.4 m) radii, and the key handler additionally refuses to open while
    hubTarget() resolves to either, so E never conflicts with them. */
-const CONTRACT_BOARD = { x: -5, z: 16.6, radius: 3.0 };
+const CONTRACT_BOARD = { x: -5 + HUB_DX, z: 16.6, radius: 3.0 };
 const CONTRACTS = [
   { id: 'clear-20',  name: 'First Clearing', goalKg: 20,  reward: 30 },
   { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },
@@ -3654,6 +3692,9 @@ window.Contracts = {
 function makeDunes() {
   const mat = std({ color: 0xd9b380, roughness: 0.95 });
   duneMat = mat;
+  // the field is the sand yard; everything past the fence is packed dirt, so
+  // no second sand area shows on any side (Ahmed)
+  const dirtMat = std({ color: 0xb08a5a, roughness: 1.0 });
   /* Ground beyond the field: sand, not a flat plane. The old flat disc read
      as an empty sheet beyond the perimeter fence (Ahmed); this ring starts
      at the field edge and swells to 1-3 m of dune within ~25 m, so the fence
@@ -3670,7 +3711,7 @@ function makeDunes() {
     fp.setZ(i, ramp * ramp * (1.1 + 2.2 * sw) + 0.6 * ramp * fbmFloor(x * 0.13 + 4, y * 0.13 + 2));
   }
   floorGeo.computeVertexNormals();
-  const floor = new THREE.Mesh(floorGeo, mat);
+  const floor = new THREE.Mesh(floorGeo, dirtMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.06; // just under the field base (0.02), no z-fight
   floor.receiveShadow = false;
@@ -4008,7 +4049,14 @@ function initScene() {
   scene.add(southStrip);
 
   makeYardApron();
-  makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
+  makeHopper(); makeTerminal();
+  // makeHub lays its props out around the origin and then offsets the whole
+  // group to the lot side, so the colliders it pushed move with it
+  const hubC0 = colliders.length, hubB0 = boxColliders.length;
+  makeHub();
+  for (let i = hubC0; i < colliders.length; i++) colliders[i].x += HUB_DX;
+  for (let i = hubB0; i < boxColliders.length; i++) boxColliders[i].x += HUB_DX;
+  makeGate(); makeFences(); makeLotProps();
   makeDunes(); makeStormWall(); makeClouds();
   buildDecorations(currentStage);
   initParticles();

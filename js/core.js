@@ -379,7 +379,9 @@ const crosshair = $('crosshair');
    startup crash after the step-zero split; FIELD fix merged via PR #47,
    LOT rides with the Phase 2 sell hub). */
 const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
-const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+// The lot and the hub sit beyond the yard's right boundary (x 33), so the
+// whole dig field stays one enclosed sand rectangle.
+const LOT = { x0: 33, x1: 63, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
 
 /* ---------------- Economy pacing (Phase 3 wave 2, Dave) ----------------
    Model: one sell cycle = fill the bag (capacity / tool rate) + ~12 s
@@ -422,7 +424,7 @@ const STAGES = [
     sellPrice: 1.00, // $ per kg
     totalSandKg: 13200, // finite sand (game kg)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 0, z: 14 },
+    spawn: { x: 48, z: 14 },
     layout: {
       seed: 1337, moundSeed: 4242,
       mounds: [
@@ -454,7 +456,7 @@ const STAGES = [
     sellPrice: 1.50, // darker wadi sand sells for more (wave-2 pacing, see ECONOMY)
     totalSandKg: 24300, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 0, z: 14 },
+    spawn: { x: 48, z: 14 },
     layout: {
       seed: 90210, moundSeed: 777,
       // two mound walls with a winding channel between them — a wadi
@@ -495,7 +497,7 @@ const STAGES = [
     totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 0, z: 14 },
+    spawn: { x: 48, z: 14 },
     layout: {
       seed: 24601, moundSeed: 515,
       mounds: [
@@ -526,7 +528,7 @@ const STAGES = [
     totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
     bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 0, z: 14 },
+    spawn: { x: 48, z: 14 },
     layout: {
       seed: 31415, moundSeed: 2718,
       mounds: [
