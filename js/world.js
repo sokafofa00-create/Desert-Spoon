@@ -172,7 +172,7 @@ let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
 /* Phase 2 central hub (Issue #19): hopper + shop stall flank the spawn ->
    sand path at the lot centre (0, 10), fronts facing spawn (south, +z),
    so selling and shopping are one short stop instead of two corners. */
-const HUB_DX = 48; // the lot, the hub and their props sit right of the yard
+const HUB_DX = 0; // the hub sits at the lot centre again: the lot is inside the yard
 let hopperPos = new THREE.Vector3(3.6 + HUB_DX, 0, 10);
 let terminalPos = new THREE.Vector3(-3.6 + HUB_DX, 0, 10);
 /* Integration points for the rest of Phase 2: برين's sell animation streams
@@ -193,7 +193,7 @@ let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, gateFeeSign = null, duneMat = null, decorGroup = null;
 let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
 let handTool = null, sandMound = null, toolRig = null;
-let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
+let WORLD_BOUND_X = 17, WORLD_BOUND_Z = 28; // replaced from stage bounds by loadStage
 const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
 /* Rectangular colliders {x, z, hx, hz} (centre + half extents, axis-aligned):
    every fence panel and both buildings. Player collision pushes out of
@@ -2037,7 +2037,7 @@ function makeHub() {
     colliders.push({ x: lx, z: lz, r: 0.3 });
   });
   makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
-  g.position.x = HUB_DX; // the whole hub rides with the lot, right of the yard
+  g.position.x = HUB_DX; // lot centre (0 now: the lot is inside the yard)
 }
 
 /* Hub detail dressing (Phase 2, هيرو): crates/barrels flanking both
@@ -2284,45 +2284,94 @@ function makeGate() {
    rectangular collider per panel, plus the lot fence. The north run sits on
    the gate line and leaves the gate span open — the only way out, and only
    once the stage gate opens. Geometries/materials are shared by all panels. */
-let fencePanelGeo = null, fencePostGeo = null, fenceMats = null;
-let fencePostMat = null, fencePlinthMat = null, fencePanelCount = 0;
-const fencePostKeys = new Set();
-// Panels/posts are collected as transforms while the runs are laid out,
-// then merged into one mesh per panel colour plus one post mesh (PR #64
-// perf fix): 105 panel meshes + 107 post meshes became 5 draw calls.
-// All five cast shadows, so the fence shadow costs at most 5 extra
-// shadow-pass draw calls. Colliders stay per panel.
-const fencePanelTransforms = [[], [], [], []];
-const fencePostPositions = [];
-// ART-DIRECTION 4.2 colour cycle: rust, teal, silver repeating, with a
-// mustard accent every seventh panel. The counter threads through every
-// run, so the cycle never restarts at a corner and no two neighbouring
-// panels share a colour.
-const FENCE_COLOUR_ORDER = [0, 1, 2, 0, 1, 2, 3];
+/* Container wall (Ahmed's reference photo): the yard is enclosed by one
+   continuous wall of shipping-container panels. Panels abut edge to edge
+   with only a thin seam between them, every panel is the same height so the
+   top line runs unbroken around the corners, the corrugation and the door
+   hardware are drawn into the panel texture, and the container colours
+   (red / blue / teal / grey / orange) cycle so no two neighbours match.
+   The wall stands on the yard line (YARD_WALL, js/core.js) with the gate
+   span left open on the north run. */
+const WALL_H = 2.6;      // one 20-ft container: every panel the same height
+const WALL_T = 0.24;     // panel thickness
+const WALL_BURY = 0.6;   // foot buried under the sand, so no gap on any slope
+let wallPanelGeo = null, wallMats = null, wallTrimMat = null;
+let fencePanelCount = 0;
+// Panels are collected as transforms while the runs are laid out, then
+// merged into one mesh per colour plus one trim mesh and one door mesh
+// (PR #64 perf fix, kept): the whole wall is a handful of draw calls.
+const wallPanelTransforms = [[], [], [], [], []];
+const wallDoorTransforms = [];
+const wallRunTrims = [];      // continuous cap + kick plate, one pair per run
+const fencePostPositions = []; // corner posts only
+/* Container paint, base and shaded rib (from Ahmed's reference photo). */
+const WALL_COLOURS = [
+  ['#bf3b2c', '#93291d'],  // container red
+  ['#35618c', '#26486b'],  // container blue
+  ['#1f6f74', '#155055'],  // teal
+  ['#9ba4a9', '#7b8489'],  // weathered grey
+  ['#bf6a2b', '#8f4b1c']   // container orange
+];
+// The cycle runs through every run and every corner, so two neighbouring
+// panels never share a colour and the pattern does not restart at a corner.
+const WALL_COLOUR_ORDER = [0, 2, 1, 4, 3, 0, 3, 1, 4, 2];
+/* Panel texture: vertical container corrugation (8 ribs per metre, lit edge
+   and shaded face), a thin dark seam down both edges so neighbouring panels
+   read as separate boxes, and on door panels the two leaves with their
+   locking bars, hinges and the horizontal door header. */
+function containerTexture(a, b, door) {
+  return canvasTexture(256, (g, s) => {
+    g.fillStyle = a; g.fillRect(0, 0, s, s);
+    const ribs = 8, w = s / ribs;
+    for (let i = 0; i < ribs; i++) {
+      const x = i * w;
+      g.fillStyle = b; g.fillRect(x + w * 0.5, 0, w * 0.5, s);
+      g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(x, 0, 2, s);
+      g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(x + w * 0.5 - 2, 0, 2, s);
+    }
+    if (door) {
+      // two leaves: centre split, 4 locking bars per leaf, hinge plates
+      g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(s / 2 - 2, 0, 4, s);
+      const bar = (x) => {
+        g.fillStyle = 'rgba(0,0,0,.42)'; g.fillRect(x - 4, 0, 8, s);
+        g.fillStyle = 'rgba(255,255,255,.30)'; g.fillRect(x - 2, 0, 3, s);
+      };
+      [0.09, 0.2, 0.8, 0.91].forEach(f => bar(s * f));
+      g.fillStyle = 'rgba(0,0,0,.30)';
+      g.fillRect(0, s * 0.06, s, 3); g.fillRect(0, s * 0.94, s, 3);
+      g.fillStyle = 'rgba(255,255,255,.10)';
+      g.fillRect(0, s * 0.06 + 3, s, 2); g.fillRect(0, s * 0.94 + 3, s, 2);
+      [0.22, 0.44, 0.66, 0.88].forEach(f => {
+        g.fillStyle = 'rgba(0,0,0,.35)';
+        g.fillRect(s * 0.03, s * f, 10, 6);
+        g.fillRect(s * 0.97 - 10, s * f, 10, 6);
+      });
+    }
+    // seam: a thin dark line at both panel edges, nothing else
+    g.fillStyle = 'rgba(0,0,0,.55)';
+    g.fillRect(0, 0, 3, s); g.fillRect(s - 3, 0, 3, s);
+  }, 1);
+}
 function ensureFenceAssets() {
-  if (fencePanelGeo) return;
-  fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
-  fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
-  fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
-               ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
-    .map(pair => std({ color: 0xe1eaf5, map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
-  fencePostMat = std({ color: 0x2a3850, roughness: 0.7 });
-  fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
+  if (wallPanelGeo) return;
+  wallPanelGeo = new THREE.BoxGeometry(1, WALL_H + WALL_BURY, WALL_T);
+  wallMats = WALL_COLOURS.map(pair => std({
+    color: 0xffffff, map: containerTexture(pair[0], pair[1], false),
+    roughness: 0.72, emissive: new THREE.Color(pair[0]), emissiveIntensity: 0.10
+  }));
+  wallMats.door = WALL_COLOURS.map(pair => std({
+    color: 0xffffff, map: containerTexture(pair[0], pair[1], true),
+    roughness: 0.72, emissive: new THREE.Color(pair[0]), emissiveIntensity: 0.10
+  }));
+  wallTrimMat = std({ color: 0x39424b, roughness: 0.75 }); // cap + kick plate
 }
-function addFencePost(x, z) {
-  const key = Math.round(x * 20) + ',' + Math.round(z * 20);
-  if (fencePostKeys.has(key)) return; // one post per joint, corners included
-  fencePostKeys.add(key);
-  fencePostPositions.push([x, z]);
-}
-function fencePanel(x, z, rotY, len, ci) {
+function wallPanel(x, z, rotY, len, ci, door) {
   ensureFenceAssets();
-  const colour = FENCE_COLOUR_ORDER[ci % FENCE_COLOUR_ORDER.length];
-  fencePanelTransforms[colour].push({ x, z, rotY, len });
-  addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
+  const colour = WALL_COLOUR_ORDER[ci % WALL_COLOUR_ORDER.length];
+  wallPanelTransforms[colour].push({ x, z, rotY, len, door });
   // one rectangular collider per panel, exactly the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.06);
-  else addBoxCollider(x, z, 0.06, len / 2);
+  if (rotY === 0) addBoxCollider(x, z, len / 2, WALL_T / 2);
+  else addBoxCollider(x, z, WALL_T / 2, len / 2);
   fencePanelCount++;
 }
 /* Merge already-transformed indexed geometries (position/normal/uv,
@@ -2353,122 +2402,95 @@ function mergeGeometries(geos) {
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   return out;
 }
-/* Build the merged fence meshes from the collected transforms: one
-   mesh per panel colour, one for all posts. Same geometry, materials
-   and placement as the per-panel meshes they replace. castShadow on:
-   five merged meshes add at most five shadow-pass draw calls (the
-   pre-merge fence redrew every panel), panels still receive. */
+/* Build the merged wall: one mesh per panel colour (plain and door
+   faces), one trim mesh for every run's cap and kick plate, one mesh for
+   the corner posts. */
 function buildMergedFence() {
   ensureFenceAssets();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
   const e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  fencePanelTransforms.forEach((list, colour) => {
+  const addMerged = (list, mats, key) => {
     if (!list.length) return;
     const geos = list.map(t => {
       q.setFromEuler(e.set(0, t.rotY, 0));
-      m4.compose(v.set(t.x, 1.2, t.z), q, sc.set(t.len / 3.0, 1, 1));
-      return fencePanelGeo.clone().applyMatrix4(m4);
+      m4.compose(v.set(t.x, (WALL_H - WALL_BURY) / 2, t.z), q, sc.set(t.len, 1, 1));
+      return wallPanelGeo.clone().applyMatrix4(m4);
     });
-    const mesh = new THREE.Mesh(mergeGeometries(geos), fenceMats[colour]);
+    const mesh = new THREE.Mesh(mergeGeometries(geos), mats);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
+  };
+  wallPanelTransforms.forEach((list, colour) => {
+    addMerged(list.filter(t => !t.door), wallMats[colour]);
+    addMerged(list.filter(t => t.door), wallMats.door[colour]);
   });
+  // one unbroken top line and one kick plate per run
+  const trims = [];
+  for (const r of wallRunTrims) {
+    const cap = new THREE.BoxGeometry(r.len + WALL_T, 0.14, WALL_T + 0.06);
+    q.setFromEuler(e.set(0, r.rotY, 0));
+    m4.compose(v.set((r.x0 + r.x1) / 2, WALL_H + 0.07, (r.z0 + r.z1) / 2), q, sc.set(1, 1, 1));
+    trims.push(cap.applyMatrix4(m4));
+    const kick = new THREE.BoxGeometry(r.len + WALL_T, 0.34, WALL_T + 0.04);
+    m4.compose(v.set((r.x0 + r.x1) / 2, 0.17, (r.z0 + r.z1) / 2), q, sc.set(1, 1, 1));
+    trims.push(kick.applyMatrix4(m4));
+  }
+  if (trims.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(trims), wallTrimMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
   if (fencePostPositions.length) {
+    const geo = new THREE.BoxGeometry(0.34, WALL_H + 0.2, 0.34);
     const geos = fencePostPositions.map(([x, z]) =>
-      fencePostGeo.clone().applyMatrix4(m4.makeTranslation(x, 1.27, z)));
-    const posts = new THREE.Mesh(mergeGeometries(geos), fencePostMat);
+      geo.clone().applyMatrix4(m4.makeTranslation(x, (WALL_H + 0.2) / 2 - 0.05, z)));
+    const posts = new THREE.Mesh(mergeGeometries(geos), wallTrimMat);
     posts.castShadow = true;
+    posts.receiveShadow = true;
     scene.add(posts);
   }
 }
-/* Low timber boundary rail (Ahmed's reference): posts planted in the ground
-   at even spacing with two horizontal rails between them. Used where the
-   sand yard meets the asphalt lot, so the shop side stays visible over it. */
-function timberRail(x0, z0, x1, z1) {
-  ensureFenceAssets();
-  const dx = x1 - x0, dz = z1 - z0;
-  const len = Math.hypot(dx, dz);
-  if (len < 0.4) return;
-  const n = Math.max(1, Math.round(len / 2.6));
-  const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
-  const railMat = std({ color: 0x8a5f36, roughness: 0.9 });
-  [0.55, 1.02].forEach(ry => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.13, 0.1), railMat);
-    rail.position.set((x0 + x1) / 2, ry, (z0 + z1) / 2);
-    rail.rotation.y = rotY;
-    rail.castShadow = true;
-    scene.add(rail);
-  });
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const px = x0 + dx * t, pz = z0 + dz * t;
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.35, 0.16), railMat);
-    post.position.set(px, 0.62, pz); // planted: 0.05 of it sits below grade
-    post.castShadow = true;
-    scene.add(post);
-  }
-  if (rotY === 0) addBoxCollider((x0 + x1) / 2, (z0 + z1) / 2, len / 2, 0.12);
-  else addBoxCollider((x0 + x1) / 2, (z0 + z1) / 2, 0.12, len / 2);
-}
-/* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
-   panels of at most 3 m so there are no gaps. A dark cap rail and a
-   concrete plinth run the full length so panels never float above
-   uneven sand. Returns the next colour index. */
+/* One axis-aligned run of container panels from (x0, z0) to (x1, z1).
+   Panels are equal length and abut exactly, so the run reads as one wall
+   with thin seams; a continuous cap rail and kick plate run its whole
+   length, so the top line never steps. Returns the next colour index. */
 function fenceRun(x0, z0, x1, z1, ci) {
   ensureFenceAssets();
   const dx = x1 - x0, dz = z1 - z0;
   const len = Math.hypot(dx, dz);
-  const n = Math.max(1, Math.ceil(len / 3.0));
+  const n = Math.max(1, Math.round(len / 3.0));
   const panelLen = len / n;
   const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.16), fencePostMat);
-  cap.position.set((x0 + x1) / 2, 2.44, (z0 + z1) / 2);
-  cap.rotation.y = rotY;
-  cap.castShadow = true;
-  scene.add(cap);
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.2), fencePlinthMat);
-  plinth.position.set((x0 + x1) / 2, 0.11, (z0 + z1) / 2);
-  plinth.rotation.y = rotY;
-  plinth.receiveShadow = true;
-  scene.add(plinth);
-  addFencePost(x0, z0);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
-    fencePanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++);
+    wallPanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++, (ci % 4) === 0);
   }
+  wallRunTrims.push({ x0, z0, x1, z1, rotY, len });
   return ci;
 }
 function makeFences() {
-  const bx = WORLD_BOUND_X, bz = WORLD_BOUND_Z;
+  const W = YARD_WALL.x, ZN = YARD_WALL.zNorth, ZS = YARD_WALL.zSouth;
   let ci = 0;
-  // arena perimeter: north run on the gate line, gate span left open
-  ci = fenceRun(-bx, GATE.z, GATE.x - GATE.half, GATE.z, ci);
-  ci = fenceRun(GATE.x + GATE.half, GATE.z, bx, GATE.z, ci);
-  ci = fenceRun(-bx, GATE.z, -bx, bz, ci);   // west
-  // east: the yard's right boundary. Container panels north and south of the
-  // lot, a low timber rail where the lot is, and one opening onto the
-  // walkway so the player can reach the shop and the hopper.
-  ci = fenceRun(bx, GATE.z, bx, 2, ci);
-  ci = fenceRun(bx, 18, bx, bz, ci);
-  timberRail(bx, 2, bx, 8);
-  timberRail(bx, 14, bx, 18);
-  ci = fenceRun(-bx, bz, bx, bz, ci);        // south
-  // lot fence (hub yard): south + sides, open to the sand at the north end
-  ci = fenceRun(LOT.x0 - 0.6, LOT.z1 + 0.6, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
-  // the lot's yard-facing side is the arena boundary itself (container
-  // panels plus the timber rail and its opening), so no fence here
-  ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
-  // one flat advertising board on the south lot fence, facing into the
-  // yard; the fence collider behind it already blocks the player
-  const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
-  board.position.set(10.5 + HUB_DX, 1.55, LOT.z1 + 0.49);
+  // north run on the gate line, the 9 m gate span left open
+  ci = fenceRun(-W, ZN, GATE.x - GATE.half, ZN, ci);
+  ci = fenceRun(GATE.x + GATE.half, ZN, W, ZN, ci);
+  ci = fenceRun(-W, ZN, -W, ZS, ci);   // west
+  ci = fenceRun(W, ZN, W, ZS, ci);     // east
+  ci = fenceRun(-W, ZS, W, ZS, ci);    // south, closes the box behind the lot
+  // corner posts close the four joints, so no gap shows through a corner
+  for (const [x, z] of [[-W, ZN], [W, ZN], [-W, ZS], [W, ZS]]) fencePostPositions.push([x, z]);
+  // the advertising board hangs on the inside face of the north wall, west
+  // of the gate, where it reads from the yard and from the lot
+  const boardX = -10.5, boardZ = ZN + WALL_T / 2 + 0.02;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), wallTrimMat);
+  board.position.set(boardX, 1.75, boardZ + 0.04);
   board.castShadow = true;
   scene.add(board);
   const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.15),
     std({ map: hoardingTexture(), roughness: 0.85 }));
-  boardFace.position.set(10.5 + HUB_DX, 1.55, LOT.z1 + 0.44);
-  boardFace.rotation.y = Math.PI;
+  boardFace.position.set(boardX, 1.75, boardZ + 0.09);
   scene.add(boardFace);
   buildMergedFence();
 }
@@ -3075,21 +3097,22 @@ function makeRockCluster(x, z, s) {
   scene.add(g);
   colliders.push({ x, z, r: 1.05 * (s || 1) });
 }
-/* B7a: one asphalt apron under the whole yard (66 x 60, fence to
-   fence), replacing the old 30 x 16 lot plane. It sits at 0.005,
-   under the 0.02 sand base, so wherever sand is dug away inside the
-   fence the same dashed-bay asphalt shows, connected, with no seam
-   at the old lot edge. No collider: the sand base above it is the
-   ground the player walks and digs on. Material is the B6-reviewed
-   lot material verbatim (near-neutral tint, low sky-environment
-   share so shadowed asphalt stays warm grey, faint warm emissive);
-   asphaltTexture() now repeats 9 x 8, same tile density as before. */
+/* B7a: one asphalt apron under the walled yard (34 x 46, wall to wall),
+   replacing the old 66 x 60 plane that covered the old yard. It sits at
+   0.005, under the 0.02 sand base, so wherever sand is dug away inside the
+   wall the same dashed-bay asphalt shows, connected, with no seam at the
+   lot edge. No collider: the sand base above it is the ground the player
+   walks and digs on. Material is the B6-reviewed lot material verbatim
+   (near-neutral tint, low sky-environment share so shadowed asphalt stays
+   warm grey, faint warm emissive); asphaltTexture() repeats 9 x 8. */
 function makeYardApron() {
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(66, 60),
+  const w = YARD_WALL.x * 2;
+  const d = YARD_WALL.zSouth - YARD_WALL.zNorth;
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
     std({ map: asphaltTexture(), color: 0xf6f3e9, roughness: 0.95, emissive: 0x16100a }));
   apron.material.envMapIntensity = 0.22;
   apron.rotation.x = -Math.PI / 2;
-  apron.position.set(0, 0.005, 0);
+  apron.position.set(0, 0.005, (YARD_WALL.zNorth + YARD_WALL.zSouth) / 2);
   apron.receiveShadow = true;
   apron.castShadow = false;
   scene.add(apron);
@@ -4100,12 +4123,7 @@ function initScene() {
 
   makeYardApron();
   makeHopper(); makeTerminal();
-  // makeHub lays its props out around the origin and then offsets the whole
-  // group to the lot side, so the colliders it pushed move with it
-  const hubC0 = colliders.length, hubB0 = boxColliders.length;
   makeHub();
-  for (let i = hubC0; i < colliders.length; i++) colliders[i].x += HUB_DX;
-  for (let i = hubB0; i < boxColliders.length; i++) boxColliders[i].x += HUB_DX;
   makeGate(); makeFences(); makeLotProps(); makeLotPad();
   makeDunes(); makeStormWall(); makeClouds();
   buildDecorations(currentStage);

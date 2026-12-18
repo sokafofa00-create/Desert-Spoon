@@ -379,9 +379,13 @@ const crosshair = $('crosshair');
    startup crash after the step-zero split; FIELD fix merged via PR #47,
    LOT rides with the Phase 2 sell hub). */
 const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
-// The lot and the hub sit beyond the yard's right boundary (x 33), so the
-// whole dig field stays one enclosed sand rectangle.
-const LOT = { x0: 33, x1: 63, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+/* The walled yard is the container enclosure (see YARD_WALL below): sand in
+   the yard, the paved hub lot inside it at the south end, and the field
+   beyond the wall left as scenery the player cannot reach or dig. */
+const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+/* The container wall line: the yard is x -17..17 and z -28..18, the gate
+   sits on the north run at z -28. Everything outside is scenery. */
+const YARD_WALL = { x: 17, zNorth: -28, zSouth: 18 };
 
 /* ---------------- Economy pacing (Phase 3 wave 2, Dave) ----------------
    Model: one sell cycle = fill the bag (capacity / tool rate) + ~12 s
@@ -423,8 +427,8 @@ const STAGES = [
     fieldGen: 5, // bumped: lot-edge piles moved north (field layout changed)
     sellPrice: 1.00, // $ per kg
     totalSandKg: 13200, // finite sand (game kg)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 48, z: 14 },
+    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    spawn: { x: 0, z: 14 },
     layout: {
       seed: 1337, moundSeed: 4242,
       mounds: [
@@ -455,8 +459,8 @@ const STAGES = [
     fieldGen: 4,
     sellPrice: 1.50, // darker wadi sand sells for more (wave-2 pacing, see ECONOMY)
     totalSandKg: 24300, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 48, z: 14 },
+    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    spawn: { x: 0, z: 14 },
     layout: {
       seed: 90210, moundSeed: 777,
       // two mound walls with a winding channel between them — a wadi
@@ -496,8 +500,8 @@ const STAGES = [
     sellPrice: 2.20,
     totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 48, z: 14 },
+    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    spawn: { x: 0, z: 14 },
     layout: {
       seed: 24601, moundSeed: 515,
       mounds: [
@@ -527,8 +531,8 @@ const STAGES = [
     sellPrice: 3.00,
     totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
-    spawn: { x: 48, z: 14 },
+    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    spawn: { x: 0, z: 14 },
     layout: {
       seed: 31415, moundSeed: 2718,
       mounds: [
@@ -644,20 +648,14 @@ let scoopAcc = 0;
 
 function groundY(x, z) { return field ? field.height(x, z) : 0; }
 function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7 + player.jumpY; }
-/* Walkable ground is the sand yard plus the asphalt lot beside it, so the
-   bounds are the union of the two rectangles: the yard's own box, and the
-   lot's box once the player is past the yard's east boundary (through the
-   opening in the rail). The fence and rail colliders still decide where the
-   crossing happens; this only stops the old yard-only clamp from dragging a
-   player standing on the lot back to the fence line. */
+/* Walkable ground is the walled yard: x -17..17, and z from the gate line
+   (-28) to the south wall (18). The wall's own colliders are what stop the
+   player at the panels; this clamp is the backstop, and it still lets the
+   player step through the open gate to the next stage (the gate load fires
+   at z < GATE.z - 0.5). */
 function clampWalkBounds() {
-  if (player.pos.x > WORLD_BOUND_X) {
-    player.pos.x = Math.min(LOT.x1, player.pos.x);
-    player.pos.z = Math.max(LOT.z0, Math.min(LOT.z1, player.pos.z));
-  } else {
-    player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
-    player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
-  }
+  player.pos.x = Math.max(-YARD_WALL.x, Math.min(YARD_WALL.x, player.pos.x));
+  player.pos.z = Math.max(YARD_WALL.zNorth - 2, Math.min(YARD_WALL.zSouth, player.pos.z));
 }
 function applyLook(dx, dy) {
   // Look sensitivity from the settings panel (js/settings.js, loaded

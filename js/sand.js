@@ -280,9 +280,9 @@ function lotMask(x, z) {
   const d = Math.hypot(dx, dz);
   return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
 }
-const YARD_X = 33, YARD_Z = 30; // the fenced play area (STAGES bounds)
+const YARD_X = 17, YARD_Z = 28; // the fenced play area (STAGES bounds)
 function yardMask(x, z) {
-  // B7a: 1 inside the fenced yard (|x| <= 33, |z| <= 30), 0 outside,
+  // B7a: 1 inside the fenced yard (|x| <= 17, |z| <= 28), 0 outside,
   // smoothstep over 1.5 m outside the fence line, so the base is flat
   // asphalt level everywhere inside and dunes only rise beyond it.
   const dx = Math.max(Math.abs(x) - YARD_X, 0);
@@ -330,7 +330,12 @@ function buildField(stage) {
       }
       depth += L.cover * (1 - m) * (0.7 + 0.3 * fbm(x * 0.3, z * 0.3));
       f.top[k] = f.base[k] + depth;
-      f.plot[k] = depth > 0.05 ? 1 : 0;
+      /* Only sand inside the container wall is playable. The field reaches
+         past the wall so the ground beyond it still reads as desert, but
+         counting that unreachable sand as plot would put 95% clear out of
+         reach, so the wall line bounds the plot (YARD_WALL, js/core.js). */
+      const inWall = Math.abs(x) <= YARD_WALL.x && z >= YARD_WALL.zNorth && z <= YARD_WALL.zSouth;
+      f.plot[k] = (depth > 0.05 && inWall) ? 1 : 0;
     }
   }
   f.settleAll(80); // mounds slump to the angle of repose, like real sand
