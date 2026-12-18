@@ -2011,7 +2011,10 @@ function makeHub() {
   const hsB = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
   hsB.position.set(0, 3.75, 12.77); hsB.rotation.y = Math.PI; scene.add(hsB);
   // warm lamps flanking the plaza (emissive heads only — no dynamic lights, ART-DIRECTION 4.5/§7)
-  [[-6.1, 13.4], [6.1, 13.4]].forEach(([lx, lz]) => {
+  // the plaza lamps flank the approach from the yard, not the walkway in
+  // front of the shop: at z 13.4 the west one stood between the player and
+  // the shop's display table
+  [[-6.4, 7.4], [6.4, 7.4]].forEach(([lx, lz]) => {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8),
       std({ color: 0x374151, roughness: 0.6, metalness: 0.5 }));
     pole.position.set(lx, 1.8, lz); pole.castShadow = true; scene.add(pole);
@@ -2148,8 +2151,8 @@ function makeHubDetails() {
   // spare bags by the kiosk counter; a shovel leaning on the hopper crates
   // spare bags kept left of the shop, clear of the stall mouth so the tool
   // display reads from the walkway on both faces
-  const bagA = miniBag(1.25); bagA.position.set(-11.3, 0.03, 10.3); g.add(bagA);
-  const bagB = miniBag(1.0); bagB.position.set(-12.1, 0.03, 9.5); bagB.rotation.y = 0.6; g.add(bagB);
+  const bagA = miniBag(1.25); bagA.position.set(-13.5, 0.03, 12.4); g.add(bagA);
+  const bagB = miniBag(1.0); bagB.position.set(-13.4, 0.03, 13.5); bagB.rotation.y = 0.6; g.add(bagB);
   colliders.push({ x: -11.7, z: 9.9, r: 0.45 });
   const lean = miniTool('shovel'); lean.scale.setScalar(1.35);
   lean.position.set(5.45, 0.03, 11.3); lean.rotation.z = -0.32; lean.rotation.y = -0.4;
@@ -3138,62 +3141,120 @@ function makeLotProps() {
   makeRockCluster(-13.4, 19.6, 0.8);
   makeRockCluster(-3.6, 3.4, 0.75);
 }
-/* Tool display table (Ahmed): a wooden table on legs, 1 m high and 1 m
-   deep, standing in front of the shop and continuing along its east side so
-   it reads from the walkway. The five catalog tools lie on it in catalog
-   order, evenly spaced, heads out toward the player, nothing overlapping
-   and nothing overhanging an edge. Two runs, two colliders, so the player
-   cannot walk through it. */
+/* Tool display table (Ahmed): a shop display, not a workbench. A light
+   warm-wood top on dark legs with a visible edge band, a front lip and a low
+   back kick, standing along the shop's east side facing the walkway and
+   continuing across its north face. The five catalog tools stand on the
+   east run at display size, one clean line, equal gaps, every head up and
+   turned to the walkway, each with its name and price card on the lip. The
+   north run carries the spare bags and a crate so it is not bare. Two
+   colliders, one per run; the walkway and both stall faces stay walkable. */
+function priceCardTexture(name, price) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 192;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f7f1e3'; g.fillRect(0, 0, 512, 192);
+  g.strokeStyle = '#3a2b1c'; g.lineWidth = 10; g.strokeRect(6, 6, 500, 180);
+  g.fillStyle = '#3a2b1c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '900 54px Trebuchet MS, sans-serif';
+  g.fillText(name, 256, 62);
+  g.fillStyle = '#147cac';
+  g.font = '900 66px Trebuchet MS, sans-serif';
+  g.fillText('$' + price, 256, 138);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 8;
+  return t;
+}
 function makeDisplayTable() {
-  const wood = std({ color: 0xa9793f, roughness: 0.85 });
-  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
-  const TOP = 1.0, D = 1.0, T = 0.1;
-  const run = (cx, cz, len, alongX) => {
+  const topWood = std({ color: 0xdcb478, roughness: 0.68 });  // light warm wood
+  const trim = std({ color: 0x5a3f26, roughness: 0.8 });      // dark edge band
+  const TOP = 0.92, D = 0.9, TH = 0.1;
+  const run = (cx, cz, len, alongX, faceSign) => {
     const g = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : D, 0.1, alongX ? D : len), wood);
-    top.position.y = TOP - 0.05;
+    const sx = alongX ? len : D, sz = alongX ? D : len;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(sx, TH, sz), topWood);
+    top.position.y = TOP - TH / 2;
     top.castShadow = true; top.receiveShadow = true;
     g.add(top);
-    // a darker edge band all round, so the top reads as a built table
-    const band = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len + 0.04 : D + 0.04, 0.05, alongX ? D + 0.04 : len + 0.04), darkWood);
-    band.position.y = TOP - 0.12;
+    // dark edge band proud of the top, so the top reads as a built piece
+    const band = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.06, 0.07, sz + 0.06), trim);
+    band.position.y = TOP - TH - 0.02;
     g.add(band);
+    // front lip and back kick: the tools stand in a shallow tray
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : 0.07, 0.09, alongX ? 0.07 : len), trim);
+    lip.position.set(alongX ? 0 : faceSign * (D / 2 - 0.035), TOP + 0.045,
+                     alongX ? faceSign * (D / 2 - 0.035) : 0);
+    lip.castShadow = true; g.add(lip);
+    const kick = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : 0.06, 0.24, alongX ? 0.06 : len), trim);
+    kick.position.set(alongX ? 0 : -faceSign * (D / 2 - 0.03), TOP + 0.12,
+                      alongX ? -faceSign * (D / 2 - 0.03) : 0);
+    kick.castShadow = true; g.add(kick);
     const legAt = (ox, oz) => {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(T, TOP - 0.1, T), darkWood);
-      leg.position.set(ox, (TOP - 0.1) / 2, oz);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, TOP - TH, 0.1), trim);
+      leg.position.set(ox, (TOP - TH) / 2, oz);
       leg.castShadow = true;
       g.add(leg);
     };
-    const hx = (alongX ? len : D) / 2 - 0.18, hz = (alongX ? D : len) / 2 - 0.18;
+    const hx = (alongX ? len : D) / 2 - 0.16, hz = (alongX ? D : len) / 2 - 0.16;
     [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]].forEach(([ox, oz]) => legAt(ox, oz));
-    // low shelf rail between the legs, so the table has a body from the side
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len - 0.36 : 0.08, 0.07, alongX ? 0.08 : len - 0.36), darkWood);
-    rail.position.y = 0.28;
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len - 0.34 : 0.08, 0.07, alongX ? 0.08 : len - 0.34), trim);
+    rail.position.y = 0.26;
     g.add(rail);
     g.position.set(cx, 0, cz);
     scene.add(g);
-    if (alongX) addBoxCollider(cx, cz, len / 2 + 0.02, D / 2 + 0.02);
-    else addBoxCollider(cx, cz, D / 2 + 0.02, len / 2 + 0.02);
+    if (alongX) addBoxCollider(cx, cz, len / 2 + 0.04, D / 2 + 0.04);
+    else addBoxCollider(cx, cz, D / 2 + 0.04, len / 2 + 0.04);
   };
-  // front run along the shop's south face, side run along its east face
-  const front = { x: -10.6, z: 15.9, len: 4.0 }; // clear of the awning, so the top catches the sun
-  const side = { x: -7.85, z: 12.55, len: 2.6 };
-  run(front.x, front.z, front.len, true);
-  run(side.x, side.z, side.len, false);
-  const tool = (id, x, z, yaw) => {
-    const holder = new THREE.Group();
+  // east run faces the walkway; north run runs across the shop's north face
+  const east = { x: -7.85, z: 13.2, len: 4.6 };
+  const north = { x: -10.7, z: 10.35, len: 4.2 };
+  run(east.x, east.z, east.len, false, 1);
+  run(north.x, north.z, north.len, true, 1);
+  // five tools on the east run, display size, heads up and turned out
+  const ids = ['shovel', 'spoon', 'goldenSpoon', 'kilnScoop', 'excavator'];
+  ids.forEach((id, i) => {
+    const z = east.z - east.len / 2 + 0.55 + i * ((east.len - 1.1) / (ids.length - 1));
+    const outer = new THREE.Group();
+    outer.position.set(east.x, TOP + 0.02, z);
+    outer.rotation.y = Math.PI / 2;   // face the walkway
     const m = miniTool(id);
-    m.scale.setScalar(0.95); // about a metre long, so it sits on a 1 m top
-    m.rotation.x = Math.PI / 2; // lie flat, head (+y in model space) toward +z
-    m.position.set(0, 0.05, -0.42); // centred on the top, head at the front edge
-    holder.add(m);
-    holder.position.set(x, TOP + 0.02, z);
-    holder.rotation.y = yaw;
-    scene.add(holder);
-  };
-  // catalog order across the display, heads toward the walkway
-  [-1.28, 0, 1.28].forEach((dx, i) => tool(['shovel', 'spoon', 'goldenSpoon'][i], front.x + dx, front.z, 0));
-  [-0.72, 0.72].forEach((dz, i) => tool(['kilnScoop', 'excavator'][i], side.x, side.z + dz, Math.PI / 2));
+    m.scale.setScalar(1.7);           // ~1.5 m tall on the table
+    m.rotation.x = -0.1;              // a slight lean back, so it is not pasted
+    outer.add(m);
+    scene.add(outer);
+    const info = TOOLS[id];
+    // name and price card standing on the top in front of its tool
+    const card = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.19),
+      new THREE.MeshBasicMaterial({ map: priceCardTexture(info.name, info.price) }));
+    card.position.set(east.x + 0.3, TOP + 0.115, z);
+    card.rotation.y = Math.PI / 2;
+    scene.add(card);
+    const cardBack = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.52), trim);
+    cardBack.position.set(east.x + 0.285, TOP + 0.115, z);
+    scene.add(cardBack);
+  });
+  // a warm display lamp over the east run: the awning shadows the table,
+  // and a lit row is what makes it read as a shop display rather than a bench
+  const lamp = new THREE.PointLight(0xffe2b8, 5.5, 9, 2);
+  lamp.position.set(east.x - 0.25, 2.4, east.z);
+  scene.add(lamp);
+  // north run: a neat line of crates and a small barrel, so it is not a
+  // bare bench without turning into a heap
+  const crateWood = std({ color: 0x8a6234, roughness: 0.82 });
+  [[-1.25, 0.62, 0.52], [-0.55, 0.5, 0.44], [0.12, 0.4, 0.36]].forEach(([dx, w, h]) => {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.86), crateWood);
+    crate.position.set(north.x + dx, TOP + h / 2, north.z);
+    crate.castShadow = true; crate.receiveShadow = true;
+    scene.add(crate);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.05, w * 0.86 + 0.04), trim);
+    lid.position.set(north.x + dx, TOP + h + 0.02, north.z);
+    scene.add(lid);
+  });
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.56, 16),
+    std({ color: 0x243b6b, roughness: 0.6, metalness: 0.2 }));
+  barrel.position.set(north.x + 1.35, TOP + 0.28, north.z);
+  barrel.castShadow = true; scene.add(barrel);
 }
 
 /* ---------------- Contracts board (Option A) ----------------
@@ -3208,7 +3269,7 @@ function makeDisplayTable() {
    the 3.0 m board radius never overlaps the terminal (3.2 m) or hopper
    (3.4 m) radii, and the key handler additionally refuses to open while
    hubTarget() resolves to either, so E never conflicts with them. */
-const CONTRACT_BOARD = { x: -5 + HUB_DX, z: 16.6, radius: 3.0 };
+const CONTRACT_BOARD = { x: -2.0 + HUB_DX, z: 21.2, radius: 3.0 }; // where makeLotProps puts the board
 const CONTRACTS = [
   { id: 'clear-20',  name: 'First Clearing', goalKg: 20,  reward: 30 },
   { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },

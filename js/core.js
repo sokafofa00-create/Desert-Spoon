@@ -580,7 +580,9 @@ function fitLayoutToYard(stage) {
       .filter(([x, z]) => z <= 1.0 && Math.abs(x) <= 13.5);
     dec.palms = sand.concat([[-13.2, 17.4, 1], [13.2, 17.4, 1]]);
   }
-  if (dec.lamps) dec.lamps = dec.lamps.map(([x, z]) => [yardFitX(x), yardFitZ(z)]);
+  // lamps stand at the four lot corners: mid-lot they cut the sight line to
+  // the shop and its display table
+  if (dec.lamps) dec.lamps = [[-13.6, 3.2], [13.6, 3.2], [-13.6, 22.4], [13.6, 22.4]];
 }
 STAGES.forEach(fitLayoutToYard);
 
