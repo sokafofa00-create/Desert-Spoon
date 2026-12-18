@@ -285,7 +285,12 @@ function ensureSkillStyles() {
     /* phone width: the same graph, scaled to fit instead of scrolling sideways */
     '@media (max-width:720px){.sk-stage{height:300px}.sk-plot{transform:translateX(-50%) scale(.6);',
     'transform-origin:top center}.sk-head{padding:10px 14px 0}.sk-points{font-size:17px}',
-    '.sk-hint{display:none}.sk-tab{padding:6px 10px;font-size:10px}.sk-foot{padding:8px 14px 12px}}',
+    '.sk-hint{display:none}.sk-foot{padding:8px 14px 12px}',
+    '.sk-top{gap:5px;padding:8px 8px}',
+    '.sk-closehint span{display:none}.sk-closehint{margin-left:auto;gap:0}',
+    '.sk-tab{padding:6px 7px;font-size:9px;letter-spacing:.05em;flex:0 1 auto;min-width:0;',
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.sk-x{flex:0 0 auto;width:28px;height:28px}}',
     '.sk-links{position:absolute;left:0;top:0;}',
     '.sk-links line{stroke:rgba(138,158,188,.42);stroke-width:2;}',
     '.sk-links line.on{stroke:rgba(246,198,76,.8);stroke-width:2.5;}',
