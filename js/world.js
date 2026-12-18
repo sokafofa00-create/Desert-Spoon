@@ -185,7 +185,7 @@ const hubFx = {
 };
 const hubState = {
   scaleCanvas: null, scaleCtx: null, scaleTex: null, scaleText: '',
-  lampMat: null, tankFill: null, lampOn: null
+  lampMat: null, tankFills: null, lampOn: null
 };
 let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data by loadStage)
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
@@ -567,7 +567,7 @@ function makeHopper() {
   const fill = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.34, 0.05),
     std({ color: 0xe8c37a, roughness: 0.95 }));
   fill.position.set(1.05, 0.68, 1.19); g.add(fill);
-  hubState.tankFill = fill;
+  hubState.tankFills = [fill];
   // digital scale (front, left of the window)
   const scale = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75),
     new THREE.MeshBasicMaterial({ map: makeScaleDisplay() }));
@@ -599,8 +599,26 @@ function makeHopper() {
   // 0.83..1.33 is above the skirt top (0.6) and below the scale
   // bottom (1.575), so nothing covers the lettering
   signF.position.set(0.17, 1.08, 1.17); g.add(signF);
-  const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
-  signB.position.set(0, 1.6, -1.16); signB.rotation.y = Math.PI; g.add(signB);
+  /* Rear face (Ahmed): the hopper is on show from the sand side too, so the
+     back repeats the front - the same tank window, scale, status lamp, navy
+     plate and chute mirrored through the body - instead of a blank yellow
+     slab with one oversized sign. */
+  const winFrameB = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.5, 0.08), dark);
+  winFrameB.position.set(1.05, 1.35, -1.16); g.add(winFrameB);
+  const fillB = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.34, 0.05),
+    std({ color: 0xe8c37a, roughness: 0.95 }));
+  fillB.position.set(1.05, 0.68, -1.19); g.add(fillB);
+  const scaleB = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75), scale.material);
+  scaleB.position.set(-0.55, 1.95, -1.16); scaleB.rotation.y = Math.PI; g.add(scaleB);
+  const poleB = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 8), dark);
+  poleB.position.set(1.35, 2.75, -1.0); g.add(poleB);
+  const lampB = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), hubState.lampMat);
+  lampB.position.set(1.35, 3.18, -1.0); g.add(lampB);
+  const plateB = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.5), signMat);
+  plateB.position.set(0.17, 1.08, -1.17); plateB.rotation.y = Math.PI; g.add(plateB);
+  const chuteB = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.7), grey);
+  chuteB.position.set(-0.85, 0.85, -1.3); chuteB.rotation.x = -0.35; g.add(chuteB);
+  hubState.tankFills.push(fillB);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
   scene.add(g);
   addBoxCollider(hopperPos.x, hopperPos.z + 0.15, 1.65, 1.4); // body + chute footprint
@@ -1810,19 +1828,28 @@ function makeTerminal() {
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.08, 0.55), wood);
     shelf.position.set(0, sy, -0.72); g.add(shelf);
   });
-  // B8: core tools on the shelves as their real models
-  // (same builder as the hand tool), heaped with sand, sized to the
-  // 0.6 m shelf gap; bags share the top shelf.
-  [['spoon', -1.3, 1.59, 0.68], ['shovel', -0.65, 1.59, 0.68],
-   ['goldenSpoon', 0, 1.59, 0.68], ['kilnScoop', 0.65, 1.59, 0.6]
-  ].forEach(([tid, tx, ty, ts]) => {
-    const m = miniTool(tid);
-    m.scale.setScalar(ts); m.position.set(tx, ty, -0.72); g.add(m);
-  });
+  // B8: the catalog tools are real models (same builder as the hand tool),
+  // heaped with sand. They used to stand on the back shelves, where they
+  // read as hanging on the wall; they now lie in a neat row on the shop
+  // floor in front of the counter, heads toward the customer, inside the
+  // stall and clear of the counter face and the centre walkway.
+  const floorTool = (id, tx, yaw) => {
+    const holder = new THREE.Group();
+    const m = miniTool(id);
+    m.scale.setScalar(0.85);
+    m.rotation.x = Math.PI / 2; // lie flat, head (+y in model space) toward +z
+    holder.add(m);
+    // z -0.18: on the stall floor between the back shelves (z -0.72) and
+    // the counter face (z 0.68), so the tools sit inside the shop and read
+    // through the open front instead of lying on the lot apron outside it
+    holder.position.set(tx, 0.07, -0.18);
+    holder.rotation.y = yaw;
+    g.add(holder);
+  };
+  [['shovel', -1.44, 0.05], ['spoon', -0.84, -0.04], ['goldenSpoon', -0.24, 0.03],
+   ['kilnScoop', 0.36, -0.03], ['excavator', 0.96, 0.05]].forEach(a => floorTool(a[0], a[1], a[2]));
   const bagS = miniBag(0.55); bagS.position.set(-1.25, 2.19, -0.72); g.add(bagS);
   const bagL = miniBag(0.62); bagL.position.set(-0.72, 2.19, -0.72); g.add(bagL);
-  const shelfExc = miniTool('excavator');
-  shelfExc.scale.setScalar(0.62); shelfExc.position.set(0.05, 2.19, -0.72); g.add(shelfExc);
   const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
   crate.position.set(1.25, 1.87, -0.72); crate.castShadow = true; g.add(crate);
   // canopy: striped, front edge below the sign so it never hides it
@@ -1860,6 +1887,62 @@ function makeTerminal() {
   const board = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19),
     new THREE.MeshBasicMaterial({ map: priceBoardTexture() }));
   board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08; g.add(board);
+  /* Rear facade (Ahmed): the kiosk's back is on show from the sand side, so
+     it repeats the front - the same counter, striped canopy, valance, lit
+     sign and corner posts mirrored through the back wall - instead of a bare
+     blue slab. The front face is unchanged; the interior stays a front-only
+     feature. */
+  [-1.72, 1.72].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.3, 0.16), darkWood);
+    post.position.set(px, 1.65, -1.98); post.castShadow = true; g.add(post);
+  });
+  const headerB = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.18, 0.18), darkWood);
+  headerB.position.set(0, 3.3, -1.98); headerB.castShadow = true; g.add(headerB);
+  const canopyB = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), awningMat);
+  canopyB.position.set(0, 3.05, -1.6); canopyB.rotation.x = 0.42; canopyB.castShadow = true; g.add(canopyB);
+  const valanceB = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 0.3), awningMat);
+  valanceB.position.set(0, 2.13, -1.96); valanceB.castShadow = true; g.add(valanceB);
+  const signB = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95), sign.material);
+  signB.position.set(0, 3.95, -1.45); signB.rotation.y = Math.PI; g.add(signB);
+  const signBackB = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.1), darkWood);
+  // plate sits behind the sign as seen from the rear (-z side), so it never
+  // occludes the face the way a plate at -1.52 did
+  signBackB.position.set(0, 3.95, -1.38); g.add(signBackB);
+  [-1.4, 1.4].forEach(px => {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.75, 0.09), darkWood);
+    strut.position.set(px, 3.55, -1.5); g.add(strut);
+  });
+  // PRICES board on the rear wall, mirroring the one on the counter front
+  const boardB = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19), board.material);
+  boardB.position.set(-1.15, 1.45, -1.16); boardB.rotation.y = Math.PI; g.add(boardB);
+  // string lights across the rear frame, same bulbs as the front strands
+  const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
+  const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
+  const wireMat = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
+  const a = new THREE.Vector3(-1.72, 3.24, -1.94), b = new THREE.Vector3(1.72, 3.24, -1.94);
+  const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.45;
+  const wire = (p, q) => {
+    const d = new THREE.Vector3().subVectors(q, p);
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, d.length(), 6), wireMat);
+    seg.position.copy(p).addScaledVector(d, 0.5);
+    seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    g.add(seg);
+  };
+  let prevP = null;
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const p = new THREE.Vector3()
+      .addScaledVector(a, (1 - t) * (1 - t))
+      .addScaledVector(mid, 2 * (1 - t) * t)
+      .addScaledVector(b, t * t);
+    if (prevP) wire(prevP, p);
+    if (i > 0 && i < 10) {
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+      bulb.position.set(p.x, p.y - 0.1, p.z); g.add(bulb);
+      wire(p, new THREE.Vector3(p.x, p.y - 0.04, p.z));
+    }
+    prevP = p;
+  }
   // every kiosk mesh receives shadows so the canopy shadow lands on the
   // counter, wooden top/shelves, back wall and side cheeks (4.3)
   g.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
@@ -2132,11 +2215,13 @@ function updateHub() {
     hubState.lampMat.emissive.set(on ? 0xf59e0b : 0x374151);
     hubState.lampMat.emissiveIntensity = on ? 1.2 : 0.05;
   }
-  if (hubState.tankFill) {
+  if (hubState.tankFills) {
     const frac = ((state.totalRemoved % 500) / 500);
     const h = Math.max(0.02, frac);
-    hubState.tankFill.scale.y = h;
-    hubState.tankFill.position.y = 0.68 + (h - 1) * 0.67;
+    for (const f of hubState.tankFills) {
+      f.scale.y = h;
+      f.position.y = 0.68 + (h - 1) * 0.67;
+    }
   }
 }
 
@@ -3562,9 +3647,26 @@ window.Contracts = {
 function makeDunes() {
   const mat = std({ color: 0xd9b380, roughness: 0.95 });
   duneMat = mat;
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), mat);
+  /* Ground beyond the field: sand, not a flat plane. The old flat disc read
+     as an empty sheet beyond the perimeter fence (Ahmed); this ring starts
+     at the field edge and swells to 1-3 m of dune within ~25 m, so the fence
+     stands on sand with more sand behind it and the sky above, and no bare
+     ground shows anywhere in the yard's view. */
+  const fbmFloor = makeNoise2D(9137);
+  const floorGeo = new THREE.RingGeometry(34, 260, 96, 14);
+  const fp = floorGeo.attributes.position;
+  for (let i = 0; i < fp.count; i++) {
+    const x = fp.getX(i), y = fp.getY(i);
+    const r = Math.hypot(x, y);
+    const ramp = Math.min(1, Math.max(0, (r - 34) / 22));
+    const sw = 0.55 + 0.45 * (0.5 + 0.5 * fbmFloor(x * 0.045, y * 0.045));
+    fp.setZ(i, ramp * ramp * (1.1 + 2.2 * sw) + 0.6 * ramp * fbmFloor(x * 0.13 + 4, y * 0.13 + 2));
+  }
+  floorGeo.computeVertexNormals();
+  const floor = new THREE.Mesh(floorGeo, mat);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.08; // just under the field base (0.02), no z-fight
+  floor.position.y = -0.06; // just under the field base (0.02), no z-fight
+  floor.receiveShadow = false;
   scene.add(floor);
   const rand = mulberry32(1818);
   /* Height (b, the vertical semi-axis) is drawn independently of the
@@ -3590,54 +3692,8 @@ function makeDunes() {
   };
   ring(24, 56, 66, 13, 17, 5.0, 8.3, -1.2);   // near ridge
   ring(16, 88, 102, 19, 26, 6.3, 11.5, -1.6); // far ridge, into the fog
-  makeDuneBerm();
 }
 
-/* Backdrop berm: a dune wall that starts half a metre behind the perimeter
-   fence and climbs to a 10-16 m crest within ~15 m of it, so from anywhere
-   inside the yard the ground outside the fence rises straight away instead
-   of running out as a flat empty strip to the far ridges. Decorative only:
-   it sits outside the field and outside the yard bounds, so the heightfield,
-   what is diggable and the player's ground height are untouched. Built as
-   one grid mesh in the shared dune material, so stage palettes recolour it. */
-function makeDuneBerm() {
-  const mat = duneMat || std({ color: 0xd9b380, roughness: 0.95 });
-  const fbm = makeNoise2D(4711);
-  const inX = WORLD_BOUND_X + 1.4, inZ = WORLD_BOUND_Z + 1.4; // just behind the fence
-  const outX = 74, outZ = 71, step = 2;
-  const nx = Math.round((2 * outX) / step) + 1, nz = Math.round((2 * outZ) / step) + 1;
-  const pos = [], idx = [];
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) {
-      const x = -outX + i * step, z = -outZ + j * step;
-      const dx = Math.max(Math.abs(x) - inX, 0), dz = Math.max(Math.abs(z) - inZ, 0);
-      const d = Math.hypot(dx, dz);
-      let y = 0;
-      if (d > 0) {
-        // rise off the sand within 3 m of the fence, then climb to the crest
-        const foot = Math.min(1, d / 3);
-        const ramp = Math.min(1, d / 15);
-        const crest = 0.45 + 0.55 * (0.5 + 0.5 * fbm(x * 0.035, z * 0.035));
-        const ripple = 0.5 + 0.5 * fbm(x * 0.11 + 3, z * 0.11 + 7);
-        y = foot * (1.2 + 13.5 * ramp * crest) + 1.4 * ramp * ripple;
-      }
-      pos.push(x, y - 0.02, z);
-    }
-  }
-  for (let j = 0; j < nz - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i, b = a + 1, c = a + nx, e = c + 1;
-      idx.push(a, c, b, b, c, e);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const berm = new THREE.Mesh(geo, mat);
-  berm.receiveShadow = false;
-  scene.add(berm);
-}
 
 /* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
    29 billboard plumes on the north arc (bearing 300..060, radius 100..115,
