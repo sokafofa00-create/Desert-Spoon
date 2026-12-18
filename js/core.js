@@ -644,6 +644,21 @@ let scoopAcc = 0;
 
 function groundY(x, z) { return field ? field.height(x, z) : 0; }
 function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7 + player.jumpY; }
+/* Walkable ground is the sand yard plus the asphalt lot beside it, so the
+   bounds are the union of the two rectangles: the yard's own box, and the
+   lot's box once the player is past the yard's east boundary (through the
+   opening in the rail). The fence and rail colliders still decide where the
+   crossing happens; this only stops the old yard-only clamp from dragging a
+   player standing on the lot back to the fence line. */
+function clampWalkBounds() {
+  if (player.pos.x > WORLD_BOUND_X) {
+    player.pos.x = Math.min(LOT.x1, player.pos.x);
+    player.pos.z = Math.max(LOT.z0, Math.min(LOT.z1, player.pos.z));
+  } else {
+    player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
+    player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
+  }
+}
 function applyLook(dx, dy) {
   // Look sensitivity from the settings panel (js/settings.js, loaded
   // last, so read it at call time; 1 = the original fixed rate).
@@ -1339,8 +1354,7 @@ function animate() {
     }
   }
   // bounds + colliders
-  player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
-  player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
+  clampWalkBounds();
   for (const c of colliders) {
     if (c.r <= 0) continue;
     const d = dist2d(player.pos.x, player.pos.z, c.x, c.z);
@@ -1354,8 +1368,7 @@ function animate() {
   // B1: resolved at every jump height, so a hop can never clear the
   // fence or a building — jumping is vertical only, on sand and asphalt.
   resolveBoxColliders();
-  player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
-  player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
+  clampWalkBounds();
   // B1 jump (Space / touch JUMP): simple ballistic hop over groundY.
   // Landing sets no shakeT and bob is grounded-only: no camera shake.
   // Edge-triggered: holding Space (or touch JUMP) never re-jumps on

@@ -312,7 +312,14 @@ function buildField(stage) {
       let dune = 0.55 * fbm(x * 0.045, z * 0.045) + 0.2 * fbm(x * 0.13 + 5, z * 0.13 + 9);
       dune = Math.max(0, dune) * 0.9; // 0..~0.9 m swells
       const baseOld = 0.02 + dune * (1 - m);
-      f.base[k] = 0.02 + dune * (1 - yardMask(x, z));
+      /* Ground under the lot footprint is flat, like the yard: the lot is a
+         paved pad laid just above this base, so a dune swell here would bury
+         it. Both masks are 0 inside their area, so inside the yard this is
+         the same 0.02 base as before, and beyond the fence only the lot
+         footprint is levelled. The field ends at x 34.5 while the lot runs
+         to x 63; sample() clamps past the edge, so levelling the cells under
+         the lot is what the player's ground height sees on the whole pad. */
+      f.base[k] = 0.02 + dune * (1 - yardMask(x, z)) * (1 - m);
       f.baseShift[k] = f.base[k] - baseOld;
       // sand depth: mound bumps + thin cover over the dunes, none on the lot
       let depth = 0;

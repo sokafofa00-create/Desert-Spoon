@@ -3096,19 +3096,23 @@ function makeYardApron() {
 }
 /* The lot's asphalt. The ground shader paints the lot only inside the
    70 x 64 heightfield, and the lot now sits beyond the yard's boundary, so
-   the pad is laid as its own surface: asphalt slab plus the parking lines. */
+   the pad is laid as its own surface: asphalt slab plus the parking lines.
+   The terrain under the footprint is levelled to the yard base (0.02, see
+   buildField in js/sand.js), so the slab's top sits just above it and the
+   asphalt is what the player stands on across the whole pad. */
+const LOT_GROUND = 0.02; // flat terrain under the lot footprint (buildField)
 function makeLotPad() {
   const w = LOT.x1 - LOT.x0, d = LOT.z1 - LOT.z0;
   const cx = (LOT.x0 + LOT.x1) / 2, cz = (LOT.z0 + LOT.z1) / 2;
   const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d),
     std({ color: 0x6f7276, roughness: 0.95 }));
-  slab.position.set(cx, 0.0, cz); // top at 0.04, flush with the yard base
+  slab.position.set(cx, LOT_GROUND - 0.01, cz); // top at 0.05, 3 cm over the ground
   slab.receiveShadow = true;
   scene.add(slab);
   const paint = std({ color: 0xe8eaec, roughness: 0.9 });
   for (let i = 0; i < 5; i++) {
     const line = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, d * 0.8), paint);
-    line.position.set(LOT.x0 + 4 + i * 5.5, 0.045, cz);
+    line.position.set(LOT.x0 + 4 + i * 5.5, LOT_GROUND + 0.035, cz);
     line.receiveShadow = true;
     scene.add(line);
   }
@@ -3720,7 +3724,10 @@ function makeDunes() {
      stands on sand with more sand behind it and the sky above, and no bare
      ground shows anywhere in the yard's view. */
   const fbmFloor = makeNoise2D(9137);
-  const floorGeo = new THREE.RingGeometry(34, 260, 96, 14);
+  /* 160 x 40 instead of 96 x 14: the old 16 m radial step was coarser than the
+     lot, so one triangle bridged a flat lot vertex and a raised dune vertex
+     and the floor swelled up through the asphalt pad. */
+  const floorGeo = new THREE.RingGeometry(34, 260, 160, 40);
   const fp = floorGeo.attributes.position;
   for (let i = 0; i < fp.count; i++) {
     const x = fp.getX(i), y = fp.getY(i);
@@ -3730,10 +3737,15 @@ function makeDunes() {
     const wz = -y; // the plane is XY before the -90 deg tilt onto the ground
     const ldx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
     const ldz = Math.max(LOT.z0 - wz, 0, wz - LOT.z1);
-    const lotFlat = 1 - Math.min(1, Math.max(0, (Math.hypot(ldx, ldz) - 1.0) / 2.5));
+    const lotD = Math.hypot(ldx, ldz);
+    const lotFlat = 1 - Math.min(1, Math.max(0, (lotD - 3.5) / 2.5));
     const ramp = Math.min(1, Math.max(0, (r - 34) / 22)) * (1 - lotFlat);
     const sw = 0.55 + 0.45 * (0.5 + 0.5 * fbmFloor(x * 0.045, y * 0.045));
-    fp.setZ(i, ramp * ramp * (1.1 + 2.2 * sw) + 0.6 * ramp * fbmFloor(x * 0.13 + 4, y * 0.13 + 2));
+    let h = ramp * ramp * (1.1 + 2.2 * sw) + 0.6 * ramp * fbmFloor(x * 0.13 + 4, y * 0.13 + 2);
+    // outright flat under the lot footprint and its skirt, whatever the
+    // neighbours do: the pad edge and the far corner must not hump up
+    if (lotD <= 3.5) h = 0;
+    fp.setZ(i, h);
   }
   floorGeo.computeVertexNormals();
   const floor = new THREE.Mesh(floorGeo, dirtMat);
@@ -3754,9 +3766,22 @@ function makeDunes() {
   const ring = (count, rMin, rMax, sMin, sMax, bMin, bMax, y) => {
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + rand() * 0.08;
-      const r = rMin + rand() * (rMax - rMin);
+      let r = rMin + rand() * (rMax - rMin);
       const s = sMin + rand() * (sMax - sMin);
       const b = bMin + rand() * (bMax - bMin);
+      /* The lot pad reaches x 63, so its far end stands inside the near dune
+         ring's band: a dune planted there grows straight out of the asphalt.
+         Push any dune whose body would reach the pad further out along its own
+         bearing until it clears the footprint, instead of dropping it and
+         leaving a hole in the skyline. */
+      const clearR = 2.5; // clearance between a dune's skirt and the pad edge
+      for (let guard = 0; guard < 60; guard++) {
+        const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+        const dx = Math.max(LOT.x0 - cx, 0, cx - LOT.x1);
+        const dz = Math.max(LOT.z0 - cz, 0, cz - LOT.z1);
+        if (Math.hypot(dx, dz) > s + clearR) break;
+        r += 1.5;
+      }
       const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), dirtMat);
       dune.scale.y = b / s;
       dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
