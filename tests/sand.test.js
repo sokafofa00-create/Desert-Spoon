@@ -80,9 +80,12 @@ test('wall colliders are tagged and exempt from dig blocking', () => {
 
 test('the two bulbs over the SAND HUB sign are omitted, wires kept', () => {
   const world = read('js/world.js');
-  assert.match(world, /const stringLights = \(a, b, skipFirstBulb\) => \{/);
+  assert.match(world, /const stringLights = \(a, b, skipBulbs\) => \{/);
   assert.match(world, /if \(prev\) strut\(prev, p, 0\.015, dark\);/);
-  assert.match(world, /!\(skipFirstBulb && i === 1\)/);
-  const skips = world.match(/, true\); +\/\/ gantry ->/g) || [];
-  assert.equal(skips.length, 2);
+  assert.match(world, /i > \(skipBulbs \|\| 0\)/);
+  // Both bulbs that land on the sign belong to the one string crossing it
+  // (east gantry anchor -> shop roof corner); the hopper string's first
+  // bulb sits clear of the sign and stays.
+  assert.match(world, /roofEdgeN, 2\); +\/\/ gantry -> shop roof corner/);
+  assert.match(world, /Vector3\(4\.85, 3\.68, 11\.25\)\); +\/\/ gantry -> hopper rim/);
 });
