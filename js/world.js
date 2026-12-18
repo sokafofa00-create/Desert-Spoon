@@ -2160,9 +2160,11 @@ function makeHubDetails() {
   };
   cactus(2.5, 13.6); cactus(-2.5, 13.6);
   // spare bags by the kiosk counter; a shovel leaning on the hopper crates
-  const bagA = miniBag(1.25); bagA.position.set(-5.0, 0.03, 11.85); g.add(bagA);
-  const bagB = miniBag(1.0); bagB.position.set(-4.35, 0.03, 11.95); bagB.rotation.y = 0.6; g.add(bagB);
-  colliders.push({ x: -4.7, z: 11.85, r: 0.45 });
+  // spare bags kept left of the shop, clear of the stall mouth so the tool
+  // display reads from the walkway on both faces
+  const bagA = miniBag(1.25); bagA.position.set(-6.9, 0.03, 12.5); g.add(bagA);
+  const bagB = miniBag(1.0); bagB.position.set(-7.7, 0.03, 11.7); bagB.rotation.y = 0.6; g.add(bagB);
+  colliders.push({ x: -7.3, z: 12.1, r: 0.45 });
   const lean = miniTool('shovel'); lean.scale.setScalar(1.35);
   lean.position.set(5.45, 0.03, 11.3); lean.rotation.z = -0.32; lean.rotation.y = -0.4;
   g.add(lean);
