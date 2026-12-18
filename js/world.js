@@ -1810,13 +1810,16 @@ function makeTerminal() {
   const wood = std({ color: 0x8a5f36, roughness: 0.85 });
   const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
   // back wall + side cheeks (open front)
+  // central spine wall: both faces are open, so the shop reads the same
+  // from the lot side and from the sand side (Ahmed: "the back must be
+  // like the front")
   const back = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.6, 0.18), blue);
-  back.position.set(0, 1.3, -1.05); back.castShadow = true; g.add(back);
+  back.position.set(0, 1.3, 0); back.castShadow = true; g.add(back);
   [-1.72, 1.72].forEach(px => {
     const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 2.2), blue);
     cheek.position.set(px, 1.3, 0); cheek.castShadow = true; g.add(cheek);
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.3, 0.16), darkWood);
-    post.position.set(px, 1.65, 1.15); post.castShadow = true; g.add(post);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), darkWood);
+    post.position.set(px, 1.3, 1.5); post.castShadow = true; g.add(post);
   });
   // counter
   const counter = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.95, 0.65), white);
@@ -1826,7 +1829,7 @@ function makeTerminal() {
   // shelves with the actual catalog on display
   [1.55, 2.15].forEach(sy => {
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.08, 0.55), wood);
-    shelf.position.set(0, sy, -0.72); g.add(shelf);
+    shelf.position.set(0, sy, 0.72); g.add(shelf);
   });
   // B8: the catalog tools are real models (same builder as the hand tool),
   // heaped with sand. They used to stand on the back shelves, where they
@@ -1839,39 +1842,40 @@ function makeTerminal() {
     m.scale.setScalar(0.85);
     m.rotation.x = Math.PI / 2; // lie flat, head (+y in model space) toward +z
     holder.add(m);
-    // z -0.18: on the stall floor between the back shelves (z -0.72) and
-    // the counter face (z 0.68), so the tools sit inside the shop and read
-    // through the open front instead of lying on the lot apron outside it
-    holder.position.set(tx, 0.07, -0.18);
+    // z 1.5: fanned across the stall mouth on the shop floor, heads out
+    // toward the walkway and handles tucked under the counter lip, so the
+    // display reads from where the player stands. Nothing here is sand and
+    // nothing is in the doorway itself (the counter face is at z 0.68).
+    holder.position.set(tx, 0.07, 1.5);
     holder.rotation.y = yaw;
     g.add(holder);
   };
-  [['shovel', -1.44, 0.05], ['spoon', -0.84, -0.04], ['goldenSpoon', -0.24, 0.03],
-   ['kilnScoop', 0.36, -0.03], ['excavator', 0.96, 0.05]].forEach(a => floorTool(a[0], a[1], a[2]));
-  const bagS = miniBag(0.55); bagS.position.set(-1.25, 2.19, -0.72); g.add(bagS);
-  const bagL = miniBag(0.62); bagL.position.set(-0.72, 2.19, -0.72); g.add(bagL);
+  [['shovel', -1.42, -0.20], ['spoon', -0.78, -0.10], ['goldenSpoon', -0.06, 0.02],
+   ['kilnScoop', 0.72, 0.12], ['excavator', 1.36, 0.22]].forEach(a => floorTool(a[0], a[1], a[2]));
+  const bagS = miniBag(0.55); bagS.position.set(-1.25, 2.19, 0.72); g.add(bagS);
+  const bagL = miniBag(0.62); bagL.position.set(-0.72, 2.19, 0.72); g.add(bagL);
   const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
-  crate.position.set(1.25, 1.87, -0.72); crate.castShadow = true; g.add(crate);
+  crate.position.set(1.25, 1.87, 0.72); crate.castShadow = true; g.add(crate);
   // canopy: striped, front edge below the sign so it never hides it
   const awningTex = stripeTexture('#ffffff', '#147cac');
   awningTex.wrapS = THREE.RepeatWrapping; awningTex.repeat.set(2, 1); // ~0.5 m stripes (4.3)
   const awningMat = std({ map: awningTex, roughness: 0.8, side: THREE.DoubleSide });
-  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), awningMat);
-  canopy.position.set(0, 3.05, 0.55); canopy.rotation.x = -0.42; canopy.castShadow = true; g.add(canopy);
+  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.25), awningMat);
+  canopy.position.set(0, 2.26, 2.05); canopy.rotation.x = -0.5; canopy.castShadow = true; g.add(canopy);
   // awning valance/frieze hanging from the canopy front edge
-  const valance = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 0.3), awningMat);
-  valance.position.set(0, 2.13, 0.91); valance.castShadow = true; g.add(valance);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 2.5), darkWood);
-  roof.position.set(0, 3.32, -0.1); roof.castShadow = true; g.add(roof);
+  const valance = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 0.3), awningMat);
+  valance.position.set(0, 1.84, 2.55); valance.castShadow = true; g.add(valance);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.14, 3.2), darkWood);
+  roof.position.set(0, 2.67, 0); roof.castShadow = true; g.add(roof);
   // lit sign above the canopy + price board on the counter front
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95),
     new THREE.MeshBasicMaterial({ map: plateTexture('DESERT SUPPLY', '#ffffff', '#147cac') }));
-  sign.position.set(0, 3.95, 0.35); g.add(sign);
+  sign.position.set(0, 2.99, 1.52); sign.userData.flipText = true; g.add(sign);
   const signBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.1), darkWood);
-  signBack.position.set(0, 3.95, 0.28); g.add(signBack);
+  signBack.position.set(0, 2.99, 1.45); g.add(signBack);
   [-1.4, 1.4].forEach(px => {
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.75, 0.09), darkWood);
-    strut.position.set(px, 3.55, 0.3); g.add(strut);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.4, 0.09), darkWood);
+    strut.position.set(px, 2.82, 1.46); g.add(strut);
   });
   // powered counter screen (4.3): dark glass, green status line, on a stand
   const screenStand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.1),
@@ -1886,41 +1890,14 @@ function makeTerminal() {
   screenFace.translateZ(0.03); g.add(screenFace);
   const board = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19),
     new THREE.MeshBasicMaterial({ map: priceBoardTexture() }));
-  board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08; g.add(board);
-  /* Rear facade (Ahmed): the kiosk's back is on show from the sand side, so
-     it repeats the front - the same counter, striped canopy, valance, lit
-     sign and corner posts mirrored through the back wall - instead of a bare
-     blue slab. The front face is unchanged; the interior stays a front-only
-     feature. */
-  [-1.72, 1.72].forEach(px => {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.3, 0.16), darkWood);
-    post.position.set(px, 1.65, -1.98); post.castShadow = true; g.add(post);
-  });
-  const headerB = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.18, 0.18), darkWood);
-  headerB.position.set(0, 3.3, -1.98); headerB.castShadow = true; g.add(headerB);
-  const canopyB = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), awningMat);
-  canopyB.position.set(0, 3.05, -1.6); canopyB.rotation.x = 0.42; canopyB.castShadow = true; g.add(canopyB);
-  const valanceB = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 0.3), awningMat);
-  valanceB.position.set(0, 2.13, -1.96); valanceB.castShadow = true; g.add(valanceB);
-  const signB = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95), sign.material);
-  signB.position.set(0, 3.95, -1.45); signB.rotation.y = Math.PI; g.add(signB);
-  const signBackB = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.1), darkWood);
-  // plate sits behind the sign as seen from the rear (-z side), so it never
-  // occludes the face the way a plate at -1.52 did
-  signBackB.position.set(0, 3.95, -1.38); g.add(signBackB);
-  [-1.4, 1.4].forEach(px => {
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.75, 0.09), darkWood);
-    strut.position.set(px, 3.55, -1.5); g.add(strut);
-  });
-  // PRICES board on the rear wall, mirroring the one on the counter front
-  const boardB = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19), board.material);
-  boardB.position.set(-1.15, 1.45, -1.16); boardB.rotation.y = Math.PI; g.add(boardB);
-  // string lights across the rear frame, same bulbs as the front strands
+  board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08;
+  board.userData.flipText = true; g.add(board);
+  // string lights hanging under the awning's front edge
   const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
   const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
   const wireMat = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
-  const a = new THREE.Vector3(-1.72, 3.24, -1.94), b = new THREE.Vector3(1.72, 3.24, -1.94);
-  const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.45;
+  const a = new THREE.Vector3(-1.72, 2.24, 2.5), b = new THREE.Vector3(1.72, 2.24, 2.5);
+  const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.38;
   const wire = (p, q) => {
     const d = new THREE.Vector3().subVectors(q, p);
     const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, d.length(), 6), wireMat);
@@ -1948,7 +1925,35 @@ function makeTerminal() {
   g.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
   g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
-  addBoxCollider(terminalPos.x, terminalPos.z + 0.1, 1.85, 1.45); // stall + counter footprint
+  addBoxCollider(terminalPos.x, terminalPos.z, 1.95, 1.75); // both faces + counters
+  /* One shop, two faces: the finished kiosk is mirrored through z = 0, so
+     whichever face the player stands at shows the same roof, awning,
+     counter, sign, price board and lights. Materials are cloned once per
+     original and made double-sided, because the negative scale reverses
+     the face winding. */
+  const backFace = g.clone(true);
+  backFace.scale.z = -1;
+  const sideCache = new Map();
+  backFace.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    let m = sideCache.get(o.material.uuid);
+    if (!m) {
+      m = o.material.clone();
+      m.side = THREE.DoubleSide;
+      if (o.userData.flipText && m.map) {
+        // a mirrored face also mirrors its lettering, so flip the map back
+        m.map = m.map.clone();
+        m.map.wrapS = THREE.RepeatWrapping;
+        m.map.repeat.x = -1;
+        m.map.offset.x = 1;
+        m.map.needsUpdate = true;
+      }
+      sideCache.set(o.material.uuid, m);
+    }
+    o.material = m;
+  });
+  backFace.position.copy(g.position);
+  scene.add(backFace);
 }
 
 /* Central hub dressing (Issue #19): plaza pad, ground paths with arrows
