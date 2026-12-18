@@ -382,10 +382,10 @@ const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
 /* The walled yard is the container enclosure (see YARD_WALL below): sand in
    the yard, the paved hub lot inside it at the south end, and the field
    beyond the wall left as scenery the player cannot reach or dig. */
-const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+const LOT = { x0: -15, x1: 15, z0: 2, z1: 24 }; // the paved hub lot (shared by all stages)
 /* The container wall line: the yard is x -17..17 and z -28..18, the gate
    sits on the north run at z -28. Everything outside is scenery. */
-const YARD_WALL = { x: 17, zNorth: -28, zSouth: 18 };
+const YARD_WALL = { x: 15, zNorth: -28, zSouth: 24 };
 
 /* ---------------- Economy pacing (Phase 3 wave 2, Dave) ----------------
    Model: one sell cycle = fill the bag (capacity / tool rate) + ~12 s
@@ -427,7 +427,7 @@ const STAGES = [
     fieldGen: 5, // bumped: lot-edge piles moved north (field layout changed)
     sellPrice: 1.00, // $ per kg
     totalSandKg: 13200, // finite sand (game kg)
-    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 1337, moundSeed: 4242,
@@ -459,7 +459,7 @@ const STAGES = [
     fieldGen: 4,
     sellPrice: 1.50, // darker wadi sand sells for more (wave-2 pacing, see ECONOMY)
     totalSandKg: 24300, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
-    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 90210, moundSeed: 777,
@@ -500,7 +500,7 @@ const STAGES = [
     sellPrice: 2.20,
     totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
-    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 24601, moundSeed: 515,
@@ -531,7 +531,7 @@ const STAGES = [
     sellPrice: 3.00,
     totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
-    bounds: { field: FIELD, worldBoundX: 17, worldBoundZ: 28 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 31415, moundSeed: 2718,
@@ -554,6 +554,32 @@ const STAGES = [
     }
   }
 ];
+/* The walled yard is 30 x 30 (x -15..15, z -28..2) where these layouts were
+   authored for a 66 x 60 yard, so every authored coordinate is fitted into
+   the walled sand once, here. Mound height and footprint scale with it, so
+   the piles keep their shape and stay under the 2.6 m wall line instead of
+   towering over it. Treasures and decorations follow the same fit; a palm
+   never ends up out on the asphalt lot. */
+function yardFitX(x) { return x * 0.45; }
+function yardFitZ(z) { return -27.5 + (z + 30) * 0.906; }
+function fitLayoutToYard(stage) {
+  const L = stage.layout;
+  L.mounds = L.mounds.map(([x, z]) => [yardFitX(x), yardFitZ(z)]);
+  L.moundHMin *= 0.6;
+  L.moundHRange *= 0.6;
+  L.sigma *= 0.5;
+  stage.treasures = stage.treasures.map(t =>
+    Object.assign({}, t, { x: yardFitX(t.x), z: yardFitZ(t.z) }));
+  const dec = stage.decorations || {};
+  if (dec.palms) {
+    dec.palms = dec.palms.map(([x, z, s]) => [
+      Math.max(-13.5, Math.min(13.5, yardFitX(x))),
+      Math.min(1.2, yardFitZ(z)), s]);
+  }
+  if (dec.lamps) dec.lamps = dec.lamps.map(([x, z]) => [yardFitX(x), yardFitZ(z)]);
+}
+STAGES.forEach(fitLayoutToYard);
+
 function stageById(id) { return STAGES.find(s => s.id === id) || STAGES[0]; }
 function nextStageOf(stage) {
   const i = STAGES.indexOf(stage);

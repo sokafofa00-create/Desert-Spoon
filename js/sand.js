@@ -280,7 +280,7 @@ function lotMask(x, z) {
   const d = Math.hypot(dx, dz);
   return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
 }
-const YARD_X = 17, YARD_Z = 28; // the fenced play area (STAGES bounds)
+const YARD_X = 15, YARD_Z = 28; // the fenced play area (STAGES bounds)
 function yardMask(x, z) {
   // B7a: 1 inside the fenced yard (|x| <= 17, |z| <= 28), 0 outside,
   // smoothstep over 1.5 m outside the fence line, so the base is flat

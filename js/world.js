@@ -174,7 +174,7 @@ let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
    so selling and shopping are one short stop instead of two corners. */
 const HUB_DX = 0; // the hub sits at the lot centre again: the lot is inside the yard
 let hopperPos = new THREE.Vector3(3.6 + HUB_DX, 0, 10);
-let terminalPos = new THREE.Vector3(-3.6 + HUB_DX, 0, 10);
+let terminalPos = new THREE.Vector3(-6.9 + HUB_DX, 0, 10); // one 5.5 m bay left of the hopper
 /* Integration points for the rest of Phase 2: برين's sell animation streams
    sand to hubFx.hopperMouth and can hook hubFx.onSell(kg, cash); هيرو's hub
    detail can extend hubFx.group. updateHub() (below) drives the scale,
@@ -193,7 +193,7 @@ let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, gateFeeSign = null, duneMat = null, decorGroup = null;
 let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
 let handTool = null, sandMound = null, toolRig = null;
-let WORLD_BOUND_X = 17, WORLD_BOUND_Z = 28; // replaced from stage bounds by loadStage
+let WORLD_BOUND_X = 15, WORLD_BOUND_Z = 28; // replaced from stage bounds by loadStage
 const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
 /* Rectangular colliders {x, z, hx, hz} (centre + half extents, axis-aligned):
    every fence panel and both buildings. Player collision pushes out of
@@ -2670,8 +2670,11 @@ function ensurePhase3Treasures(stage) {
   let added = 0;
   for (const t of extra) {
     if (stage.treasures.some(e => e.id === t.id)) continue;
-    const zone = zoneAt(t.x, t.z, stage);
+    // authored for the old 66 x 60 yard: fit it inside the walled sand
+    const fx = yardFitX(t.x), fz = yardFitZ(t.z);
+    const zone = zoneAt(fx, fz, stage);
     stage.treasures.push(Object.assign({}, t, {
+      x: fx, z: fz,
       zoneId: zone ? zone.id : null,
       sandType: zone ? zone.sandType : null
     }));
