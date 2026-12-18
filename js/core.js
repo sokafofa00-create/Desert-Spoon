@@ -688,11 +688,16 @@ let scoopPhase = 0, scoopBlend = 0;
    the tool on the player's side, which is the look Ahmed rejected. */
 let POUR_ROLL_Y = -0.70;
 const SCOOP_PERIOD = 0.70;
+/* The blade does the work, not the hand (Ahmed): the hand stays at its hold
+   position through the whole cycle and the head swings on rotation.x alone.
+   A larger rotation.x lifts the blade, so the plunge is negative - the tip
+   drives down into the sand on the push, comes back level with the load on
+   the pull, and rises through the lift. */
 const SCOOP_KEYS = [
-  { t: 0.075, pitch: -0.10, fwd: 0.00, up: 0.00 },   // aim
-  { t: 0.250, pitch: 0.55, fwd: 0.06, up: -0.05 },   // push in
-  { t: 0.475, pitch: 0.10, fwd: -0.02, up: 0.05 },   // pull back
-  { t: 0.650, pitch: -0.05, fwd: -0.03, up: 0.02 },  // lift
+  { t: 0.075, pitch: 0.00, fwd: 0.00, up: 0.00 },    // aim: at hold
+  { t: 0.250, pitch: -0.75, fwd: 0.00, up: 0.00 },   // push in: tip in the sand
+  { t: 0.475, pitch: -0.15, fwd: 0.00, up: 0.00 },   // pull back: level, loaded
+  { t: 0.650, pitch: 0.08, fwd: 0.00, up: 0.00 },    // lift: back up to hold
 ];
 const _scoopOut = { pitch: 0, fwd: 0, up: 0 };
 function scoopPose(phase, out) {
@@ -1516,7 +1521,7 @@ function animate() {
     const pourP = sellProgress();
     const pour = sellAnim ? Math.max(0, Math.min(1, pourP / 0.15, (1 - pourP) / 0.15)) : 0;
     // the squash rides the push phase on dig tools, the swing arc on vacuums
-    const pushAmt = Math.max(0, Math.min(1, sp.pitch / 0.55));
+    const pushAmt = Math.max(0, Math.min(1, -sp.pitch / 0.75));
     const squash = 1 - 0.1 * swingDip - 0.07 * sc * pushAmt;
     // B3: the catalog scale per tool (was pinned to the spoon's 0.78, so
     // every later tool rendered spoon-sized); squash rides on top of it
