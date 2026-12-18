@@ -672,7 +672,37 @@ function detectTouch() {
     (('ontouchstart' in window) && navigator.maxTouchPoints > 0));
 }
 let isTouch = detectTouch();
-let swing = 1; // tool swing progress 0..1 (1 = at rest)
+let swing = 1; // vacuum swing progress 0..1 (1 = at rest)
+/* Dig scoop cycle (Ahmed's approved digging plan). One 0.70 s loop in four
+   phases - aim, push in, pull back, lift - keyed at their midpoints and
+   smoothstepped between, so the blade travels into the sand instead of
+   buzzing in place. Pitch is the only rotation it touches; roll never
+   moves. scoopBlend eases the whole cycle in and out over ~0.15 s so
+   releasing the dig returns to the hold pose without a snap. */
+let scoopPhase = 0, scoopBlend = 0;
+const SCOOP_PERIOD = 0.70;
+const SCOOP_KEYS = [
+  { t: 0.075, pitch: -0.10, fwd: 0.00, up: 0.00 },   // aim
+  { t: 0.250, pitch: 0.55, fwd: 0.06, up: -0.05 },   // push in
+  { t: 0.475, pitch: 0.10, fwd: -0.02, up: 0.05 },   // pull back
+  { t: 0.650, pitch: -0.05, fwd: -0.03, up: 0.02 },  // lift
+];
+const _scoopOut = { pitch: 0, fwd: 0, up: 0 };
+function scoopPose(phase, out) {
+  let p = ((phase % SCOOP_PERIOD) + SCOOP_PERIOD) % SCOOP_PERIOD;
+  if (p < SCOOP_KEYS[0].t) p += SCOOP_PERIOD;
+  let a = SCOOP_KEYS[0], b = SCOOP_KEYS[0], f = 0;
+  for (let i = 0; i < SCOOP_KEYS.length; i++) {
+    const k0 = SCOOP_KEYS[i], k1 = SCOOP_KEYS[(i + 1) % SCOOP_KEYS.length];
+    const t0 = k0.t, t1 = i + 1 < SCOOP_KEYS.length ? k1.t : k1.t + SCOOP_PERIOD;
+    if (p >= t0 && p < t1) { a = k0; b = k1; f = (p - t0) / (t1 - t0); break; }
+  }
+  const e = f * f * (3 - 2 * f);
+  out.pitch = a.pitch + (b.pitch - a.pitch) * e;
+  out.fwd = a.fwd + (b.fwd - a.fwd) * e;
+  out.up = a.up + (b.up - a.up) * e;
+  return out;
+}
 let shakeT = 0;
 let stepAcc = 0;
 let displayedMoney = 0;
@@ -1462,19 +1492,25 @@ function animate() {
   // floating tool: walk bob + digging dip + swing arc; bowl fills with load
   if (handTool) {
     if (swing < 1) swing = Math.min(1, swing + dt / 0.45);
-    const swingDip = Math.sin(swing * Math.PI);
     const digging = digHeld && hit;
     const vac = !!(toolRig && toolRig.kind === 'vacuum');
-    const dip = digging ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
-    // vacuums hum and rattle while pulling: a fast small vibration on top
-    // of a gentler dip, instead of the dig tools' heavy scooping swing
+    // dig tools run the scoop cycle; vacuums keep their hum and rattle
+    const scoopWant = (!vac && digging) ? 1 : 0;
+    scoopBlend = Math.max(0, Math.min(1, scoopBlend + (scoopWant ? dt : -dt) / 0.15));
+    if (scoopWant) scoopPhase = (scoopPhase + dt) % SCOOP_PERIOD;
+    const sc = scoopBlend * scoopBlend * (3 - 2 * scoopBlend);
+    const sp = scoopPose(scoopPhase, _scoopOut);
+    const swingDip = vac ? Math.sin(swing * Math.PI) : 0; // the dig swing is the scoop now
+    const dip = (vac && digging) ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
     const vib = (vac && digging) ? Math.sin(performance.now() * 0.055) : 0;
     const dive = vac ? 0.35 : 1;
     const walkBob = player.moving ? Math.sin(player.walkTime) * 0.012 : 0;
     const idle = Math.sin(performance.now() * 0.0016) * 0.004;
     const pourP = sellProgress();
     const pour = sellAnim ? Math.max(0, Math.min(1, pourP / 0.15, (1 - pourP) / 0.15)) : 0;
-    const squash = 1 - 0.1 * swingDip;
+    // the squash rides the push phase on dig tools, the swing arc on vacuums
+    const pushAmt = Math.max(0, Math.min(1, sp.pitch / 0.55));
+    const squash = 1 - 0.1 * swingDip - 0.07 * sc * pushAmt;
     // B3: the catalog scale per tool (was pinned to the spoon's 0.78, so
     // every later tool rendered spoon-sized); squash rides on top of it
     const toolScale = (TOOLS[state.tool] && TOOLS[state.tool].modelScale) || 0.78;
@@ -1492,9 +1528,12 @@ function animate() {
        held at its hold value so the blade never twists across the view.
        The hand only lifts a little and pulls back; nothing swings. */
     handTool.position.set(0.34 - over * 0.14 - pour * 0.02 + vib * 0.004,
-      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive + pour * 0.04 + vib * 0.003,
-      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05 - pour * 0.05);
-    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4 + pour * 0.61 + vib * 0.012,
+      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive
+        + sp.up * sc + pour * 0.04 + vib * 0.003,
+      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05
+        - sp.fwd * sc - pour * 0.05);
+    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4
+      + sp.pitch * sc + pour * 0.61 + vib * 0.012,
       vib * 0.01, -0.28 + over * 0.18 + vib * 0.008);
     handTool.scale.set(toolScale, toolScale * squash, toolScale);
     if (sandMound) {
