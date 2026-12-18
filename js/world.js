@@ -3713,7 +3713,7 @@ function makeDunes() {
   duneMat = mat;
   // the field is the sand yard; everything past the fence is packed dirt, so
   // no second sand area shows on any side (Ahmed)
-  const dirtMat = std({ color: 0xb08a5a, roughness: 1.0 });
+  const dirtMat = std({ color: 0x8f7350, roughness: 1.0 });
   /* Ground beyond the field: sand, not a flat plane. The old flat disc read
      as an empty sheet beyond the perimeter fence (Ahmed); this ring starts
      at the field edge and swells to 1-3 m of dune within ~25 m, so the fence
@@ -3757,7 +3757,7 @@ function makeDunes() {
       const r = rMin + rand() * (rMax - rMin);
       const s = sMin + rand() * (sMax - sMin);
       const b = bMin + rand() * (bMax - bMin);
-      const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), mat);
+      const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), dirtMat);
       dune.scale.y = b / s;
       dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
       scene.add(dune);
