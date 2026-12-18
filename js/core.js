@@ -680,6 +680,13 @@ let swing = 1; // vacuum swing progress 0..1 (1 = at rest)
    moves. scoopBlend eases the whole cycle in and out over ~0.15 s so
    releasing the dig returns to the hold pose without a snap. */
 let scoopPhase = 0, scoopBlend = 0;
+/* Pour roll (Ahmed's approved plan): the blade turns about the tool's own
+   length by 0.70 rad so its face looks at the hopper funnel instead of the
+   camera. In this Euler setup that is the y term. The negative sign is the
+   one where the bowl turns its opening away from the player and toward the
+   funnel: with +0.70 the bowl faced the eye and the sand climbed up past
+   the tool on the player's side, which is the look Ahmed rejected. */
+let POUR_ROLL_Y = -0.70;
 const SCOOP_PERIOD = 0.70;
 const SCOOP_KEYS = [
   { t: 0.075, pitch: -0.10, fwd: 0.00, up: 0.00 },   // aim
@@ -1527,14 +1534,17 @@ function animate() {
        to 1.01 rad at full pour (the blade tips to 58 deg), with the roll
        held at its hold value so the blade never twists across the view.
        The hand only lifts a little and pulls back; nothing swings. */
+    /* Pour: the hand drops 0.15 m, the blade turns its face to the funnel
+       (y roll), the pitch stays at the hold value and the screen-plane roll
+       stays at -0.28. Nothing tips away from the player any more. */
     handTool.position.set(0.34 - over * 0.14 - pour * 0.02 + vib * 0.004,
       -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive
-        + sp.up * sc + pour * 0.04 + vib * 0.003,
+        + sp.up * sc - pour * 0.15 + vib * 0.003,
       -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05
         - sp.fwd * sc - pour * 0.05);
     handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4
-      + sp.pitch * sc + pour * 0.61 + vib * 0.012,
-      vib * 0.01, -0.28 + over * 0.18 + vib * 0.008);
+      + sp.pitch * sc + vib * 0.012,
+      vib * 0.01 + pour * POUR_ROLL_Y, -0.28 + over * 0.18 + vib * 0.008);
     handTool.scale.set(toolScale, toolScale * squash, toolScale);
     if (sandMound) {
       const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
