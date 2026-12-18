@@ -932,7 +932,7 @@ function aimGround() {
    the old 0.12 / 0.06 depth gates refused spots the player could plainly
    see sand on. Any sand at all is diggable; dig() credits the weight it
    actually moved. */
-const DIG_MIN_DEPTH = 0.005;
+const DIG_MIN_DEPTH = 0.001;
 /* Is there any sand left under a dig disc of radius r centred on this aim? */
 function discHasSand(hit, r) {
   const c = field.cell, r2 = r * r;
@@ -1040,7 +1040,15 @@ function segmentHitsBox(x0, z0, dx, dz, b) {
 const GATE_BOX = { x: 0, z: -28, hx: 4.5, hz: 0.15 }; // synced from GATE in segmentBlocked
 function segmentBlocked(x0, z0, x1, z1) {
   const dx = x1 - x0, dz = z1 - z0;
-  for (const b of boxColliders) if (segmentHitsBox(x0, z0, dx, dz, b)) return true;
+  // Wall panels are skipped: the last diggable heightfield line sits under
+  // the wall centre, so treating the panel as a sight blocker made the
+  // visible strip against its inner face impossible to aim at. Cells past
+  // the wall line are still rejected by SandField.canDig, and buildings,
+  // decor and the closed gate still block digging through them.
+  for (const b of boxColliders) {
+    if (b.kind === 'wall') continue;
+    if (segmentHitsBox(x0, z0, dx, dz, b)) return true;
+  }
   if (!gateOpen) {
     GATE_BOX.x = GATE.x; GATE_BOX.z = GATE.z; GATE_BOX.hx = GATE.half;
     if (segmentHitsBox(x0, z0, dx, dz, GATE_BOX)) return true;
@@ -1093,6 +1101,7 @@ function toolCatchFx(hit, gained, dt) {
 const digBlockers = []; // box colliders near the current dig hit (reused)
 function digCellBlocked(cx, cz) {
   for (const b of digBlockers) {
+    if (b.kind === 'wall') continue; // clear right up to the fence line
     if (Math.abs(cx - b.x) <= b.hx + 0.05 && Math.abs(cz - b.z) <= b.hz + 0.05) return true;
   }
   return false;
@@ -1112,8 +1121,10 @@ function dig(dt, hitOpt) {
   const roomKg = bagCapacity() - state.loadKg;
   const digMult = typeof skillDigRateMultiplier === 'function' ? skillDigRateMultiplier(hit) : 1;
   const vol = Math.min(tool.rate * digMult * dt, roomKg) / kgPerM3;
-  // the dig bowl must not eat sand out from under a building or fence panel,
-  // even when its centre is on the player's side of the line
+  // The dig bowl must not eat sand out from under a building/decor solid,
+  // even when its centre is on the player's side of the line. Fence panels
+  // are exempt (see digCellBlocked): canDig bounds the bowl to the yard, so
+  // the strip against the wall can be cleared without touching outside sand.
   digBlockers.length = 0;
   for (const b of boxColliders) {
     if (Math.abs(hit.x - b.x) < b.hx + tool.radius && Math.abs(hit.z - b.z) < b.hz + tool.radius) digBlockers.push(b);

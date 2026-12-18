@@ -200,7 +200,7 @@ const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
    these, and digging is blocked through/under them (Issue #16). */
 const boxColliders = [];
 const PLAYER_RADIUS = 0.45;
-function addBoxCollider(x, z, hx, hz, decor) { boxColliders.push({ x, z, hx, hz, decor: !!decor }); }
+function addBoxCollider(x, z, hx, hz, decor, kind) { boxColliders.push({ x, z, hx, hz, decor: !!decor, kind: kind || null }); }
 let sun = null;
 
 /* MeshStandardMaterial with the rig's env intensity. */
@@ -2181,7 +2181,10 @@ function makeHubDetails() {
   // string lights: gantry beam -> each roof, sagging wire + warm bulbs
   const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
   const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
-  const stringLights = (a, b) => {
+  // skipFirstBulb: the two strings leaving the gantry's east anchor put
+  // their first bulb right over the SAND HUB lettering; those two bulbs
+  // (and their drop wires) are omitted, the sagging wire itself stays.
+  const stringLights = (a, b, skipFirstBulb) => {
     const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.55;
     let prev = null;
     for (let i = 0; i <= 10; i++) {
@@ -2191,7 +2194,7 @@ function makeHubDetails() {
         .addScaledVector(mid, 2 * (1 - t) * t)
         .addScaledVector(b, t * t);
       if (prev) strut(prev, p, 0.015, dark);
-      if (i > 0 && i < 10) {
+      if (i > 0 && i < 10 && !(skipFirstBulb && i === 1)) {
         const bulb = new THREE.Mesh(bulbGeo, bulbMat);
         bulb.position.set(p.x, p.y - 0.1, p.z); g.add(bulb);
         strut(p, new THREE.Vector3(p.x, p.y - 0.04, p.z), 0.012, dark);
@@ -2212,9 +2215,9 @@ function makeHubDetails() {
   anchorPost(1.7, 4.3, 12.9); anchorPost(-1.7, 4.3, 12.9);
   anchorPost(roofEdgeE.x, 2.74, roofEdgeE.z);
   anchorPost(roofEdgeN.x, 2.74, roofEdgeN.z);
-  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25));  // gantry -> hopper rim
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25), true);  // gantry -> hopper rim
   stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), roofEdgeE);                            // gantry -> shop roof edge
-  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), roofEdgeN);                             // gantry -> shop roof corner
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), roofEdgeN, true);                       // gantry -> shop roof corner
 }
 
 /* Per-frame hub readouts: scale text (redrawn on change only), status lamp
@@ -2257,7 +2260,7 @@ function makeGate() {
   [-GATE.half, GATE.half].forEach(px => {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.6, 0.6), postMat);
     post.position.set(px, 1.8, 0); post.castShadow = true; g.add(post);
-    addBoxCollider(GATE.x + px, GATE.z, 0.35, 0.35);
+    addBoxCollider(GATE.x + px, GATE.z, 0.35, 0.35, false, 'wall');
   });
   const beam = new THREE.Mesh(new THREE.BoxGeometry(GATE.half * 2 + 1.2, 0.7, 0.7),
     std({ color: 0x6b4423, roughness: 0.8 }));
@@ -2385,9 +2388,12 @@ function wallPanel(x, z, rotY, len, ci, door) {
   ensureFenceAssets();
   const colour = WALL_COLOUR_ORDER[ci % WALL_COLOUR_ORDER.length];
   wallPanelTransforms[colour].push({ x, z, rotY, len, door });
-  // one rectangular collider per panel, exactly the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, WALL_T / 2);
-  else addBoxCollider(x, z, WALL_T / 2, len / 2);
+  // One rectangular collider per panel, exactly the panel footprint.
+  // Tagged 'wall' so digging can clear the sand strip against its inner
+  // face (SandField.canDig still forbids every cell beyond the wall line),
+  // while buildings/decor keep blocking the bowl underneath them.
+  if (rotY === 0) addBoxCollider(x, z, len / 2, WALL_T / 2, false, 'wall');
+  else addBoxCollider(x, z, WALL_T / 2, len / 2, false, 'wall');
   fencePanelCount++;
 }
 /* Merge already-transformed indexed geometries (position/normal/uv,

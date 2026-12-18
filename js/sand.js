@@ -90,12 +90,16 @@ class SandField {
   /* Cells the bowl may take from: the plot, plus any cell inside the yard
      bounds that the plot mask skipped. The plot is depth > 0.05 at build, so
      the thin apron at the lot edge (2-5 cm, plainly sand on screen) was left
-     out and could not be dug. The decorative dunes outside the yard stay off
-     limits, so nothing outside the play area can be drained. */
+     out and could not be dug. The wall-centre line itself is included: its
+     0.5 m heightfield vertices are what draw the visible strip against the
+     container wall, so excluding them left sand that could never be
+     collected. Cells beyond that line stay off limits, so the decorative
+     dunes outside the yard cannot be drained through the fence. */
   canDig(i, j) {
-    if (this.plot[j * this.nx + i]) return true;
     const x = this.x0 + i * this.cell, z = this.z0 + j * this.cell;
-    return Math.abs(x) <= YARD_X && Math.abs(z) <= YARD_Z;
+    const inYard = Math.abs(x) <= YARD_WALL.x &&
+      z >= YARD_WALL.zNorth && z <= YARD_WALL.zSouth;
+    return inYard;
   }
   canDigAt(x, z) {
     const i = Math.round((x - this.x0) / this.cell), j = Math.round((z - this.z0) / this.cell);
