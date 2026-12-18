@@ -847,14 +847,20 @@ function moveStick(t, zone, knob) {
 /* ---------------- Interaction helpers ---------------- */
 function dist2d(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
 function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < 3.4; }
-function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z) < 3.2; }
+/* The shop is 3.9 x 3.5 m with a collider on all sides, so a tight radius
+   forced the player up against the counter and made the back of the shop
+   unreachable (the display table's run stands between). Six metres from
+   the shop's centre reaches every face with room to spare, and the prompt
+   below reads the same hubTarget(), so the pill and E agree. */
+const TERMINAL_RADIUS = 6.0;
+function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z) < TERMINAL_RADIUS; }
 /* Phase 2 hub: the two fronts are close, so E / tap / prompt all resolve
    to whichever building the player is actually nearest to. */
 function hubTarget() {
   const dh = dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z);
   const dt2 = dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z);
   if (dh < 3.4 && dh <= dt2) return 'hopper';
-  if (dt2 < 3.2) return 'terminal';
+  if (dt2 < TERMINAL_RADIUS) return 'terminal';
   if (dh < 3.4) return 'hopper';
   return null;
 }

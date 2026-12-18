@@ -2120,7 +2120,11 @@ function makeHubDetails() {
     colliders.push({ x, z, r: 0.34 });
   };
   aFrame(2.55, 12.55, -0.35, 'SELL', '#111827', '#facc15');
-  aFrame(-2.55, 12.55, 0.35, 'SHOP', '#ffffff', '#1e6fd9');
+  /* The SHOP sign stood out on the plaza asphalt by the cactus, a long way
+     from the shop. It now stands beside the crate stack on the display
+     table's north run, where it marks the walk to the stall, clear of the
+     walkway and of the table itself. */
+  aFrame(-11.6, 9.0, -0.55, 'SHOP', '#ffffff', '#1e6fd9');
   // potted cacti flanking the gantry entrance
   const cactus = (x, z) => {
     const c = new THREE.Group();
@@ -2184,8 +2188,22 @@ function makeHubDetails() {
       prev = p;
     }
   };
+  /* Both ends of every string sit on a real anchor: the gantry beam ends
+     at x +-1.7, and the shop's roof edge is 2.0 x 1.6 m around terminalPos
+     with its top at 2.74. The old far end was hard-coded for the kiosk at
+     x -6.9, so after the shop moved to -10.4 the wire stopped in mid-air. */
+  const roofEdgeE = new THREE.Vector3(terminalPos.x + 2.0, 2.74, terminalPos.z);
+  const roofEdgeN = new THREE.Vector3(terminalPos.x, 2.74, terminalPos.z - 1.6);
+  const anchorPost = (x, y, z) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.26, 0.09), dark);
+    post.position.set(x, y - 0.13, z); g.add(post);
+  };
+  anchorPost(1.7, 4.3, 12.9); anchorPost(-1.7, 4.3, 12.9);
+  anchorPost(roofEdgeE.x, 2.74, roofEdgeE.z);
+  anchorPost(roofEdgeN.x, 2.74, roofEdgeN.z);
   stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25));  // gantry -> hopper rim
-  stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), new THREE.Vector3(-5.3, 3.32, 11.15)); // gantry -> kiosk post
+  stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), roofEdgeE);                            // gantry -> shop roof edge
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), roofEdgeN);                             // gantry -> shop roof corner
 }
 
 /* Per-frame hub readouts: scale text (redrawn on change only), status lamp
@@ -3208,7 +3226,7 @@ function makeDisplayTable() {
   };
   // east run faces the walkway; north run runs across the shop's north face
   const east = { x: -7.85, z: 13.2, len: 4.6 };
-  const north = { x: -10.7, z: 10.35, len: 4.2 };
+  const north = { x: -10.7, z: 9.95, len: 4.2 }; // leaves a walkable gap to the shop's north face
   run(east.x, east.z, east.len, false, 1);
   run(north.x, north.z, north.len, true, 1);
   // five tools on the east run, display size, heads up and turned out
