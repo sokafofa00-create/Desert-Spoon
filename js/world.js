@@ -2181,10 +2181,11 @@ function makeHubDetails() {
   // string lights: gantry beam -> each roof, sagging wire + warm bulbs
   const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
   const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
-  // skipFirstBulb: the two strings leaving the gantry's east anchor put
-  // their first bulb right over the SAND HUB lettering; those two bulbs
-  // (and their drop wires) are omitted, the sagging wire itself stays.
-  const stringLights = (a, b, skipFirstBulb) => {
+  // skipBulbs: the string from the gantry's east anchor to the shop roof
+  // corner crosses the SAND HUB sign, and its first two bulbs land right
+  // over the lettering; those two bulbs (and their drop wires) are
+  // omitted, the sagging wire itself stays.
+  const stringLights = (a, b, skipBulbs) => {
     const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.55;
     let prev = null;
     for (let i = 0; i <= 10; i++) {
@@ -2194,7 +2195,7 @@ function makeHubDetails() {
         .addScaledVector(mid, 2 * (1 - t) * t)
         .addScaledVector(b, t * t);
       if (prev) strut(prev, p, 0.015, dark);
-      if (i > 0 && i < 10 && !(skipFirstBulb && i === 1)) {
+      if (i > 0 && i < 10 && i > (skipBulbs || 0)) {
         const bulb = new THREE.Mesh(bulbGeo, bulbMat);
         bulb.position.set(p.x, p.y - 0.1, p.z); g.add(bulb);
         strut(p, new THREE.Vector3(p.x, p.y - 0.04, p.z), 0.012, dark);
@@ -2215,9 +2216,9 @@ function makeHubDetails() {
   anchorPost(1.7, 4.3, 12.9); anchorPost(-1.7, 4.3, 12.9);
   anchorPost(roofEdgeE.x, 2.74, roofEdgeE.z);
   anchorPost(roofEdgeN.x, 2.74, roofEdgeN.z);
-  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25), true);  // gantry -> hopper rim
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25));  // gantry -> hopper rim
   stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), roofEdgeE);                            // gantry -> shop roof edge
-  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), roofEdgeN, true);                       // gantry -> shop roof corner
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), roofEdgeN, 2);                          // gantry -> shop roof corner
 }
 
 /* Per-frame hub readouts: scale text (redrawn on change only), status lamp
