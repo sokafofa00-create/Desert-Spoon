@@ -2462,12 +2462,12 @@ function makeFences() {
   // one flat advertising board on the south lot fence, facing into the
   // yard; the fence collider behind it already blocks the player
   const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
-  board.position.set(10.5, 1.55, LOT.z1 + 0.49);
+  board.position.set(10.5 + HUB_DX, 1.55, LOT.z1 + 0.49);
   board.castShadow = true;
   scene.add(board);
   const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.15),
     std({ map: hoardingTexture(), roughness: 0.85 }));
-  boardFace.position.set(10.5, 1.55, LOT.z1 + 0.44);
+  boardFace.position.set(10.5 + HUB_DX, 1.55, LOT.z1 + 0.44);
   boardFace.rotation.y = Math.PI;
   scene.add(boardFace);
   buildMergedFence();
@@ -3094,6 +3094,25 @@ function makeYardApron() {
   apron.castShadow = false;
   scene.add(apron);
 }
+/* The lot's asphalt. The ground shader paints the lot only inside the
+   70 x 64 heightfield, and the lot now sits beyond the yard's boundary, so
+   the pad is laid as its own surface: asphalt slab plus the parking lines. */
+function makeLotPad() {
+  const w = LOT.x1 - LOT.x0, d = LOT.z1 - LOT.z0;
+  const cx = (LOT.x0 + LOT.x1) / 2, cz = (LOT.z0 + LOT.z1) / 2;
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d),
+    std({ color: 0x6f7276, roughness: 0.95 }));
+  slab.position.set(cx, 0.0, cz); // top at 0.04, flush with the yard base
+  slab.receiveShadow = true;
+  scene.add(slab);
+  const paint = std({ color: 0xe8eaec, roughness: 0.9 });
+  for (let i = 0; i < 5; i++) {
+    const line = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, d * 0.8), paint);
+    line.position.set(LOT.x0 + 4 + i * 5.5, 0.045, cz);
+    line.receiveShadow = true;
+    scene.add(line);
+  }
+}
 function makeLotProps() {
   makeContractsBoard(-5 + HUB_DX, 16.6);
   makeWaterTank(12.6 + HUB_DX, 13.2);
@@ -3706,7 +3725,13 @@ function makeDunes() {
   for (let i = 0; i < fp.count; i++) {
     const x = fp.getX(i), y = fp.getY(i);
     const r = Math.hypot(x, y);
-    const ramp = Math.min(1, Math.max(0, (r - 34) / 22));
+    // the lot pad beyond the yard is flat ground, so the ring must not
+    // swell under it
+    const wz = -y; // the plane is XY before the -90 deg tilt onto the ground
+    const ldx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
+    const ldz = Math.max(LOT.z0 - wz, 0, wz - LOT.z1);
+    const lotFlat = 1 - Math.min(1, Math.max(0, (Math.hypot(ldx, ldz) - 1.0) / 2.5));
+    const ramp = Math.min(1, Math.max(0, (r - 34) / 22)) * (1 - lotFlat);
     const sw = 0.55 + 0.45 * (0.5 + 0.5 * fbmFloor(x * 0.045, y * 0.045));
     fp.setZ(i, ramp * ramp * (1.1 + 2.2 * sw) + 0.6 * ramp * fbmFloor(x * 0.13 + 4, y * 0.13 + 2));
   }
@@ -4056,7 +4081,7 @@ function initScene() {
   makeHub();
   for (let i = hubC0; i < colliders.length; i++) colliders[i].x += HUB_DX;
   for (let i = hubB0; i < boxColliders.length; i++) boxColliders[i].x += HUB_DX;
-  makeGate(); makeFences(); makeLotProps();
+  makeGate(); makeFences(); makeLotProps(); makeLotPad();
   makeDunes(); makeStormWall(); makeClouds();
   buildDecorations(currentStage);
   initParticles();
