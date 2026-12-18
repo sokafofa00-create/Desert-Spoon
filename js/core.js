@@ -572,9 +572,13 @@ function fitLayoutToYard(stage) {
     Object.assign({}, t, { x: yardFitX(t.x), z: yardFitZ(t.z) }));
   const dec = stage.decorations || {};
   if (dec.palms) {
-    dec.palms = dec.palms.map(([x, z, s]) => [
-      Math.max(-13.5, Math.min(13.5, yardFitX(x))),
-      Math.min(1.2, yardFitZ(z)), s]);
+    // palms that land in the walled sand stay where the fit puts them; the
+    // rest of the old row would land on the asphalt lot, so the lot keeps
+    // just its two palms, at the side walls mid-lot
+    const sand = dec.palms
+      .map(([x, z, s]) => [yardFitX(x), yardFitZ(z), s])
+      .filter(([x, z]) => z <= 1.0 && Math.abs(x) <= 13.5);
+    dec.palms = sand.concat([[-13.2, 17.4, 1], [13.2, 17.4, 1]]);
   }
   if (dec.lamps) dec.lamps = dec.lamps.map(([x, z]) => [yardFitX(x), yardFitZ(z)]);
 }
