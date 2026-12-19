@@ -1302,8 +1302,6 @@ function buildToolModel(id) {
     // polished rolled rim around the oval mouth + engraved inner contour
     part(new THREE.TorusGeometry(0.091, 0.0085, 10, 44), M(0xe9eef3, 0.16, 0.88),
       0, bowlY, bowlZ, 0, 0, 0, bx, by, 1);
-    part(new THREE.TorusGeometry(0.075, 0.0035, 6, 40), M(0xf3f6f9, 0.2, 0.85),
-      0, bowlY, bowlZ - 0.0305, 0, 0, 0, bx, by, 1);
     // slim neck sweeping from the bolster up to the bowl's rear shell
     hose([[0, 0.05, -0.003], [0, 0.1, -0.012], [0, 0.16, -0.026], [0, 0.22, -0.038],
       [0, 0.275, -0.04], [0, 0.3, -0.038]], 0.0155, bowlSteel);
@@ -1313,8 +1311,6 @@ function buildToolModel(id) {
     rivet(-0.013, 0.288, -0.042, brassLight, 0.0045);
     rivet(0.013, 0.288, -0.042, brassLight, 0.0045);
     // polished inner highlight ring & brass bolster with twin rings + front crest stud
-    part(new THREE.TorusGeometry(0.062, 0.0022, 6, 36), M(0xf8fafc, 0.14, 0.9),
-      0, bowlY, bowlZ - 0.044, 0, 0, 0, bx * 0.95, by * 0.95, 1);
     part(cyl(0.019, 0.023, 0.07, 16), brass, 0, 0.058, -0.004, -0.22, 0, 0);
     part(new THREE.TorusGeometry(0.0195, 0.0045, 8, 20), brassLight, 0, 0.0307, 0.0021, Math.PI / 2 + 0.22, 0, 0);
     part(new THREE.TorusGeometry(0.021, 0.0045, 8, 20), brass, 0, 0.086, -0.0106, Math.PI / 2 + 0.22, 0, 0);
@@ -1325,10 +1321,8 @@ function buildToolModel(id) {
       [0.036, -0.15], [0.038, -0.22], [0.034, -0.275], [0.025, -0.315],
       [0.014, -0.335], [0.002, -0.34]];
     part(lathe(handlePts, 20), walnut, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
-    part(new THREE.TorusGeometry(0.0385, 0.006, 8, 22), brass, 0, -0.235, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    part(new THREE.TorusGeometry(0.0365, 0.0042, 8, 22), brassLight, 0, -0.254, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    part(new THREE.TorusGeometry(0.020, 0.0038, 8, 20), brassLight, 0, -0.326, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    part(new THREE.SphereGeometry(0.017, 12, 8), brass, 0, -0.338, 0, 0, 0, 0, 0.95, 0.7, 0.62);
+    // smooth rounded brass pommel cap, flush with the handle end
+    part(new THREE.SphereGeometry(0.016, 14, 10), brass, 0, -0.336, 0, 0, 0, 0, 0.9, 0.75, 0.58);
     moundPos = [0, bowlY, 0.012]; moundBase = [1.25, 1.85, 0.62];
   } else if (id === 'trowel') {
     // Garden Trowel, rebuilt from scratch: emerald teardrop grip with
@@ -2697,6 +2691,7 @@ function makeHubDetails() {
    colour, tank fill level (cycles every 500 kg sold, derived from the
    persisted totalRemoved so no save-schema change is needed). */
 function updateHub() {
+  if (window.TreasureModels) TreasureModels.update(performance.now());
   if (skyDomeMat && typeof stormState !== 'undefined') {
     skyDomeMat.uniforms.uStormMix.value = stormState.cur.mix;
     skyDomeMat.uniforms.uStorm.value.copy(stormState.dustColor);
@@ -3138,7 +3133,10 @@ const STAGE_TREASURES = {
     { id: 'yard-amber-ring',       x: -12, z: -10, revealDepth: 0.20, value: 50, xp: 32, label: 'Amber ring' },
     { id: 'yard-glass-bead-jar',   x:   4, z: -14, revealDepth: 0.20, value: 45, xp: 30, label: 'Glass bead jar' },
     { id: 'yard-old-compass',      x: -22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Old compass' },
-    { id: 'yard-pearl-shell',      x:  22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Pearl shell' }
+    { id: 'yard-pearl-shell',      x:  22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Pearl shell' },
+    { id: 'yard-desert-rose',      x: -8,  z: -24, revealDepth: 0.16, value: 70, xp: 45, label: 'Desert rose' },
+    { id: 'yard-copper-bell',      x:  8,  z: -24, revealDepth: 0.16, value: 65, xp: 42, label: 'Copper bell' },
+    { id: 'yard-old-map-tube',     x:  0,  z: -6,  revealDepth: 0.20, value: 60, xp: 40, label: 'Old map tube' }
   ],
   wadi: [
     { id: 'wadi-ruby-amulet',    x: -24, z: -18, revealDepth: 0.18, value: 140, xp: 90,  label: 'Ruby amulet' },
@@ -3962,6 +3960,241 @@ function makeDisplayTable() {
   barrel.castShadow = true; scene.add(barrel);
 }
 
+
+/* ---------------- Treasure models ----------------
+   Each buried find gets a small distinct model when uncovered, shaped
+   from its label (coins, lamp, key, ring, scarab, chest, dagger...),
+   gently bobbing and turning with a gold glow ring so the player sees
+   exactly what they found before pressing E to collect it. */
+const treasureModelGroup = new THREE.Group();
+const treasureModels = {};
+function treasureTexture(base, line, dots) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = base; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = line; x.globalAlpha = 0.35; x.lineWidth = 2;
+  for (let i = -128; i < 256; i += 14) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 64, 128); x.stroke(); }
+  x.globalAlpha = 0.5; x.fillStyle = dots;
+  for (let i = 0; i < 260; i++) x.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function treasureMats(label) {
+  const l = label.toLowerCase();
+  const gold = std({ color: 0xf6c453, map: treasureTexture('#e9b949', '#fff3c4', '#8a5a00'), metalness: 0.92, roughness: 0.22, emissive: 0x6b4a00, emissiveIntensity: 0.3 }); gold.envMapIntensity = 1.1;
+  const silver = std({ color: 0xd8dee9, metalness: 0.9, roughness: 0.25 });
+  const copper = std({ color: 0xc47b42, map: treasureTexture('#b87333', '#ffd9b0', '#5f3418'), metalness: 0.9, roughness: 0.3 }); copper.envMapIntensity = 1.0;
+  const brass = std({ color: 0xd4af37, map: treasureTexture('#c9a227', '#fff0b3', '#6e5410'), metalness: 0.92, roughness: 0.26 }); brass.envMapIntensity = 1.1;
+  const gemColor = l.includes('turquoise') ? 0x2ec4b6 : l.includes('ruby') ? 0xd7263d
+    : l.includes('sapphire') ? 0x2563eb : l.includes('emerald') || l.includes('jade') ? 0x16a34a
+    : l.includes('amber') ? 0xf59e0b : l.includes('pearl') ? 0xf8f4e8 : 0x8b5cf6;
+  const gem = std({ color: gemColor, metalness: 0.2, roughness: 0.15, emissive: gemColor, emissiveIntensity: 0.45 });
+  const wood = std({ color: 0x8a5a2b, map: treasureTexture('#7c4a21', '#4a2c10', '#c89b62'), roughness: 0.8 });
+  const ivory = std({ color: 0xf3ead3, roughness: 0.6 });
+  return { gold, silver, copper, brass, gem, wood, ivory };
+}
+function buildTreasureModel(t) {
+  const l = t.label.toLowerCase();
+  const m = treasureMats(t.label);
+  const g = new THREE.Group();
+  const add = (geo, mat, x=0, y=0, z=0, rx=0, ry=0, rz=0) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz);
+    mesh.castShadow = true; g.add(mesh); return mesh;
+  };
+  if (l.includes('coin')) {
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4, r = i < 6 ? 0.16 : 0.05;
+      add(new THREE.CylinderGeometry(0.09, 0.09, 0.025, 18), m.gold,
+        Math.cos(a) * r, 0.03 + Math.floor(i / 3) * 0.035, Math.sin(a) * r);
+    }
+  } else if (l.includes('lamp')) {
+    add(new THREE.SphereGeometry(0.17, 20, 14), m.brass, 0, 0.12, 0).scale.set(1.25, 0.72, 0.9);
+    add(new THREE.ConeGeometry(0.07, 0.3, 12), m.brass, 0.3, 0.16, 0, 0, 0, -1.25);
+    add(new THREE.TorusGeometry(0.09, 0.022, 8, 18), m.brass, -0.24, 0.18, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.05, 0.07, 0.07, 12), m.brass, 0, 0.27, 0);
+  } else if (l.includes('key')) {
+    add(new THREE.TorusGeometry(0.11, 0.03, 10, 22), m.copper, -0.18, 0.1, 0);
+    add(new THREE.CylinderGeometry(0.032, 0.032, 0.42, 10), m.copper, 0.08, 0.1, 0, 0, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(0.05, 0.12, 0.04), m.copper, 0.24, 0.03, 0);
+    add(new THREE.BoxGeometry(0.05, 0.09, 0.04), m.copper, 0.14, 0.045, 0);
+  } else if (l.includes('ring') || l.includes('bracelet')) {
+    add(new THREE.TorusGeometry(0.16, 0.035, 12, 28), m.gold, 0, 0.18, 0, Math.PI / 2.6);
+    add(new THREE.OctahedronGeometry(0.075, 0), m.gem, 0, 0.36, 0.05);
+  } else if (l.includes('scarab')) {
+    add(new THREE.SphereGeometry(0.16, 18, 12), m.gem, 0, 0.12, 0).scale.set(1, 0.62, 1.3);
+    add(new THREE.SphereGeometry(0.08, 14, 10), m.gold, 0, 0.13, 0.24);
+    for (const sx of [-1, 1]) for (let i = 0; i < 3; i++)
+      add(new THREE.CylinderGeometry(0.016, 0.016, 0.2, 6), m.gold,
+        sx * 0.2, 0.06, -0.12 + i * 0.12, 0, 0, sx * 1.15);
+  } else if (l.includes('chest')) {
+    add(new THREE.BoxGeometry(0.44, 0.24, 0.3), m.wood, 0, 0.13, 0);
+    add(new THREE.CylinderGeometry(0.16, 0.16, 0.44, 14, 1, false, 0, Math.PI), m.wood, 0, 0.25, 0, 0, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(0.07, 0.3, 0.32), m.gold, 0, 0.2, 0);
+    add(new THREE.SphereGeometry(0.05, 10, 8), m.gem, 0, 0.24, 0.17);
+  } else if (l.includes('dagger') || l.includes('knife')) {
+    add(new THREE.ConeGeometry(0.055, 0.44, 4), m.silver, 0.12, 0.1, 0, 0, Math.PI / 4, -Math.PI / 2).scale.set(1, 1, 0.35);
+    add(new THREE.CylinderGeometry(0.035, 0.04, 0.2, 10), m.wood, -0.18, 0.1, 0, 0, 0, Math.PI / 2);
+    add(new THREE.SphereGeometry(0.05, 10, 8), m.gem, -0.3, 0.1, 0);
+  } else if (l.includes('pot') || l.includes('jar')) {
+    add(new THREE.SphereGeometry(0.19, 20, 14), m.copper, 0, 0.17, 0).scale.set(1, 1.05, 1);
+    add(new THREE.CylinderGeometry(0.1, 0.13, 0.12, 16), m.copper, 0, 0.38, 0);
+    add(new THREE.TorusGeometry(0.105, 0.022, 8, 20), m.gold, 0, 0.44, 0, Math.PI / 2);
+  } else if (l.includes('beads')) {
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * Math.PI * 2;
+      add(new THREE.SphereGeometry(0.05, 12, 10), m.gem, Math.cos(a) * 0.17, 0.07, Math.sin(a) * 0.17);
+    }
+  } else if (l.includes('comb')) {
+    add(new THREE.BoxGeometry(0.4, 0.07, 0.05), m.ivory, 0, 0.16, 0);
+    for (let i = 0; i < 7; i++)
+      add(new THREE.BoxGeometry(0.03, 0.16, 0.035), m.ivory, -0.17 + i * 0.057, 0.05, 0);
+  } else if (l.includes('shell')) {
+    add(new THREE.SphereGeometry(0.19, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), m.ivory, 0, 0.05, 0)
+      .scale.set(1, 0.75, 1.25);
+    add(new THREE.SphereGeometry(0.07, 14, 10), m.gem, 0, 0.12, 0.05);
+  } else if (l.includes('bell')) {
+    add(new THREE.ConeGeometry(0.17, 0.3, 18), m.brass, 0, 0.2, 0);
+    add(new THREE.SphereGeometry(0.05, 10, 8), m.gold, 0, 0.4, 0);
+    add(new THREE.SphereGeometry(0.045, 10, 8), m.wood, 0, 0.04, 0);
+  } else if (l.includes('marker')) {
+    add(new THREE.ConeGeometry(0.13, 0.42, 4), m.silver, 0, 0.21, 0, 0, Math.PI / 4);
+    add(new THREE.OctahedronGeometry(0.06, 0), m.gem, 0, 0.48, 0);
+  } else if (l.includes('seal') || l.includes('token') || l.includes('compass') || l.includes('weight')) {
+    add(new THREE.CylinderGeometry(0.17, 0.19, 0.07, 24), m.gold, 0, 0.06, 0);
+    add(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 24), m.gem, 0, 0.12, 0);
+    add(new THREE.OctahedronGeometry(0.055, 0), m.gold, 0, 0.2, 0);
+  } else if (l.includes('desert rose')) {
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.5;
+      add(new THREE.ConeGeometry(0.09, 0.3, 6), m.gem,
+        Math.cos(a) * 0.13, 0.16, Math.sin(a) * 0.13, Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5);
+    }
+    add(new THREE.OctahedronGeometry(0.11, 0), m.gold, 0, 0.3, 0);
+  } else if (l.includes('map')) {
+    add(new THREE.CylinderGeometry(0.09, 0.09, 0.46, 18), m.wood, 0, 0.14, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.105, 0.105, 0.07, 18), m.brass, -0.24, 0.14, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.105, 0.105, 0.07, 18), m.brass, 0.24, 0.14, 0, 0, 0, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.095, 0.018, 8, 20), m.gold, 0, 0.14, 0, 0, Math.PI / 2);
+    add(new THREE.SphereGeometry(0.045, 12, 10), m.gem, 0, 0.26, 0);
+  } else if (l.includes('pearl')) {
+    add(new THREE.SphereGeometry(0.16, 24, 18), m.gem, 0, 0.2, 0);
+    add(new THREE.TorusGeometry(0.17, 0.028, 10, 28), m.gold, 0, 0.08, 0, Math.PI / 2);
+  } else if (l.includes('amber')) {
+    add(new THREE.SphereGeometry(0.16, 20, 14), m.gem, 0, 0.22, 0).scale.set(0.85, 1.25, 0.85);
+    add(new THREE.CylinderGeometry(0.05, 0.07, 0.08, 12), m.gold, 0, 0.44, 0);
+  } else if (l.includes('brooch')) {
+    add(new THREE.CylinderGeometry(0.19, 0.19, 0.05, 28), m.gold, 0, 0.14, 0, Math.PI / 2.4);
+    add(new THREE.OctahedronGeometry(0.1, 0), m.gem, 0, 0.2, 0.06);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2;
+      add(new THREE.SphereGeometry(0.032, 10, 8), m.gold, Math.cos(a) * 0.17, 0.14 + Math.sin(a) * 0.15, 0.03); }
+  } else if (l.includes('locket') || l.includes('pendant') || l.includes('amulet')) {
+    add(new THREE.SphereGeometry(0.15, 20, 14), m.gold, 0, 0.2, 0).scale.set(0.9, 1.15, 0.55);
+    add(new THREE.OctahedronGeometry(0.07, 0), m.gem, 0, 0.22, 0.09);
+    add(new THREE.TorusGeometry(0.06, 0.018, 8, 18), m.gold, 0, 0.42, 0);
+  } else if (l.includes('wrench')) {
+    add(new THREE.CylinderGeometry(0.035, 0.045, 0.44, 10), m.silver, 0, 0.14, 0, 0, 0, 0.7);
+    add(new THREE.TorusGeometry(0.09, 0.035, 8, 18, Math.PI * 1.5), m.silver, 0.16, 0.32, 0, 0, 0, 2.2);
+  } else if (l.includes('shard')) {
+    add(new THREE.ConeGeometry(0.13, 0.44, 5), m.gem, 0, 0.26, 0, 0.25, 0, 0.15);
+    add(new THREE.ConeGeometry(0.08, 0.3, 5), m.gold, 0.14, 0.18, 0.05, -0.3, 0, -0.4);
+  } else { // gem and anything else
+    add(new THREE.OctahedronGeometry(0.17, 0), m.gem, 0, 0.24, 0).scale.set(1, 1.35, 1);
+    add(new THREE.TorusGeometry(0.15, 0.025, 8, 24), m.gold, 0, 0.24, 0, Math.PI / 2.4);
+  }
+  // Extra engraved detail pass, per shape family.
+  if (l.includes('coin')) {
+    add(new THREE.TorusGeometry(0.13, 0.016, 8, 24), m.brass, 0, 0.16, 0, Math.PI / 2);
+    add(new THREE.OctahedronGeometry(0.05, 0), m.gem, 0, 0.2, 0);
+  } else if (l.includes('lamp')) {
+    add(new THREE.SphereGeometry(0.045, 12, 10),
+      std({ color: 0xffb703, emissive: 0xff8500, emissiveIntensity: 1.6, roughness: 0.3 }), 0.42, 0.24, 0);
+    add(new THREE.TorusGeometry(0.14, 0.014, 8, 24), m.gold, 0, 0.13, 0, Math.PI / 2.3);
+  } else if (l.includes('chest')) {
+    for (const bx of [-0.18, 0.18]) add(new THREE.BoxGeometry(0.045, 0.28, 0.32), m.brass, bx, 0.18, 0);
+    for (let i = 0; i < 6; i++) add(new THREE.SphereGeometry(0.02, 8, 6), m.gold, -0.19 + i * 0.076, 0.3, 0.16);
+    add(new THREE.BoxGeometry(0.09, 0.11, 0.04), m.gold, 0, 0.16, 0.17);
+  } else if (l.includes('scarab')) {
+    add(new THREE.TorusGeometry(0.13, 0.014, 8, 24), m.gold, 0, 0.2, -0.02, Math.PI / 2.2);
+    add(new THREE.BoxGeometry(0.018, 0.03, 0.3), m.gold, 0, 0.21, -0.02);
+    add(new THREE.SphereGeometry(0.055, 12, 10), m.gem, 0, 0.34, 0.18);
+  } else if (l.includes('ring') || l.includes('bracelet')) {
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2;
+      add(new THREE.CylinderGeometry(0.012, 0.012, 0.07, 6), m.gold,
+        Math.cos(a) * 0.055, 0.34, 0.05 + Math.sin(a) * 0.055); }
+  } else if (l.includes('dagger') || l.includes('knife')) {
+    add(new THREE.BoxGeometry(0.04, 0.2, 0.06), m.gold, -0.07, 0.1, 0);
+    add(new THREE.TorusGeometry(0.045, 0.014, 8, 16), m.gold, -0.18, 0.1, 0, 0, Math.PI / 2);
+  } else if (l.includes('pot') || l.includes('jar')) {
+    for (const sx of [-1, 1])
+      add(new THREE.TorusGeometry(0.09, 0.022, 8, 18, Math.PI), m.brass, sx * 0.2, 0.26, 0, 0, 0, sx > 0 ? -1.2 : 1.2);
+    add(new THREE.TorusGeometry(0.185, 0.016, 8, 28), m.gold, 0, 0.2, 0, Math.PI / 2);
+  } else if (l.includes('bell')) {
+    add(new THREE.TorusGeometry(0.145, 0.016, 8, 26), m.gold, 0, 0.12, 0, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.1, 0.014, 8, 22), m.gold, 0, 0.26, 0, Math.PI / 2);
+  } else if (l.includes('key')) {
+    add(new THREE.OctahedronGeometry(0.045, 0), m.gem, -0.18, 0.1, 0);
+  }
+  // Sand pedestal + warm glow sprite under every find.
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.42, 0.09, 24),
+    std({ color: 0xd9a95c, map: treasureTexture('#d9a95c', '#b9853f', '#f7e3b0'), roughness: 1 }));
+  pedestal.position.y = 0.015; pedestal.receiveShadow = true; g.add(pedestal);
+  const glowC = document.createElement('canvas'); glowC.width = glowC.height = 128;
+  const gx = glowC.getContext('2d');
+  const grad = gx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255,230,150,0.85)');
+  grad.addColorStop(0.45, 'rgba(250,204,21,0.32)');
+  grad.addColorStop(1, 'rgba(250,204,21,0)');
+  gx.fillStyle = grad; gx.fillRect(0, 0, 128, 128);
+  const glowTex = new THREE.CanvasTexture(glowC); glowTex.colorSpace = THREE.SRGBColorSpace;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, transparent: true, opacity: 0.8,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.scale.set(1.05, 1.05, 1); glow.position.y = 0.28; g.add(glow);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.018, 8, 36),
+    std({ color: 0xfacc15, emissive: 0xfacc15, emissiveIntensity: 0.9, roughness: 0.4 }));
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.03; g.add(ring);
+  const sparkGeo = new THREE.BufferGeometry();
+  const pts = [];
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2, r = 0.18 + Math.random() * 0.3;
+    pts.push(Math.cos(a) * r, 0.08 + Math.random() * 0.55, Math.sin(a) * r);
+  }
+  sparkGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+    color: 0xffe9a3, size: 0.035, transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  g.add(sparks);
+  return g;
+}
+window.TreasureModels = {
+  show(t) {
+    if (treasureModels[t.id]) return;
+    if (!treasureModelGroup.parent) scene.add(treasureModelGroup);
+    const model = buildTreasureModel(t);
+    const y = typeof field !== 'undefined' ? field.height(t.x, t.z) : 0;
+    model.position.set(t.x, y + 0.05, t.z);
+    model.userData.baseY = y + 0.05;
+    treasureModelGroup.add(model);
+    treasureModels[t.id] = model;
+  },
+  hide(id) {
+    const model = treasureModels[id];
+    if (model) { treasureModelGroup.remove(model); delete treasureModels[id]; }
+  },
+  clear() {
+    for (const id of Object.keys(treasureModels)) this.hide(id);
+  },
+  update(now) {
+    for (const id of Object.keys(treasureModels)) {
+      const model = treasureModels[id];
+      model.rotation.y = now * 0.0012;
+      model.position.y = model.userData.baseY + Math.sin(now * 0.003) * 0.045;
+    }
+  }
+};
+
 /* ---------------- Contracts board (Option A) ----------------
    Playable contracts on the existing board at (-5, 16.6), implemented in
    this file only (same pattern as skills.v1 in skills.js): the panel DOM
@@ -3976,23 +4209,63 @@ function makeDisplayTable() {
    hubTarget() resolves to either, so E never conflicts with them. */
 const CONTRACT_BOARD = { x: -2.0 + HUB_DX, z: 21.2, radius: 3.0 }; // where makeLotProps puts the board
 const CONTRACTS = [
-  { id: 'clear-20',  name: 'First Clearing', goalKg: 20,  reward: 30 },
-  { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },
-  { id: 'clear-120', name: 'Big Haul',       goalKg: 120, reward: 230 }
+  { id: 'clear-20', name: 'First Clearing', type: 'remove', goal: 20, reward: 30,
+    desc: 'Remove 20 kg of sand. Every legend starts with one pile.' },
+  { id: 'shiny-1', name: 'Something Shiny', type: 'finds', goal: 1, reward: 45,
+    desc: 'Find 1 buried treasure. Dig where the sand looks old.' },
+  { id: 'full-loads', name: 'Full Loads', type: 'wealth', goal: 60, reward: 70,
+    desc: 'Hold $60 at once. Sell full bags — they pay a bonus.' },
+  { id: 'deep-down', name: 'Deep Down', type: 'remove', goal: 90, reward: 130,
+    desc: 'Remove 90 kg. Go deeper: the good finds sleep below.' },
+  { id: 'treasure-hunter', name: 'Treasure Hunter', type: 'finds', goal: 3, reward: 180,
+    desc: 'Find 3 buried treasures across the yard.' },
+  { id: 'big-haul', name: 'The Big Haul', type: 'clear', goal: 25, reward: 300,
+    desc: 'Clear 25% of this stage. The yard is starting to breathe.' }
 ];
-/* STAGES-3-4 3.2/3.4: per-stage lists for the new areas, all three open in
-   any order; glass flats pay XP as well as cash. Yard/wadi keep the legacy
-   sequential list and its existing progress untouched. */
+/* Per-stage lists, any order, each with its own flavour: salt pan is
+   crust, brine and weighbridge work; glass flats pay XP as well. */
 const STAGE_CONTRACTS = {
+  wadi: [
+    { id: 'wadi-channel', name: 'Channel Work', type: 'remove', goal: 250, reward: 500, anyOrder: true,
+      desc: 'Remove 250 kg of dark wadi sand from the channel.' },
+    { id: 'wadi-relics', name: 'Wadi Relics', type: 'finds', goal: 2, reward: 650, anyOrder: true,
+      desc: 'Find 2 buried treasures in the wadi.' },
+    { id: 'wadi-fortune', name: 'Copper Fortune', type: 'wealth', goal: 1500, reward: 900, anyOrder: true,
+      desc: 'Hold $1,500 at once. Copper sand pays well.' },
+    { id: 'wadi-clear', name: 'Open the Wadi', type: 'clear', goal: 35, reward: 1600, anyOrder: true,
+      desc: 'Clear 35% of the Dark Wadi.' },
+    { id: 'wadi-deep', name: 'Black Heart', type: 'remove', goal: 600, reward: 2200, anyOrder: true,
+      desc: 'Remove 600 kg from the magnetite heart of the wadi.' },
+    { id: 'wadi-royal', name: 'Royal Relics', type: 'finds', goal: 4, reward: 3000, anyOrder: true,
+      desc: 'Find 4 buried treasures. The royal seal is out there.' }
+  ],
   saltpan: [
-    { id: 'pan-crust', name: 'Crust Run',         goalKg: 600,  reward: 2100, anyOrder: true },
-    { id: 'pan-brine', name: 'Brine Haul',        goalKg: 1400, reward: 4600, anyOrder: true },
-    { id: 'pan-weigh', name: 'Weighbridge Ticket', goalKg: 2600, reward: 9400, anyOrder: true }
+    { id: 'pan-crust', name: 'Crust Run', type: 'remove', goal: 600, reward: 2100, anyOrder: true,
+      desc: 'Break 600 kg of salt crust for the works.' },
+    { id: 'pan-pearls', name: 'Brine Pearls', type: 'finds', goal: 2, reward: 2600, anyOrder: true,
+      desc: 'Find 2 buried treasures in the pan.' },
+    { id: 'pan-weigh', name: 'Weighbridge Ticket', type: 'wealth', goal: 6000, reward: 4200, anyOrder: true,
+      desc: 'Hold $6,000 at once for the weighbridge deposit.' },
+    { id: 'pan-clear', name: 'Open the Pan', type: 'clear', goal: 40, reward: 6000, anyOrder: true,
+      desc: 'Clear 40% of the Salt Pan.' },
+    { id: 'pan-brine', name: 'Brine Haul', type: 'remove', goal: 1600, reward: 8200, anyOrder: true,
+      desc: 'Haul 1,600 kg of brine sand for the salt works.' },
+    { id: 'pan-seals', name: 'Pan Treasures', type: 'finds', goal: 4, reward: 10500, anyOrder: true,
+      desc: 'Find 4 buried treasures in the crust.' }
   ],
   glassflat: [
-    { id: 'glass-fused', name: 'Fused Run',  goalKg: 800,  reward: 1900, rewardXp: 900,  anyOrder: true },
-    { id: 'glass-sheet', name: 'Sheet Haul', goalKg: 2000, reward: 4400, rewardXp: 2600, anyOrder: true },
-    { id: 'glass-kiln',  name: 'Kiln Order', goalKg: 3600, reward: 7600, rewardXp: 5000, anyOrder: true }
+    { id: 'glass-fused', name: 'Fused Run', type: 'remove', goal: 800, reward: 1900, rewardXp: 900, anyOrder: true,
+      desc: 'Remove 800 kg of fused sand for the kiln.' },
+    { id: 'glass-gems', name: 'Heart Gems', type: 'finds', goal: 2, reward: 2800, rewardXp: 1400, anyOrder: true,
+      desc: 'Find 2 buried treasures in the glass.' },
+    { id: 'glass-level', name: 'Kiln Master', type: 'level', goal: 12, reward: 3800, rewardXp: 2200, anyOrder: true,
+      desc: 'Reach level 12. The kiln crew respects experience.' },
+    { id: 'glass-clear', name: 'Mirror Pan', type: 'clear', goal: 40, reward: 6500, rewardXp: 3600, anyOrder: true,
+      desc: 'Clear 40% of the Glass Flats.' },
+    { id: 'glass-kiln', name: 'Kiln Order', type: 'remove', goal: 2400, reward: 9800, rewardXp: 5200, anyOrder: true,
+      desc: 'Remove 2,400 kg of fused sand for the kiln order.' },
+    { id: 'glass-fortune', name: 'Glass Fortune', type: 'wealth', goal: 20000, reward: 13000, rewardXp: 7000, anyOrder: true,
+      desc: 'Hold $20,000 at once. Glass money, real money.' }
   ]
 };
 function contractBaseList(key) {
@@ -4016,7 +4289,10 @@ function contractListForKey(key) {
     baseId: base.id,
     cycle,
     name: cycle ? base.name + ' ' + (cycle + 1) : base.name,
-    goalKg: Math.round(base.goalKg * (1 + 0.6 * cycle)),
+    goal: base.type === 'clear' ? Math.min(90, base.goal + cycle * 10)
+      : base.type === 'finds' ? base.goal + cycle
+      : base.type === 'level' ? base.goal + cycle * 2
+      : Math.round(base.goal * (1 + 0.6 * cycle)),
     reward: Math.round(base.reward * (1 + 0.35 * cycle)),
     rewardXp: base.rewardXp ? Math.round(base.rewardXp * (1 + 0.35 * cycle)) : base.rewardXp
   }));
@@ -4074,14 +4350,22 @@ function emptyContractState() {
      legacy list stays sequential (one at a time). activeId/baseline
      mirror the first active entry so older saves and readers that only
      know the single-active shape keep working. */
-  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 }, cycles: { legacy: 0, saltpan: 0, glassflat: 0 } };
+  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 }, cycles: { legacy: 0, wadi: 0, saltpan: 0, glassflat: 0 } };
 }
 function contractIsActive(c) {
   return !!c && !!contractState.actives &&
     Object.prototype.hasOwnProperty.call(contractState.actives, c.id);
 }
 function contractBaseline(c) {
-  return contractIsActive(c) ? contractState.actives[c.id] : 0;
+  const b = contractIsActive(c) ? contractState.actives[c.id] : 0;
+  // Older saves stored a bare totalRemoved number; new ones store a snapshot.
+  return typeof b === 'number' ? { removed: b, finds: 0 } : (b || { removed: 0, finds: 0 });
+}
+function contractSnapshot() {
+  return {
+    removed: state.totalRemoved || 0,
+    finds: (state.treasuresFound || []).length
+  };
 }
 function syncContractMirror() {
   const ids = Object.keys(contractState.actives || {});
@@ -4147,13 +4431,31 @@ function contractAvailable(c) {
   const next = contractNext();
   return !!next && next.id === c.id;
 }
-function contractProgressKg(c) {
+function contractProgress(c) {
   const target = c || contractActive();
   if (!target || !contractIsActive(target)) return 0;
-  return Math.max(0, (state.totalRemoved || 0) - contractBaseline(target));
+  const base = contractBaseline(target);
+  switch (target.type) {
+    case 'finds': return Math.max(0, (state.treasuresFound || []).length - (base.finds || 0));
+    case 'clear': return typeof cachedProgress !== 'undefined' ? cachedProgress.pct : 0;
+    case 'level': return state.level || 1;
+    case 'wealth': return state.money || 0;
+    default: return Math.max(0, (state.totalRemoved || 0) - (base.removed || 0));
+  }
 }
+function contractProgressText(c, progress) {
+  const goal = c.goal.toLocaleString('en-US');
+  switch (c.type) {
+    case 'finds': return Math.floor(progress) + ' / ' + goal + ' treasures';
+    case 'clear': return progress.toFixed(1) + '% / ' + goal + '% cleared';
+    case 'level': return 'Level ' + Math.floor(progress) + ' / ' + goal;
+    case 'wealth': return '$' + Math.floor(progress).toLocaleString('en-US') + ' / $' + goal;
+    default: return progress.toFixed(1) + ' / ' + goal + ' kg';
+  }
+}
+function contractProgressKg(c) { return contractProgress(c); }
 function contractReady(c) {
-  if (c) return contractIsActive(c) && contractProgressKg(c) >= c.goalKg;
+  if (c) return contractIsActive(c) && contractProgress(c) >= c.goal;
   return contractList().some(x => contractReady(x));
 }
 function contractReadyOne() {
@@ -4161,9 +4463,10 @@ function contractReadyOne() {
     contractActives().find(c => contractReady(c)) || null;
 }
 function hasContractsAlert() {
-  /* Renewed contracts are always available, so the board marker now
-     means the actionable thing: a reward is ready to claim. */
-  return contractsLoaded && contractReady();
+  /* Same '!' as the shop terminal: shown when a contract can be
+     accepted, and when a finished one is ready to claim. */
+  return contractsLoaded &&
+    (contractReady() || contractList().some(c => contractAvailable(c)));
 }
 const alertMarkers = [];
 function alertGlowTexture(hex) {
@@ -4324,8 +4627,11 @@ function sanitizeContractsWithState(raw, out) {
   }
   for (const [id, baseline] of candidates) {
     const c = contractById(id);
-    if (!c || typeof baseline !== 'number' || !Number.isFinite(baseline) ||
-        baseline < 0 || baseline > 1e12) continue;
+    const baseOk = (typeof baseline === 'number' && Number.isFinite(baseline) &&
+        baseline >= 0 && baseline <= 1e12) ||
+      (baseline && typeof baseline === 'object' &&
+        Number.isFinite(baseline.removed) && baseline.removed >= 0);
+    if (!c || !baseOk) continue;
     const sane = c.anyOrder
       ? !(out.completed[contractKeyOf(c.id)] || []).includes(c.id)
       : !!legacyNext && legacyNext.id === c.id;
@@ -4358,13 +4664,12 @@ function acceptContract(id) {
   const c = contractList().find(x => x.id === id) || null;
   if (!c || !contractAvailable(c)) return false;
   if (!contractState.actives) contractState.actives = {};
-  contractState.actives[c.id] = state.totalRemoved || 0;
+  contractState.actives[c.id] = contractSnapshot();
   contractReadyNotified.delete(c.id);
   syncContractMirror();
   saveContracts();
   sfx.click();
-  toast('Contract accepted: remove ' + c.goalKg.toLocaleString('en-US') +
-    ' kg for ' + contractRewardText(c));
+  toast('Contract accepted: ' + c.name + ' — ' + contractRewardText(c));
   renderContracts();
   return true;
 }
@@ -4452,14 +4757,22 @@ function buildContractsUI() {
     'border-radius:8px;background:#374151;color:#fff;width:32px;height:32px;' +
     'font:800 15px system-ui,sans-serif;cursor:pointer;">×</button></div>' +
     '<div style="font-size:12px;color:#93a4bd;margin:4px 0 14px;">' +
-    'Accept a contract, remove the sand, then claim the reward here. ' +
-    'Progress counts sand removed after you accept. ' +
+    'Accept a contract, do the work, then claim the reward here. ' +
+    'Progress counts from the moment you accept. ' +
     'Finished groups renew with larger goals.</div>' +
     '<div id="ds-contracts-cycle" style="font-size:12px;color:#facc15;font-weight:800;margin:-6px 0 12px;"></div>' +
     '<div id="ds-contracts-list"></div>' +
     '<div style="font-size:11px;color:#93a4bd;margin-top:12px;text-align:center;">' +
     (isTouch ? 'Tap × or outside the board to close' : 'E or Esc closes the contracts board') +
     '</div></div>';
+  const scrollStyle = document.createElement('style');
+  scrollStyle.textContent =
+    '#ds-contracts-panel > div{scrollbar-width:thin;scrollbar-color:#5d80b6 rgba(255,255,255,.06);}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar{width:10px;height:10px;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-track{background:rgba(255,255,255,.05);border-radius:6px;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#6f93c9,#3f5f92);border-radius:6px;border:2px solid transparent;background-clip:padding-box;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#f6c64c,#dfa52c);background-clip:padding-box;}';
+  document.head.appendChild(scrollStyle);
   contractPanel.addEventListener('click', e => {
     if (e.target === contractPanel) closeContracts();
   });
@@ -4469,8 +4782,7 @@ function buildContractsUI() {
 }
 function contractStatusText(c, done, active, available, progress) {
   return done ? 'Completed'
-    : active ? 'Progress: ' + progress.toFixed(1) + ' / ' +
-        c.goalKg.toLocaleString('en-US') + ' kg'
+    : active ? 'Progress: ' + contractProgressText(c, progress)
     : available ? 'Available'
     : contractListForKey('legacy').some(x => contractIsActive(x))
       ? 'Finish the active contract first'
@@ -4501,7 +4813,7 @@ function renderContracts() {
     const done = contractDone(c);
     const active = contractIsActive(c);
     const available = !active && contractAvailable(c);
-    const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
+    const progress = active ? Math.min(contractProgress(c), c.goal) : 0;
     const ready = active && contractReady(c);
     const row = document.createElement('div');
     row.dataset.contractId = c.id;
@@ -4516,15 +4828,15 @@ function renderContracts() {
       '<b style="font-size:15px;">' + c.name + '</b>' +
       '<span style="color:#facc15;font-weight:800;">' + contractRewardText(c) +
       '</span></div>' +
-      '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">Remove ' +
-      c.goalKg.toLocaleString('en-US') + ' kg of sand</div>' +
+      '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">' +
+      (c.desc || '') + '</div>' +
       '<div class="ds-contract-status" style="font-size:12px;color:#93a4bd;">' +
       status + '</div>' +
       (active
         ? '<div style="height:8px;border-radius:999px;background:rgba(15,23,42,.7);' +
           'margin-top:8px;overflow:hidden;">' +
           '<div class="ds-contract-bar-fill" style="height:100%;width:' +
-          Math.round(progress / c.goalKg * 100) + '%;background:' +
+          Math.round(progress / c.goal * 100) + '%;background:' +
           (ready ? '#4ade80' : '#facc15') + ';"></div></div>'
         : '');
     const btn = document.createElement('button');
@@ -4555,7 +4867,33 @@ function renderContracts() {
    a click already landing on a button is not lost to a re-render.
    Driven from core's animate() loop (ART-DIRECTION: no interval timer
    for moving/updating things), throttled here to ~10 refreshes a second. */
+let contractTrackerEl = null;
+function updateContractTracker() {
+  if (!contractTrackerEl) {
+    contractTrackerEl = document.createElement('div');
+    contractTrackerEl.id = 'ds-contract-tracker';
+    contractTrackerEl.style.cssText = 'position:fixed;top:calc(12px + var(--safe-top,0px));' +
+      'left:50%;transform:translateX(-50%);z-index:30;display:none;' +
+      'background:rgba(24,38,61,.88);border:1px solid rgba(250,204,21,.55);' +
+      'border-radius:999px;padding:7px 16px;color:#fde68a;' +
+      'font:800 13px system-ui,sans-serif;letter-spacing:.03em;pointer-events:none;' +
+      'box-shadow:0 8px 24px rgba(0,0,0,.4);white-space:nowrap;max-width:94vw;' +
+      'overflow:hidden;text-overflow:ellipsis;';
+    document.body.appendChild(contractTrackerEl);
+  }
+  const actives = (typeof started !== 'undefined' && started && !contractsOpen)
+    ? contractActives() : [];
+  if (!actives.length) { contractTrackerEl.style.display = 'none'; return; }
+  const c = actives[0];
+  const ready = contractReady(c);
+  contractTrackerEl.textContent = (ready ? '✓ ' : '◆ ') + c.name + ' · ' +
+    contractProgressText(c, Math.min(contractProgress(c), c.goal)) +
+    (ready ? ' · claim at the board' : '') +
+    (actives.length > 1 ? '  (+' + (actives.length - 1) + ' more)' : '');
+  contractTrackerEl.style.display = 'block';
+}
 function tickContractsLive(dt) {
+  updateContractTracker();
   contractRefreshAcc += dt;
   if (contractRefreshAcc < 0.1) return;
   contractRefreshAcc = 0;
@@ -4590,7 +4928,7 @@ function refreshContractsLive() {
     const done = contractDone(c);
     const active = contractIsActive(c);
     const available = !active && contractAvailable(c);
-    const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
+    const progress = active ? Math.min(contractProgress(c), c.goal) : 0;
     const ready = active && contractReady(c);
     /* The world is paused while the board is open, so most refreshes
        recompute the exact values already on screen. Compare against
@@ -4613,7 +4951,7 @@ function refreshContractsLive() {
     }
     const fill = row.querySelector('.ds-contract-bar-fill');
     if (fill) {
-      const barWidth = Math.round(progress / c.goalKg * 100) + '%';
+      const barWidth = Math.round(progress / c.goal * 100) + '%';
       if (prev.barWidth !== barWidth) fill.style.width = barWidth;
       next.barWidth = barWidth;
       const barBackground = ready ? '#4ade80' : '#facc15';
@@ -4671,10 +5009,10 @@ document.addEventListener('keydown', e => {
   if (contractsOpen) {
     /* E/Esc close, like the shop. K cannot open the skill tree over
        this panel: openSkillTree in skills.js refuses while paused. */
-    if (e.key === 'e' || e.key === 'E' || e.key === 'Escape') closeContracts();
+    if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'e' || e.key === 'Escape') closeContracts();
     return;
   }
-  if ((e.key === 'e' || e.key === 'E') && started && !paused && !shopOpen &&
+  if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'e' && started && !paused && !shopOpen &&
       nearContractsBoard()) {
     openContracts(); // no-op if hubTarget() resolves to hopper/terminal
   }
@@ -4701,15 +5039,13 @@ function contractsPromptHtml() {
   }
   if (activesHere.length === 1) {
     const c = activesHere[0];
-    return 'Contract: ' +
-      Math.min(contractProgressKg(c), c.goalKg).toFixed(1) +
-      ' / ' + c.goalKg.toLocaleString('en-US') + ' kg · ' + open +
-      ' for the <b>CONTRACTS</b> board';
+    return 'Contract: <b>' + c.name + '</b> ' +
+      contractProgressText(c, Math.min(contractProgress(c), c.goal)) +
+      ' · ' + open + ' for the <b>CONTRACTS</b> board';
   }
   if (contractNext()) {
-    return open + ' — <b>CONTRACTS</b> board: remove ' +
-      contractNext().goalKg.toLocaleString('en-US') + ' kg for <b>' +
-      contractRewardText(contractNext()) + '</b>';
+    return open + ' — <b>CONTRACTS</b> board: ' + contractNext().name +
+      ' for <b>' + contractRewardText(contractNext()) + '</b>';
   }
   return open + ' — <b>CONTRACTS</b> board: new contracts posted';
 }

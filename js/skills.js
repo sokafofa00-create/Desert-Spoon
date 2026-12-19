@@ -415,7 +415,7 @@ function updateSkillRuntime(dt) {
 }
 document.addEventListener('keydown', e => {
   if (e.repeat) return;
-  if (e.key === 'q' || e.key === 'Q') activateSandstorm();
+  if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'q') activateSandstorm();
 });
 
 /* ---- Skill tree panel ---- */
@@ -739,7 +739,7 @@ function closeSkillTree() {
 }
 document.addEventListener('keydown', e => {
   if (e.repeat) return;
-  if (e.key === 'k' || e.key === 'K') skillsOpen ? closeSkillTree() : openSkillTree();
+  if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'k') skillsOpen ? closeSkillTree() : openSkillTree();
   else if (e.key === 'Escape' && skillsOpen) closeSkillTree();
 });
 window.SkillTree = {
@@ -795,7 +795,10 @@ $('play-btn').addEventListener('click', () => {
   if (rawSaveExists && saveHasProgress()) {
     showConfirm('Start a new game?',
       'Your saved progress will be erased and the desert will be restored.',
-      async () => { await wipeSaveAndReset(); startGame(); });
+      async () => { await wipeSaveAndReset(); if (window.MenuIntro) MenuIntro.playIntro(startGame, false); else startGame(); });
+  } else if (window.MenuIntro) {
+    // PLAY always begins a fresh run, so the story intro always plays.
+    MenuIntro.playIntro(startGame, false);
   } else {
     startGame();
   }

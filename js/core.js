@@ -783,28 +783,45 @@ document.addEventListener('mouseup', e => {
 });
 canvas.addEventListener('mouseleave', () => { dragging = false; });
 document.addEventListener('contextmenu', e => { if (e.target === canvas) e.preventDefault(); });
+/* Physical key name, layout-independent: with an Arabic (or any)
+   keyboard layout e.key is the typed character, so controls read
+   e.code (the key's position) instead. WASD/E/P/M/Q/K work the same
+   whatever language the keyboard is set to. */
+window.physicalKey = function (e) {
+  const code = e.code || '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (code === 'Space') return ' ';
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'shift';
+  return (e.key || '').toLowerCase();
+};
 document.addEventListener('keydown', e => {
-  keys[e.key.toLowerCase()] = true;
-  if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
+  const key = physicalKey(e);
+  keys[key] = true;
+  if ([' ', 'arrowup', 'arrowdown'].includes(key)) e.preventDefault();
   if (e.repeat) return; // holding E must never repeat an interaction
   // B1: P pauses and resumes. Handled before the paused guard so the
   // same key resumes; never over the shop or a stage/confirm overlay.
-  if ((e.key === 'p' || e.key === 'P') && started && !shopOpen && !overlayOpen()) {
-    if (pauseScreenUp) resumeGame();
+  if ((key === 'p' || key === 'escape') && started && !shopOpen && !overlayOpen() &&
+      !document.querySelector('#settings-panel[style*="flex"]')) {
+    if (key === 'escape' && pauseScreenUp && window.__pauseHowtoOpen && window.__pauseHowtoOpen()) {
+      window.__closePauseHowto();
+    } else if (pauseScreenUp) resumeGame();
     else if (!paused) showPause();
     return;
   }
   if (!started || paused) return; // no interaction before starting or while paused
-  if (e.key === 'e' || e.key === 'E') {
+  if (key === 'e') {
     if (shopOpen) closeShop();
+    else if (nearRevealedTreasure()) collectTreasure(nearRevealedTreasure());
     else if (hubTarget() === 'terminal') openShop();
     else if (hubTarget() === 'hopper') sellLoad();
     else if (gateFeeDue()) payGateFee();
   }
-  if (e.key === 'm' || e.key === 'M') toggleMute();
-  if (e.key === 'Escape' && shopOpen) closeShop();
+  if (key === 'm') toggleMute();
+  if (key === 'escape' && shopOpen) closeShop();
 });
-document.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+document.addEventListener('keyup', e => { keys[physicalKey(e)] = false; });
 
 /* ---- touch controls (touch devices only) ---- */
 const stick = { active: false, id: null, dx: 0, dy: 0 };
@@ -854,11 +871,34 @@ function initTouch() {
   }, { passive: false });
   const endLook = e => { for (const t of e.changedTouches) if (t.identifier === lookTouch.id) lookTouch.active = false; };
   canvas.addEventListener('touchend', endLook); canvas.addEventListener('touchcancel', endLook);
-  $('btn-dig').addEventListener('touchstart', e => { e.preventDefault(); digHeld = true; }, { passive: false });
-  $('btn-dig').addEventListener('touchend', e => { e.preventDefault(); digHeld = false; }, { passive: false });
+  /* Holding DIG digs, and sliding that same finger aims: look follows
+     the dig finger while the joystick finger keeps moving the player,
+     so digging, moving and aiming all happen at once. */
+  let digTouch = { id: null, lx: 0, ly: 0 };
+  $('btn-dig').addEventListener('touchstart', e => {
+    e.preventDefault(); digHeld = true;
+    const t = e.changedTouches[0];
+    digTouch = { id: t.identifier, lx: t.clientX, ly: t.clientY };
+  }, { passive: false });
+  $('btn-dig').addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === digTouch.id) {
+      applyLook((t.clientX - digTouch.lx) * 2.2, (t.clientY - digTouch.ly) * 2.2);
+      digTouch.lx = t.clientX; digTouch.ly = t.clientY;
+    }
+  }, { passive: false });
+  const endDig = e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === digTouch.id) {
+      digHeld = false; digTouch.id = null;
+    }
+  };
+  $('btn-dig').addEventListener('touchend', endDig, { passive: false });
+  $('btn-dig').addEventListener('touchcancel', endDig, { passive: false });
   $('btn-act').addEventListener('touchstart', e => {
     e.preventDefault();
-    if (hubTarget() === 'hopper') sellLoad();
+    if (nearRevealedTreasure()) collectTreasure(nearRevealedTreasure());
+    else if (hubTarget() === 'hopper') sellLoad();
     else if (hubTarget() === 'terminal') openShop();
     else if (gateFeeDue() && nearGateSpan()) payGateFee();
     else if (typeof openContracts === 'function' &&
@@ -1166,23 +1206,49 @@ function dig(dt, hitOpt) {
   checkTreasures(hit);
 }
 
-/* Buried treasures (stage data): digging the sand above a treasure spot
-   down to its reveal depth collects it — money + XP, persisted in the save. */
+/* Buried treasures: digging the sand above a treasure down to its
+   reveal depth UNCOVERS it (a visible model, world.js TreasureModels);
+   it is never collected automatically. Walk up and press E (or tap
+   COLLECT) to take it: money + XP, persisted in the save. */
+const revealedTreasures = new Set();
 function checkTreasures(hit) {
   if (!currentStage || !hit) return;
   for (const t of currentStage.treasures) {
-    if (state.treasuresFound.includes(t.id)) continue;
+    if (state.treasuresFound.includes(t.id) || revealedTreasures.has(t.id)) continue;
     if (dist2d(hit.x, hit.z, t.x, t.z) > TOOLS[state.tool].radius + 1.2) continue;
     if (field.depthAt(t.x, t.z) > t.revealDepth) continue;
-    state.treasuresFound.push(t.id);
-    const treasureValue = typeof skillTreasureValue === 'function' ? skillTreasureValue(t.value) : t.value;
-    state.money += treasureValue;
-    addXp(t.xp);
-    sfx.treasure(treasureValue >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
-    spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
-    toast('Treasure found: ' + t.label + '! +$' + formatMoneyWhole(treasureValue) + ' +' + t.xp.toLocaleString('en-US') + ' XP', 3400);
-    saveSoon();
+    revealedTreasures.add(t.id);
+    if (window.TreasureModels) TreasureModels.show(t);
+    spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 18);
+    toast('You uncovered a ' + t.label + '! ' +
+      (isTouch ? 'Tap COLLECT' : 'Press E') + ' to collect it.', 4200);
+    sfx.treasure('common');
   }
+}
+function nearRevealedTreasure() {
+  if (!currentStage || !revealedTreasures.size) return null;
+  let best = null, bestD = 2.8;
+  for (const t of currentStage.treasures) {
+    if (!revealedTreasures.has(t.id) || state.treasuresFound.includes(t.id)) continue;
+    const d = dist2d(player.pos.x, player.pos.z, t.x, t.z);
+    if (d < bestD) { bestD = d; best = t; }
+  }
+  return best;
+}
+function collectTreasure(t) {
+  if (!t || state.treasuresFound.includes(t.id)) return false;
+  revealedTreasures.delete(t.id);
+  if (window.TreasureModels) TreasureModels.hide(t.id);
+  state.treasuresFound.push(t.id);
+  const treasureValue = typeof skillTreasureValue === 'function' ? skillTreasureValue(t.value) : t.value;
+  state.money += treasureValue;
+  addXp(t.xp);
+  sfx.treasure(treasureValue >= 90 ? 'rare' : 'common');
+  spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
+  toast('Treasure collected: ' + t.label + '! +$' + formatMoneyWhole(treasureValue) +
+    ' +' + t.xp.toLocaleString('en-US') + ' XP', 3400);
+  saveSoon();
+  return true;
 }
 
 /* ---- Sell animation (Phase 2) ----
@@ -1437,6 +1503,9 @@ function animate() {
   if (typeof updateAlertMarkers === 'function') updateAlertMarkers(performance.now() * 0.001);
   if (typeof tickContractsLive === 'function') tickContractsLive(dt);
   if (!started || paused || shopOpen) {
+    // Living menu / story intro camera over the real yard (menu.js).
+    if (!started && window.MenuIntro) MenuIntro.updateCamera(dt);
+    if (handTool) handTool.visible = started;
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer
     if (postFX) postFX.render(scene, camera);
@@ -1588,7 +1657,7 @@ function animate() {
       if (moundBounce > 0) moundBounce = Math.max(0, moundBounce - dt * 4.5);
       const bounceK = Math.sin(moundBounce * Math.PI) * 0.14;
       const fullPulse = isFullNow ? (0.5 + 0.5 * Math.sin(performance.now() * 0.007)) : 0;
-      sandMound.visible = moundFillShown > 0.015;
+      sandMound.visible = moundFillShown > 0.05;
       const ms = 0.38 + moundFillShown * 0.82 + bounceK + fullPop * 1.4 + fullPulse * 0.04;
       const b = sandMound.userData.baseScale || [1, 0.45, 1.25];
       sandMound.scale.set(b[0] * ms, b[1] * (0.52 + moundFillShown * 0.78 + bounceK * 1.3 + fullPulse * 0.06), b[2] * ms);
@@ -1674,6 +1743,10 @@ function animate() {
     /* While the player is actively trying to dig, the reason it is not
        working outranks sell/shop/fee/contracts prompts. */
     setPrompt(cannotDigPrompt);
+  } else if (nearRevealedTreasure()) {
+    const t = nearRevealedTreasure();
+    setPrompt((isTouch ? 'Tap <b>COLLECT</b>' : 'Press <b>E</b>') +
+      ' to collect the <b>' + t.label + '</b>');
   } else if (feePrompt) {
     setPrompt(feePrompt); // before the full-bag branch: a full bag never hides the fee
   } else if (hubT === 'hopper') {
@@ -1700,6 +1773,9 @@ function animate() {
   if (isTouch) {
     if (sellAnim) {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELLING…';
+      $('btn-shop').style.display = 'none';
+    } else if (nearRevealedTreasure()) {
+      $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'COLLECT';
       $('btn-shop').style.display = 'none';
     } else if (hubT === 'hopper') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELL';
@@ -1739,7 +1815,11 @@ function animate() {
 /* ---------------- Flow: start / pause ---------------- */
 function startGame() {
   if (!bootDone) return; // never start on DEFAULT_STATE before boot() loads the save
-  started = true; paused = false;
+  started = true;
+  document.body.classList.add('in-game');
+  if (window.MenuIntro) MenuIntro.forceEnd();
+  if (handTool) handTool.visible = true;
+  document.body.classList.remove('paused'); paused = false;
   pauseScreenUp = false; pausedAt = 0;
   player.jumpY = 0; player.vy = 0; player.grounded = true; player.jumpHeld = false;
   playStartTs = Date.now();
@@ -1764,6 +1844,9 @@ function startGame() {
 function showPause() {
   if (!started || overlayOpen() || pauseScreenUp) return;
   paused = true;
+  document.body.classList.add('paused');
+  if (window.__disarmReset) window.__disarmReset();
+  if (document.pointerLockElement) document.exitPointerLock();
   pauseScreenUp = true;
   if (typeof AudioSys !== 'undefined') AudioSys.duckMusic(true, 'pause'); // B10
   pausedAt = Date.now();
@@ -1772,6 +1855,7 @@ function showPause() {
 }
 function resumeGame() {
   paused = false;
+  document.body.classList.remove('paused');
   pauseScreenUp = false;
   // B1: shift the play clock by the paused span so playSeconds (and the
   // stage timer) resume from the paused moment; position, jump state
@@ -1783,6 +1867,27 @@ function resumeGame() {
   AudioSys.startWind();
   lockPointer();
   clock.getDelta();
+}
+/* Quit to the living main menu: progress is saved first, the yard
+   keeps its state, CONTINUE appears if there is progress to resume. */
+function quitToMenu() {
+  saveGame();
+  started = false; paused = false; pauseScreenUp = false; digHeld = false;
+  document.body.classList.remove('in-game', 'paused');
+  $('pause-screen').classList.add('hidden');
+  const howto = $('pause-howto'); if (howto) howto.classList.remove('on');
+  hud.classList.remove('on');
+  $('start-screen').classList.remove('hidden');
+  if (rawSaveExists && saveHasProgress()) {
+    $('continue-info').textContent = 'Level ' + state.level + ' \u00b7 $' + formatMoneyValue(state.money);
+    $('continue-btn').style.display = '';
+  }
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (typeof AudioSys !== 'undefined') {
+    AudioSys.duckMusic(false, 'pause');
+    AudioSys.loadMusic('menu'); AudioSys.setMusicMode('menu');
+  }
+  updateHUD();
 }
 /* ---------------- Flow: start / pause / reset ---------------- */
 function overlayOpen() {
@@ -1804,8 +1909,11 @@ async function wipeSaveAndReset() {
   await SaveStore.remove('save.v2');
   await SaveStore.remove('save.v2.bak');
   await SaveStore.remove('save.v1');
+  await SaveStore.remove('intro.v1'); // fresh start replays the story intro
+  if (window.MenuIntro && MenuIntro.resetSeen) MenuIntro.resetSeen();
   rawSaveExists = false;
   state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+  revealedTreasures.clear(); if (window.TreasureModels) TreasureModels.clear();
   loadStage(STAGES[0]); // fresh first stage: field, gate, spawn, HUD
   buildHandTool();
   loadNote = '';

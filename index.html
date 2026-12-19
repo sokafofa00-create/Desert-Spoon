@@ -202,6 +202,9 @@
   /* ---------- Mobile controls (touch devices only — see game.js) ---------- */
   #touch-ui { position:fixed; inset:0; z-index:15; pointer-events:none; display:none; }
   #touch-ui.on { display:block; }
+  /* Touch controls belong to gameplay only: hidden in the menu, the
+     intro and the pause screen, shown once the game starts. */
+  body:not(.in-game) #touch-ui, body.paused #touch-ui { display:none !important; }
   #stick-zone { position:absolute; left:calc(18px + var(--safe-left)); bottom:calc(90px + var(--safe-bottom)); width:120px; height:120px; border-radius:50%;
     background:rgba(255,255,255,.10); border:2px solid rgba(255,255,255,.25); pointer-events:auto; }
   #stick-knob { position:absolute; left:38px; top:38px; width:44px; height:44px; border-radius:50%;
@@ -249,6 +252,151 @@
        inline style. */
     #skills-btn { left:calc(8px + var(--safe-left)) !important; bottom:calc(78px + var(--safe-bottom)) !important; }
   }
+
+  /* ---------- Living main menu (menu.js) ---------- */
+  #start-screen { background:linear-gradient(180deg, rgba(10,16,32,.18), rgba(10,6,0,0) 42%, rgba(10,6,0,.38)); justify-content:flex-start; padding-top:calc(26px + var(--safe-top)); }
+  #start-screen.intro-hidden { opacity:0 !important; pointer-events:none !important; visibility:hidden; }
+  #start-screen { transition:opacity .45s; }
+  .logo-wrap { position:relative; display:inline-block; animation:logoFloat 5.5s ease-in-out infinite; }
+  @keyframes logoFloat { 0%,100% { transform:translateY(0) rotate(-1.2deg); } 50% { transform:translateY(-7px) rotate(-0.4deg); } }
+  #logo-sand { position:absolute; left:0; top:-15px; pointer-events:none; }
+  .menu-logo { font-size:clamp(44px,9.5vw,92px); font-weight:900; line-height:.88; letter-spacing:1px;
+    text-transform:uppercase; }
+  .menu-logo .l1 { display:block; font-size:.52em; letter-spacing:6px;
+    background:linear-gradient(180deg,#fff7cc,#ffd94d 55%,#f59e0b);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    -webkit-text-stroke:2px rgba(60,32,0,.9);
+    filter:drop-shadow(0 4px 0 #92400e) drop-shadow(0 10px 22px rgba(0,0,0,.55)); }
+  .menu-logo .l2 { display:block;
+    background:linear-gradient(180deg,#fff3b0,#ffc21f 48%,#f97316 92%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    -webkit-text-stroke:3px rgba(60,32,0,.92);
+    filter:drop-shadow(0 6px 0 #7c2d12) drop-shadow(0 14px 28px rgba(0,0,0,.6)); }
+  .menu-tagline { margin-top:14px; font-size:clamp(15px,2.6vw,21px); font-weight:800; color:#fff;
+    text-shadow:0 2px 0 rgba(0,0,0,.65), 0 4px 14px rgba(0,0,0,.6); letter-spacing:.4px; }
+  .menu-primary { margin-top:20px; background:linear-gradient(180deg,#4ade80,#22c55e 55%,#16a34a);
+    color:#fff; border:0; border-bottom:6px solid #14532d; border-radius:16px;
+    font-size:clamp(24px,4vw,34px); font-weight:900; letter-spacing:2px;
+    padding:16px 84px; cursor:pointer; font-family:inherit;
+    text-shadow:0 2px 0 rgba(0,0,0,.3); box-shadow:0 12px 30px rgba(0,0,0,.5);
+    transition:transform .12s, filter .12s, box-shadow .12s; }
+  .menu-primary:hover:not(:disabled) { filter:brightness(1.12); transform:translateY(-2px) scale(1.02);
+    box-shadow:0 16px 36px rgba(0,0,0,.55); }
+  .menu-primary:active:not(:disabled) { transform:translateY(3px); border-bottom-width:2px; }
+  .menu-primary:disabled { opacity:.55; filter:saturate(.55); cursor:not-allowed; }
+  .menu-row { display:flex; gap:12px; margin-top:14px; flex-wrap:wrap; justify-content:center; }
+  .menu-btn { background:linear-gradient(180deg,#5b7fb4,#3f5f92); color:#fff; border:0;
+    border-bottom:5px solid #243b5e; border-radius:13px; font-size:16px; font-weight:900;
+    letter-spacing:1px; padding:13px 26px; cursor:pointer; font-family:inherit;
+    text-shadow:0 1px 0 rgba(0,0,0,.35); box-shadow:0 8px 22px rgba(0,0,0,.45);
+    transition:transform .12s, filter .12s, box-shadow .12s; }
+  .menu-btn:hover { filter:brightness(1.16); transform:translateY(-2px) scale(1.03);
+    box-shadow:0 12px 26px rgba(0,0,0,.5); }
+  .menu-btn:active { transform:translateY(2px); border-bottom-width:2px; }
+  #start-screen .howto { margin-top:16px; background:rgba(20,28,44,.66); backdrop-filter:blur(3px); font-size:13px; line-height:1.65; padding:10px 16px; }
+  /* ---------- Story intro letterbox ---------- */
+  #intro-layer { position:fixed; inset:0; z-index:60; pointer-events:none; opacity:0; transition:opacity .45s; }
+  #intro-layer.on { opacity:1; }
+  #intro-layer.fade-out { opacity:0; }
+  .intro-bar { position:absolute; left:0; right:0; height:11vh; background:#000; }
+  .intro-bar-top { top:0; } .intro-bar-bottom { bottom:0; }
+  #intro-caption { position:absolute; left:50%; bottom:13.5vh; transform:translateX(-50%) translateY(8px);
+    width:min(860px,94vw); text-align:center; color:#fff; font-size:clamp(20px,3.4vw,34px);
+    font-weight:800; line-height:1.45; text-shadow:0 2px 0 rgba(0,0,0,.85), 0 4px 18px rgba(0,0,0,.85);
+    background:rgba(10,14,24,.55); border-radius:18px; padding:14px 26px;
+    box-shadow:0 10px 34px rgba(0,0,0,.35); opacity:0; }
+  #intro-caption.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  @keyframes captionIn { from { opacity:0; transform:translateX(-50%) translateY(14px); }
+    to { opacity:1; transform:translateX(-50%) translateY(0); } }
+  #intro-caption em { color:#fca5a5; font-style:normal; }
+  #intro-caption strong { font-size:1.7em; letter-spacing:2px; color:#ffd94d;
+    text-shadow:0 3px 0 #92400e, 0 8px 24px rgba(0,0,0,.7); }
+  #intro-skip { position:absolute; right:calc(18px + var(--safe-right)); bottom:calc(13vh + 6px);
+    pointer-events:auto; background:rgba(20,28,44,.8); color:#fff; border:1px solid rgba(255,255,255,.4);
+    border-radius:99px; font-weight:900; letter-spacing:1px; padding:8px 18px; cursor:pointer; font-family:inherit; }
+  #intro-skip:hover { background:rgba(63,95,146,.9); }
+  #intro-hint { position:absolute; left:calc(18px + var(--safe-left)); bottom:calc(13vh + 12px);
+    color:rgba(255,255,255,.75); font-size:12px; font-weight:700; letter-spacing:1px;
+    text-shadow:0 1px 3px rgba(0,0,0,.8); }
+  /* ---------- Distinctive settings (warm desert card, side tabs) ---------- */
+  #settings-panel .ds-settings-card { background:linear-gradient(165deg,#2b2118,#1c2739 55%,#16233a) !important;
+    border:2px solid rgba(245,158,11,.55) !important; border-radius:20px !important;
+    box-shadow:0 24px 70px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,217,77,.35) !important;
+    width:min(560px,calc(100% - 32px)) !important; }
+  #settings-title { color:#ffd94d; text-shadow:0 2px 0 #92400e; font-size:24px !important; }
+  .ds-settings-tabs { display:flex; gap:8px; margin:14px 0 4px; }
+  .ds-settings-tab { flex:1; background:linear-gradient(180deg,#4b5f82,#33465f); color:#dbe7f5; border:0;
+    border-bottom:4px solid #1b2940; border-radius:11px; font-weight:900; letter-spacing:1px;
+    padding:10px 6px; cursor:pointer; font-family:inherit; transition:filter .12s, transform .12s; }
+  .ds-settings-tab:hover { filter:brightness(1.15); transform:translateY(-1px); }
+  .ds-settings-tab.active { background:linear-gradient(180deg,#fbbf24,#f59e0b); color:#3f2500;
+    border-bottom-color:#92400e; }
+  .ds-settings-pane { display:none; }
+  .ds-settings-pane.active { display:block; }
+  @keyframes paneIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  #settings-panel input[type="range"] { -webkit-appearance:none; appearance:none; height:10px;
+    border-radius:99px; background:linear-gradient(90deg,#f59e0b,#fde047); outline:none; }
+  #settings-panel input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:22px; height:22px;
+    border-radius:50%; background:#fff; border:3px solid #b45309; box-shadow:0 2px 8px rgba(0,0,0,.5); cursor:pointer; }
+  #settings-panel input[type="range"]::-moz-range-thumb { width:18px; height:18px; border-radius:50%;
+    background:#fff; border:3px solid #b45309; cursor:pointer; }
+  .ds-control-row { display:flex; align-items:center; justify-content:space-between; gap:14px; margin:11px 0;
+    font:700 13px system-ui,sans-serif; letter-spacing:.05em; color:#e2e8f0; }
+  .ds-key-chip { background:#f3f4f6; color:#1f2937; border-radius:7px; padding:3px 10px; font-weight:900;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.25); white-space:nowrap; }
+
+  /* ---------- Pause menu / how-to / phone fixes ---------- */
+  body:not(.in-game) #skills-btn, body.paused #skills-btn { display:none !important; }
+  #start-howto { text-align:left; max-width:640px; }
+  #start-howto > div { display:flex; align-items:baseline; gap:10px; }
+  #start-howto .k { flex:0 0 52px; text-align:center; }
+  #start-howto .howto-text { flex:1; }
+  @media (max-width:640px) { #start-howto { display:none !important; } }
+  body.touch #start-howto { display:none !important; }
+  #pause-howto { display:none; max-width:560px; background:rgba(20,28,44,.88);
+    border:1px solid rgba(245,158,11,.5); border-radius:16px; padding:16px 20px;
+    color:#e2e8f0; font-size:15px; line-height:1.9; text-align:left; margin:10px 0; }
+  #pause-howto.on { display:block; }
+  #pause-howto .k { display:inline-block; min-width:52px; text-align:center; margin-right:10px;
+    background:#f59e0b; color:#451a03; border-radius:6px; padding:1px 7px; font-weight:900; font-size:12px; }
+  #pause-screen { justify-content:flex-start; padding-top:calc(18px + var(--safe-top)); gap:2px; }
+  #pause-screen .big-btn { margin-top:8px; padding:11px 40px; }
+  #pause-screen .big-btn.secondary { padding:9px 30px; }
+  @media (max-width:640px) {
+    #intro-caption { bottom:17vh; width:94vw; font-size:19px; padding:0 4px; }
+    #intro-skip { bottom:calc(11vh + 10px); right:12px; padding:7px 14px; }
+    #intro-hint { display:none; }
+    .intro-bar { height:9vh; }
+  }
+
+  /* Reference-style pause: narrow panel, how-to cards, armed reset */
+  #pause-screen .big-btn { width:min(330px,88vw); }
+  #pause-howto { max-width:860px; width:min(860px,94vw); background:rgba(16,26,44,.96);
+    border:1px solid rgba(148,163,184,.4); border-radius:20px; padding:22px 24px; }
+  #pause-howto h2 { margin:0 0 4px; color:#fff; letter-spacing:1px; font-size:26px; }
+  #pause-howto .howto-sub { color:#a8bdd6; margin-bottom:16px; font-size:15px; }
+  .howto-cards { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  @media (max-width:720px) { .howto-cards { grid-template-columns:repeat(2,1fr); } }
+  @media (max-width:460px) {
+    .howto-cards { grid-template-columns:1fr 1fr; gap:8px; }
+    .howto-card { padding:10px 11px; font-size:12px; line-height:1.45; }
+    .howto-card h3 { font-size:12px; margin:5px 0 4px; }
+    #pause-howto { padding:16px 14px; max-height:92vh; overflow-y:auto; }
+    #pause-howto h2 { font-size:20px; }
+    #pause-howto .howto-sub { font-size:13px; margin-bottom:10px; }
+    #howto-back-btn { position:sticky; bottom:0; padding:11px 52px; }
+  }
+  .howto-card { background:linear-gradient(180deg,#3f5f92,#334e7a); border-radius:14px;
+    padding:14px 16px; color:#eaf2ff; line-height:1.55; font-size:14px; }
+  .howto-card h3 { margin:8px 0 6px; font-size:15px; letter-spacing:.6px; color:#fff; }
+  .howto-card .chip { display:inline-block; background:#f3f4f6; color:#1f2937; border-radius:7px;
+    padding:2px 9px; font-weight:900; font-size:12px; margin:0 4px 4px 0;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.25); }
+  #howto-back-btn { display:block; margin:18px auto 2px; background:linear-gradient(180deg,#4ade80,#22c55e);
+    color:#fff; border:0; border-bottom:5px solid #14532d; border-radius:13px; font-weight:900;
+    letter-spacing:1px; font-size:17px; padding:12px 64px; cursor:pointer; font-family:inherit; }
+  #howto-back-btn:hover { filter:brightness(1.12); }
+  #reset-save-btn.armed { color:#ff7a59 !important; border-color:#ff7a59; }
 </style>
 </head>
 <body>
@@ -300,18 +448,27 @@
   <div id="btn-jump" class="touch-btn">JUMP</div>
 </div>
 
-<!-- Start screen -->
+<!-- Start screen: living menu over the real yard (menu.js camera) -->
 <div id="start-screen" class="screen">
-  <div class="game-title">DESERT<br><span>SPOON</span></div>
-  <div class="tagline">Dig. Sell. Upgrade. Clear the desert.</div>
-  <div class="howto" id="start-howto">
-    <div><span class="k">DIG</span> Hold <b>mouse</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>WASD</b> move, <b>Shift</b> sprint, <b>Space</b> jump, <b>P</b> pause</div>
-    <div><span class="k">SELL</span> Walk to the yellow <b>Hopper</b> and press <b>E</b> to sell sand by the kilo</div>
-    <div><span class="k">SHOP</span> At the blue <b>Supply Terminal</b> press <b>E</b> to buy better tools &amp; bags</div>
-    <div><span class="k">LOOK</span> Click to capture the mouse, or <b>click and drag</b> to look around</div>
+  <div class="logo-wrap">
+    <div class="menu-logo"><span class="l1">Desert</span><span class="l2">Spoon</span></div>
+    <canvas id="logo-sand"></canvas>
   </div>
-  <button id="play-btn" class="big-btn">PLAY</button>
-  <button id="continue-btn" class="big-btn secondary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
+  <div class="menu-tagline">Every dune hides a fortune. Start with a spoon.</div>
+  <button id="play-btn" class="menu-primary">PLAY</button>
+  <button id="continue-btn" class="menu-primary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
+  <div class="menu-row">
+    <button id="watch-intro-btn" class="menu-btn">WATCH INTRO</button>
+    <button id="settings-btn-start" class="menu-btn">SETTINGS</button>
+    <button id="music-btn" class="menu-btn">MUSIC: ON</button>
+  </div>
+  <div class="howto" id="start-howto">
+    <div><span class="k">DIG</span><span class="howto-text">Hold <b>mouse</b> on a sand pile to dig</span></div>
+    <div><span class="k">SELL</span><span class="howto-text">Walk to the yellow <b>Hopper</b> and press <b>E</b> to sell sand by the kilo</span></div>
+    <div><span class="k">SHOP</span><span class="howto-text">At the blue <b>Supply Terminal</b> press <b>E</b> to buy better tools &amp; bags</span></div>
+    <div><span class="k">KEYS</span><span class="howto-text"><b>WASD</b> move &middot; <b>Shift</b> sprint &middot; <b>Space</b> jump &middot; <b>P / Esc</b> pause &middot; <b>K</b> skills</span></div>
+    <div><span class="k">LOOK</span><span class="howto-text">Click to capture the mouse, or <b>click and drag</b> to look around</span></div>
+  </div>
   <div id="loading-note"></div>
   <div class="small-note" id="start-note">Best with mouse &amp; keyboard &middot; Progress saves automatically</div>
 </div>
@@ -321,9 +478,32 @@
   <div class="game-title" style="font-size:44px">PAUSED</div>
   <div class="tagline">The desert waits for you.</div>
   <button id="resume-btn" class="big-btn">RESUME</button>
+  <button id="howto-btn" class="big-btn secondary">HOW TO PLAY</button>
+  <div id="pause-howto">
+    <h2>HOW TO PLAY</h2>
+    <div class="howto-sub">Dig the sand, sell it by the kilo, buy better tools, find what is buried.</div>
+    <div class="howto-cards">
+      <div class="howto-card"><span class="chip">W A S D</span><span class="chip">SHIFT</span>
+        <h3>WALK AND LOOK</h3>WASD to walk, the mouse to look. Shift to sprint while you have stamina. Space to jump.</div>
+      <div class="howto-card"><span class="chip">HOLD MOUSE</span>
+        <h3>DIG</h3>Hold the mouse on a sand pile to dig. The ring shows where. Your bag fills up.</div>
+      <div class="howto-card"><span class="chip">E</span>
+        <h3>SELL</h3>Bag full? Walk to the yellow Hopper and press E. Sand is paid by the kilo.</div>
+      <div class="howto-card"><span class="chip">E</span>
+        <h3>BUY BETTER TOOLS</h3>Press E at the blue Supply Terminal for bigger bags and faster tools.</div>
+      <div class="howto-card"><span class="chip">DEEP SAND</span>
+        <h3>FIND THE GOOD STUFF</h3>Coins, lamps and treasures sleep under the piles. Dig them out and sell them.</div>
+      <div class="howto-card"><span class="chip">K</span><span class="chip">Q</span>
+        <h3>LEVEL UP</h3>Every level gives a Skill Point. Press K for the skill tree, Q for Sandstorm.</div>
+    </div>
+    <button id="howto-back-btn">BACK</button>
+  </div>
+  <button id="save-now-btn" class="big-btn secondary">SAVE NOW</button>
+  <button id="fullscreen-btn" class="big-btn secondary">FULLSCREEN</button>
   <button id="restart-btn" class="big-btn secondary">RESTART FROM SAVE</button>
-  <button id="reset-save-btn" class="big-btn secondary">RESET SAVE</button>
-  <div class="small-note">Press <b>P</b> or RESUME to continue &middot; progress saves automatically every few seconds.</div>
+  <button id="reset-save-btn" class="big-btn secondary">RESET PROGRESS</button>
+  <button id="quit-btn" class="big-btn secondary">QUIT TO MENU</button>
+  <div class="small-note">Progress saves automatically every few seconds.</div>
 </div>
 
 <!-- Shop -->
@@ -381,5 +561,6 @@
 <script src="js/save.js"></script>
 <script src="js/skills.js"></script>
 <script src="js/settings.js"></script>
+<script src="js/menu.js"></script>
 </body>
 </html>
