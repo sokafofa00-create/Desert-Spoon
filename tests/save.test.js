@@ -25,8 +25,8 @@ function loadSave() {
       removeItem: k => store.delete(k)
     },
     TOOLS: { spoon: { id: 'spoon' }, trowel: { id: 'trowel' } },
-    BAGS: { spoonful: { id: 'spoonful', capacity: 0.5 },
-            smallBag: { id: 'smallBag', capacity: 5 } },
+    BAGS: { spoonful: { id: 'spoonful', capacity: 5 },
+            smallBag: { id: 'smallBag', capacity: 10 } },
     DEFAULT_STATE: {
       money: 0, level: 1, xp: 0, tool: 'spoon', bag: 'spoonful',
       ownedTools: ['spoon'], ownedBags: ['spoonful'], loadKg: 0,
@@ -77,7 +77,7 @@ test('numbers are clamped to safe ranges', () => {
   const r = validateSave({ money: -50, level: 0, loadKg: 9999, bag: 'smallBag' });
   assert.equal(r.state.money, 0);
   assert.ok(r.state.level >= 1);
-  assert.ok(r.state.loadKg <= 5, 'load cannot exceed the equipped bag');
+  assert.ok(r.state.loadKg <= 10, 'load cannot exceed the equipped bag');
 });
 
 test('a valid save round-trips its progress', () => {

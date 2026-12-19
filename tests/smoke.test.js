@@ -63,3 +63,56 @@ test('debug hooks stay behind ?debug=1', () => {
   assert.ok(gate !== -1 && hooks !== -1 && gate < hooks,
     'window.__DS must only be installed when ?debug=1 is present');
 });
+
+
+test('final stage ending does not point to a nonexistent gate', () => {
+  const core = read('js/core.js');
+  assert.match(core, /DESERT<br><span>CLEARED!<\/span>/);
+  assert.match(core, /That was the final stage/);
+  assert.doesNotMatch(core, /gate to the north is open — follow the <b>golden arrow/);
+  assert.match(core, /gateArrow\.visible = !!state\.stageComplete &&[\s\S]*nextStageOf\(currentStage\)/);
+});
+
+
+test('contracts renew and announce ready rewards', () => {
+  const world = read('js/world.js');
+  assert.match(world, /function contractListForKey/);
+  assert.match(world, /advanceContractCycle/);
+  assert.match(world, /Contract group complete — new contracts are posted/);
+  assert.match(world, /Contract ready to claim:/);
+  assert.match(world, /renewFinishedContractGroups/);
+  assert.equal((world.match(/alertMarkers\.push\(makeFloatingAlertMarker/g) || []).length, 2,
+    'only the shop and contracts markers may be created');
+});
+
+
+test('sandstorm buff cannot stick after expiry', () => {
+  const skills = read('js/skills.js');
+  assert.match(skills, /appliedSandstormState = fx\.sandstormActive/);
+  assert.match(skills, /if \(appliedSandstormState !== isStorm\) applySkillEffects\(\)/);
+  assert.doesNotMatch(skills, /sandstormActive\(Date\.now\(\) - Math\.max\(1, dt/);
+});
+
+
+test('dig ring and cannot-dig prompt tell the truth', () => {
+  const core = read('js/core.js');
+  assert.match(core, /if \(hit && !full\) \{[\s\S]*setRing\(hit\.x/);
+  assert.match(core, /sandView\.setRing\(0, 0, 0, 0, 0, 'ground'\)/);
+  assert.ok(core.indexOf('else if (cannotDigPrompt)') <
+    core.indexOf("else if (hubT === 'hopper')"),
+    'cannot-dig prompt must outrank the sell prompt');
+});
+
+
+test('small UI bugs stay fixed', () => {
+  const html = read('index.html'), core = read('js/core.js');
+  const ui = read('js/ui.js'), settings = read('js/settings.js');
+  const skills = read('js/skills.js'), world = read('js/world.js');
+  assert.doesNotMatch(html + core, /v0\.6 — Phase 2|v0\.6 &mdash; Phase 2/);
+  assert.match(html, /#confirm-screen \{ z-index:90;/);
+  assert.match(ui, /toLocaleString\('en-US'/);
+  assert.match(settings, /musicEnabled\.checked = audible/);
+  assert.match(settings, /MUSIC \(MUTED\)/);
+  assert.match(skills, /Math\.min\(skillPointsEarned\(\) - spent, totalCost - spent\)/);
+  assert.match(world, /backdropHeightAt\(x - 0\.45 \* s, z\)/);
+});

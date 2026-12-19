@@ -67,6 +67,18 @@ function assertLadder(catalog, stat, label) {
 test('tool catalog is a rising ladder', () => assertLadder(TOOLS, 'rate', 'tool'));
 test('bag catalog is a rising ladder', () => assertLadder(BAGS, 'capacity', 'bag'));
 
+test('first five minutes start with a real sack and cheap upgrades', () => {
+  assert.ok(BAGS.spoonful.capacity >= 5 && BAGS.spoonful.capacity <= 10);
+  assert.ok(BAGS.smallBag.capacity > BAGS.spoonful.capacity);
+  assert.ok(BAGS.smallBag.price + TOOLS.trowel.price <= 8,
+    'first two upgrades must be reachable from the first sales');
+  assert.ok(TOOLS.shovel.price < 45 && BAGS.medBag.price < 20);
+  const ui = read('js/ui.js');
+  assert.match(ui, /Goal: dig sand and fill your/);
+  assert.match(ui, /Goal: sell your full sack/);
+  assert.match(ui, /Goal: buy the Small Bag/);
+});
+
 test('stages are sane and unlock in order', () => {
   assert.ok(STAGES.length >= 1);
   const ids = STAGES.map(s => s.id);
@@ -76,8 +88,7 @@ test('stages are sane and unlock in order', () => {
     const s = STAGES[k];
     assert.ok(s.sellPrice > 0, s.id + ' sellPrice must be positive');
     assert.ok(s.totalSandKg > 0, s.id + ' totalSandKg must be positive');
-    assert.ok(s.completion.pct > 0 && s.completion.pct <= 100,
-      s.id + ' completion pct out of range');
+    assert.equal(s.completion.pct, 85, s.id + ' cleanup target must be 85%');
     assert.ok(Array.isArray(s.layout.mounds) && s.layout.mounds.length > 0,
       s.id + ' needs sand mounds');
     const treasureIds = (s.treasures || []).map(t => t.id);
@@ -139,4 +150,12 @@ test('the 48-skill radial tree is complete and connected', () => {
     }
   }
   assert.equal(reached.size, 48, 'every skill must be reachable from the hub/free skill');
+});
+
+
+test('85% cleanup stays economically reachable', () => {
+  assert.equal(STAGES.map(s => s.entryFee || 0).join(','), '0,0,3000,5000');
+  const catalog = [...Object.values(TOOLS), ...Object.values(BAGS)]
+    .reduce((sum, item) => sum + item.price, 0);
+  assert.ok(catalog < 155867, 'early upgrade discounts reduce catalog total');
 });
