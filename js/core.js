@@ -1462,6 +1462,8 @@ function animate() {
   try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
   if (typeof updateSkillRuntime === 'function') updateSkillRuntime(dt);
   if (typeof updateAlertMarkers === 'function') updateAlertMarkers(performance.now() * 0.001);
+  /* Item 3: contract-ready notice, every frame, board open or not. */
+  if (typeof noticeReadyContracts === 'function') noticeReadyContracts();
   if (!started || paused || shopOpen) {
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer

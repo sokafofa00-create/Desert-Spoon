@@ -3930,7 +3930,11 @@ function emptyContractState() {
      legacy list stays sequential (one at a time). activeId/baseline
      mirror the first active entry so older saves and readers that only
      know the single-active shape keep working. */
-  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 } };
+  /* Item 3: `sets` counts the contract sets already finished per board.
+     A board that runs out renews instead of going dead, and the number
+     is shown on the board so a repeat set reads as a new set, not a bug. */
+  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 },
+    sets: { legacy: 0 } };
 }
 function contractIsActive(c) {
   return !!c && !!contractState.actives &&
@@ -4014,6 +4018,61 @@ function contractReady(c) {
 function contractReadyOne() {
   return contractList().find(c => contractReady(c)) ||
     contractActives().find(c => contractReady(c)) || null;
+}
+/* ---------------- Contract sets (item 3) ----------------
+   A board's list is a set. When every contract in the set is finished the
+   set renews: the finished marks clear, the same contracts are posted again
+   at the same goals and rewards, and the set number goes up so the player
+   can see it happened. Old saves that already finished a set renew on load,
+   so no save is left with a dead board. */
+function contractKeyOfList() {
+  if (!currentStage) return 'legacy';
+  return STAGE_CONTRACTS[currentStage.id] ? currentStage.id : 'legacy';
+}
+function contractSetCount(key) {
+  const k = key || contractKeyOfList();
+  const sets = contractState && contractState.sets;
+  const n = sets && sets[k];
+  return (typeof n === 'number' && Number.isFinite(n) && n >= 0) ? Math.floor(n) : 0;
+}
+function contractSetDone(key) {
+  const k = key || contractKeyOfList();
+  if (k === 'legacy') {
+    return (contractState.completed && contractState.completed.legacy || 0) >= CONTRACTS.length;
+  }
+  const done = (contractState.completed && contractState.completed[k]) || [];
+  return STAGE_CONTRACTS[k].every(c => done.includes(c.id));
+}
+function renewContractSet(silent) {
+  const k = contractKeyOfList();
+  if (!contractSetDone(k)) return false;
+  if (!contractState.sets) contractState.sets = {};
+  contractState.sets[k] = contractSetCount(k) + 1;
+  if (k === 'legacy') contractState.completed.legacy = 0;
+  else contractState.completed[k] = [];
+  saveContracts();
+  if (!silent) {
+    toast('Contract set complete — set ' + (contractSetCount(k) + 1) + ' is on the board');
+    if (sfx && sfx.areaUnlock) sfx.areaUnlock();
+  }
+  if (contractsOpen) renderContracts();
+  return true;
+}
+/* Clear notice when a contract reaches its goal (item 3). Runs from the
+   game loop, so it fires wherever the player is, not only at the board. */
+const contractReadyNotified = new Set();
+function noticeReadyContracts() {
+  if (!contractsLoaded || !started) return;
+  for (const c of contractActives()) {
+    const ready = contractReady(c);
+    if (ready && !contractReadyNotified.has(c.id)) {
+      contractReadyNotified.add(c.id);
+      toast('Contract ready to claim: "' + c.name + '" — at the contracts board', 3600);
+      if (sfx && sfx.goalComplete) sfx.goalComplete();
+    } else if (!ready && contractReadyNotified.has(c.id)) {
+      contractReadyNotified.delete(c.id);
+    }
+  }
 }
 function hasContractsAlert() {
   return contractsLoaded && (contractReady() || contractList().some(c => contractAvailable(c)));
@@ -4141,6 +4200,16 @@ function sanitizeContracts(raw) {
       }
     }
   }
+  /* Item 3: finished-set counters survive a reload (absent in older
+     saves -> 0). Clamped so a hand-edited save cannot jump the number. */
+  if (raw.sets && typeof raw.sets === 'object' && !Array.isArray(raw.sets)) {
+    for (const key of ['legacy', ...Object.keys(STAGE_CONTRACTS)]) {
+      const n = raw.sets[key];
+      if (typeof n === 'number' && Number.isFinite(n) && n > 0) {
+        out.sets[key] = Math.min(999, Math.floor(n));
+      }
+    }
+  }
   const legacyNext = out.completed.legacy < CONTRACTS.length
     ? CONTRACTS[out.completed.legacy] : null;
   /* Candidates: the actives map (any-order lists hold several at once)
@@ -4181,6 +4250,7 @@ async function loadContracts() {
     contractState = emptyContractState();
   }
   contractsLoaded = true;
+  renewContractSet(true); // item 3: never boot into a dead board
   if (contractsOpen) renderContracts();
 }
 function acceptContract(id) {
@@ -4223,6 +4293,8 @@ function claimContract(id) {
       contractState.completed.legacy = Math.min(CONTRACTS.length,
         (contractState.completed.legacy || 0) + 1);
     }
+    /* Item 3: the last claim of a set renews it after the reward is paid. */
+    renewContractSet();
     state.money += c.reward;
     if (c.rewardXp && typeof addXp === 'function') addXp(c.rewardXp);
     saveContracts();
@@ -4272,6 +4344,7 @@ function buildContractsUI() {
     'border-radius:8px;background:#374151;color:#fff;width:32px;height:32px;' +
     'font:800 15px system-ui,sans-serif;cursor:pointer;">×</button></div>' +
     '<div style="font-size:12px;color:#93a4bd;margin:4px 0 14px;">' +
+    '<span id="ds-contracts-set" style="color:#facc15;font-weight:800;">SET 1</span> &middot; ' +
     'Accept a contract, remove the sand, then claim the reward here. ' +
     'Progress counts sand removed after you accept.</div>' +
     '<div id="ds-contracts-list"></div>' +
@@ -4313,6 +4386,8 @@ function renderContracts() {
     wrap.innerHTML = '<div style="font-size:13px;color:#93a4bd;">Loading contracts…</div>';
     return;
   }
+  const setEl = document.getElementById('ds-contracts-set');
+  if (setEl) setEl.textContent = 'SET ' + (contractSetCount() + 1);
   contractList().forEach(c => {
     const done = contractDone(c);
     const active = contractIsActive(c);
