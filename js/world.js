@@ -4463,9 +4463,10 @@ function contractReadyOne() {
     contractActives().find(c => contractReady(c)) || null;
 }
 function hasContractsAlert() {
-  /* Renewed contracts are always available, so the board marker now
-     means the actionable thing: a reward is ready to claim. */
-  return contractsLoaded && contractReady();
+  /* Same '!' as the shop terminal: shown when a contract can be
+     accepted, and when a finished one is ready to claim. */
+  return contractsLoaded &&
+    (contractReady() || contractList().some(c => contractAvailable(c)));
 }
 const alertMarkers = [];
 function alertGlowTexture(hex) {
@@ -4766,11 +4767,11 @@ function buildContractsUI() {
     '</div></div>';
   const scrollStyle = document.createElement('style');
   scrollStyle.textContent =
-    '#ds-contracts-panel > div{scrollbar-width:thin;scrollbar-color:#eab308 rgba(15,23,42,.6);}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar{width:10px;}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar-track{background:rgba(15,23,42,.6);border-radius:999px;}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#facc15,#ca8a04);border-radius:999px;border:2px solid #18263d;}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#fde047,#eab308);}';
+    '#ds-contracts-panel > div{scrollbar-width:thin;scrollbar-color:#5d80b6 rgba(255,255,255,.06);}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar{width:10px;height:10px;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-track{background:rgba(255,255,255,.05);border-radius:6px;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#6f93c9,#3f5f92);border-radius:6px;border:2px solid transparent;background-clip:padding-box;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#f6c64c,#dfa52c);background-clip:padding-box;}';
   document.head.appendChild(scrollStyle);
   contractPanel.addEventListener('click', e => {
     if (e.target === contractPanel) closeContracts();
@@ -5008,10 +5009,10 @@ document.addEventListener('keydown', e => {
   if (contractsOpen) {
     /* E/Esc close, like the shop. K cannot open the skill tree over
        this panel: openSkillTree in skills.js refuses while paused. */
-    if (e.key === 'e' || e.key === 'E' || e.key === 'Escape') closeContracts();
+    if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'e' || e.key === 'Escape') closeContracts();
     return;
   }
-  if ((e.key === 'e' || e.key === 'E') && started && !paused && !shopOpen &&
+  if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'e' && started && !paused && !shopOpen &&
       nearContractsBoard()) {
     openContracts(); // no-op if hubTarget() resolves to hopper/terminal
   }

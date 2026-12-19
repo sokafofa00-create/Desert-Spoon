@@ -783,32 +783,45 @@ document.addEventListener('mouseup', e => {
 });
 canvas.addEventListener('mouseleave', () => { dragging = false; });
 document.addEventListener('contextmenu', e => { if (e.target === canvas) e.preventDefault(); });
+/* Physical key name, layout-independent: with an Arabic (or any)
+   keyboard layout e.key is the typed character, so controls read
+   e.code (the key's position) instead. WASD/E/P/M/Q/K work the same
+   whatever language the keyboard is set to. */
+window.physicalKey = function (e) {
+  const code = e.code || '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (code === 'Space') return ' ';
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'shift';
+  return (e.key || '').toLowerCase();
+};
 document.addEventListener('keydown', e => {
-  keys[e.key.toLowerCase()] = true;
-  if ([' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) e.preventDefault();
+  const key = physicalKey(e);
+  keys[key] = true;
+  if ([' ', 'arrowup', 'arrowdown'].includes(key)) e.preventDefault();
   if (e.repeat) return; // holding E must never repeat an interaction
   // B1: P pauses and resumes. Handled before the paused guard so the
   // same key resumes; never over the shop or a stage/confirm overlay.
-  if (((e.key === 'p' || e.key === 'P') || e.key === 'Escape') && started && !shopOpen && !overlayOpen() &&
+  if ((key === 'p' || key === 'escape') && started && !shopOpen && !overlayOpen() &&
       !document.querySelector('#settings-panel[style*="flex"]')) {
-    if (e.key === 'Escape' && pauseScreenUp && window.__pauseHowtoOpen && window.__pauseHowtoOpen()) {
+    if (key === 'escape' && pauseScreenUp && window.__pauseHowtoOpen && window.__pauseHowtoOpen()) {
       window.__closePauseHowto();
     } else if (pauseScreenUp) resumeGame();
     else if (!paused) showPause();
     return;
   }
   if (!started || paused) return; // no interaction before starting or while paused
-  if (e.key === 'e' || e.key === 'E') {
+  if (key === 'e') {
     if (shopOpen) closeShop();
     else if (nearRevealedTreasure()) collectTreasure(nearRevealedTreasure());
     else if (hubTarget() === 'terminal') openShop();
     else if (hubTarget() === 'hopper') sellLoad();
     else if (gateFeeDue()) payGateFee();
   }
-  if (e.key === 'm' || e.key === 'M') toggleMute();
-  if (e.key === 'Escape' && shopOpen) closeShop();
+  if (key === 'm') toggleMute();
+  if (key === 'escape' && shopOpen) closeShop();
 });
-document.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+document.addEventListener('keyup', e => { keys[physicalKey(e)] = false; });
 
 /* ---- touch controls (touch devices only) ---- */
 const stick = { active: false, id: null, dx: 0, dy: 0 };

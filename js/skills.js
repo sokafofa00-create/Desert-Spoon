@@ -415,7 +415,7 @@ function updateSkillRuntime(dt) {
 }
 document.addEventListener('keydown', e => {
   if (e.repeat) return;
-  if (e.key === 'q' || e.key === 'Q') activateSandstorm();
+  if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'q') activateSandstorm();
 });
 
 /* ---- Skill tree panel ---- */
@@ -739,7 +739,7 @@ function closeSkillTree() {
 }
 document.addEventListener('keydown', e => {
   if (e.repeat) return;
-  if (e.key === 'k' || e.key === 'K') skillsOpen ? closeSkillTree() : openSkillTree();
+  if ((window.physicalKey ? physicalKey(e) : e.key.toLowerCase()) === 'k') skillsOpen ? closeSkillTree() : openSkillTree();
   else if (e.key === 'Escape' && skillsOpen) closeSkillTree();
 });
 window.SkillTree = {
