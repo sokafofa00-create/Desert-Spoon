@@ -990,7 +990,7 @@ function renderShop(anchorId) {
     } else {
       btn.className = 'ds-btn ds-pricey'; btn.disabled = true;
       btn.innerHTML = '$' + formatMoneyWhole(item.price) +
-        '<span class="ds-need">NEED $' + Math.ceil(item.price - state.money) + ' MORE</span>';
+        '<span class="ds-need">NEED $' + formatMoneyWhole(Math.ceil(item.price - state.money)) + ' MORE</span>';
     }
     row.appendChild(btn);
     list.appendChild(row);
