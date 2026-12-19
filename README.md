@@ -27,7 +27,8 @@ supported route.
 - **Hold mouse** (or the DIG button on touch) aimed at sand to dig.
 - **E** at the yellow hopper sells your load; **E** at the blue supply
   terminal opens the shop; **E** at the contracts board opens contracts.
-- **K** (or the SKILLS button) opens the skill tree.
+- **K** (or the SKILLS button) opens the skill tree. **Shift** sprints
+  while stamina lasts; after learning Sandstorm, **Q** activates it.
 - **Esc** / tab-hide pauses. Sound can be muted and its volume adjusted
   in-game.
 - Touch fallback: left joystick to move, drag to look, on-screen
@@ -51,8 +52,11 @@ Verified against the code on `main`, not the plan:
   order. First paid upgrade is the Small Bag at $2.
 - **Sell hub with animation**: sand visibly moves into the hopper while
   the money counter climbs gradually.
-- **Skill tree** (`js/skills.js`): 10 skills in 3 branches (Digging,
-  Hauling & Trade, Wisdom), 1 point per level, free respec.
+- **Skill tree** (`js/skills.js`): 48 one-rank skills in 5 radial branches
+  (Vacuum, Logistics, Economy, Endurance, Exploration), including five
+  3-point Keystones and free Treasure Sense. Skills cost 1 point per
+  level (57 points to complete), reveal connected neighbours when
+  learned, and can be reset for a full refund.
 - **Contracts board**: 3 sequential clear-X-kg contracts with cash rewards.
 - **Sandstorms** (`js/core.js`): a timed storm clock that changes fog,
   light and wind audio; `?storm=off` disables it.
@@ -121,8 +125,8 @@ node --test tests/*.test.js
   references is in the repo.
 - `tests/data.test.js` — catalog/stage/skill invariants read from the
   source: unique ids, strictly rising tool rates, bag capacities and
-  prices, positive stage sell prices and sand totals, skill branches and
-  prerequisites that point at real skills.
+  prices, positive stage sell prices and sand totals, the complete 48-skill tree, branch counts,
+  costs, positions, prerequisites and reachability.
 - `tests/save.test.js` — loads `js/save.js` in a sandbox and checks save
   validation: corrupt saves are rejected, wrong-version saves are
   flagged, invalid gear ids are repaired to the starter items, and an

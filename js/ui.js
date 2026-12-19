@@ -112,7 +112,11 @@ function updateHUD() {
     bagFill.classList.toggle('full', bagState === 'full');
   }
   const ng = $('next-goal');
-  if (ng) ng.textContent = nextGoalText();
+  if (ng) {
+    ng.textContent = nextGoalText();
+    const canBuy = typeof shopAffordableTabs === 'function' ? shopAffordableTabs().any : false;
+    ng.classList.toggle('buyable', canBuy);
+  }
 }
 function setPrompt(html) {
   /* The E key renders as a square key chip (index.html .key-chip), the

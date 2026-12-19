@@ -124,7 +124,7 @@ function applyGraphicsQuality() {
   if (typeof postFX !== 'undefined' && postFX) {
     postFX.bloomOn = preset.bloom && !(typeof isTouch !== 'undefined' && isTouch);
     if (postFX.compMat) {
-      postFX.compMat.uniforms.uBloomStrength.value = postFX.bloomOn ? 0.95 : 0; // B6 bloom strength
+      postFX.compMat.uniforms.uBloomStrength.value = postFX.bloomOn ? 0.38 : 0; // balanced daylight bloom
     }
     postFX.resize(); // render targets follow the new pixel ratio
   }

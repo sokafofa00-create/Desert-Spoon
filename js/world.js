@@ -51,11 +51,15 @@ void main() {
   c += texture2D(tBloom, vUv).rgb * uBloomStrength;
   c = aces(c * uExposure);
   float l = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(l), c, uSaturation);
-  c *= vec3(1.05, 1.0, 0.96);
-  c = pow(c, vec3(1.0 / 2.2));
+  // Vibrance + saturation lift that keeps highlights crisp without washing out
+  float satBoost = mix(uSaturation, 1.0 + (uSaturation - 1.0) * 0.55, smoothstep(0.65, 0.98, l));
+  c = clamp(mix(vec3(l), c, satBoost), 0.0, 1.0);
+  // Warm sunlight grade on warm tones while keeping deep sky blues clean
+  float skyMask = clamp((c.b - max(c.r, c.g * 0.85)) * 2.2, 0.0, 1.0);
+  c *= mix(vec3(1.035, 1.005, 0.968), vec3(0.98, 1.0, 1.02), skyMask);
+  c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
   vec2 d = vUv - 0.5;
-  c *= 1.0 - uVignette * dot(d, d) * 2.2;
+  c *= 1.0 - uVignette * dot(d, d) * 2.0;
   gl_FragColor = vec4(c, 1.0);
 }
 `;
@@ -67,7 +71,7 @@ class PostFX {
     this.scene = new THREE.Scene();
     const geo = new THREE.PlaneGeometry(2, 2);
     this.brightMat = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, uThreshold: { value: 0.85 } },
+      uniforms: { tDiffuse: { value: null }, uThreshold: { value: 0.92 } },
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_BRIGHT_FRAG, depthTest: false, depthWrite: false
     });
     this.blurMat = new THREE.ShaderMaterial({
@@ -75,7 +79,7 @@ class PostFX {
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_BLUR_FRAG, depthTest: false, depthWrite: false
     });
     this.compMat = new THREE.ShaderMaterial({
-      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.95 }, uVignette: { value: 0.30 }, uExposure: { value: 1.05 }, uSaturation: { value: 1.18 } },
+      uniforms: { tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: 0.38 }, uVignette: { value: 0.18 }, uExposure: { value: 1.02 }, uSaturation: { value: 1.16 } },
       vertexShader: POST_QUAD_VERT, fragmentShader: POST_COMPOSITE_FRAG, depthTest: false, depthWrite: false
     });
     this.quad = new THREE.Mesh(geo, this.compMat);
@@ -172,8 +176,9 @@ let kgPerM3 = 1; // game kg per m3 of sand (set from the built field)
 /* Phase 2 central hub (Issue #19): hopper + shop stall flank the spawn ->
    sand path at the lot centre (0, 10), fronts facing spawn (south, +z),
    so selling and shopping are one short stop instead of two corners. */
-let hopperPos = new THREE.Vector3(3.6, 0, 10);
-let terminalPos = new THREE.Vector3(-3.6, 0, 10);
+const HUB_DX = 0; // the hub sits at the lot centre again: the lot is inside the yard
+let hopperPos = new THREE.Vector3(3.6 + HUB_DX, 0, 10);
+let terminalPos = new THREE.Vector3(-10.4 + HUB_DX, 0, 13); // two bays left and 3 m south of the hopper
 /* Integration points for the rest of Phase 2: برين's sell animation streams
    sand to hubFx.hopperMouth and can hook hubFx.onSell(kg, cash); هيرو's hub
    detail can extend hubFx.group. updateHub() (below) drives the scale,
@@ -185,21 +190,21 @@ const hubFx = {
 };
 const hubState = {
   scaleCanvas: null, scaleCtx: null, scaleTex: null, scaleText: '',
-  lampMat: null, tankFill: null, lampOn: null
+  lampMat: null, tankFills: null, lampOn: null
 };
 let GATE = { x: 0, z: -28, half: 4.5 }; // stage gate (replaced from stage data by loadStage)
 let gateBarrier = null, gateBarrierMat = null, gateArrow = null;
 let gateGroup = null, gateSign = null, gateFeeSign = null, duneMat = null, decorGroup = null;
 let stormWallGroup = null, stormWallMat = null, stormWallTex = null;
 let handTool = null, sandMound = null, toolRig = null;
-let WORLD_BOUND_X = 33, WORLD_BOUND_Z = 30; // replaced from stage bounds by loadStage
+let WORLD_BOUND_X = 15, WORLD_BOUND_Z = 28; // replaced from stage bounds by loadStage
 const colliders = []; // circles {x, z, r} — palms, lamps, gate posts
 /* Rectangular colliders {x, z, hx, hz} (centre + half extents, axis-aligned):
    every fence panel and both buildings. Player collision pushes out of
    these, and digging is blocked through/under them (Issue #16). */
 const boxColliders = [];
 const PLAYER_RADIUS = 0.45;
-function addBoxCollider(x, z, hx, hz, decor) { boxColliders.push({ x, z, hx, hz, decor: !!decor }); }
+function addBoxCollider(x, z, hx, hz, decor, kind) { boxColliders.push({ x, z, hx, hz, decor: !!decor, kind: kind || null }); }
 let sun = null;
 
 /* MeshStandardMaterial with the rig's env intensity. */
@@ -216,10 +221,11 @@ function makeEnvironment() {
   const c = document.createElement('canvas'); c.width = 4; c.height = 256;
   const g = c.getContext('2d');
   const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#5ea9e6');
-  grad.addColorStop(0.55, '#7fb6e8');
-  grad.addColorStop(0.62, '#e8d9a8');
-  grad.addColorStop(1, '#caa26a');
+  grad.addColorStop(0, '#1c4fa6');
+  grad.addColorStop(0.38, '#548cd1');
+  grad.addColorStop(0.50, '#dfd7c5');
+  grad.addColorStop(0.58, '#e3a558');
+  grad.addColorStop(1, '#b87638');
   g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
   const skyTex = new THREE.CanvasTexture(c);
   skyTex.encoding = THREE.sRGBEncoding;
@@ -227,12 +233,12 @@ function makeEnvironment() {
     new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide }));
   envScene.add(sky);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(50, 24),
-    new THREE.MeshBasicMaterial({ color: 0xcaa26a }));
+    new THREE.MeshBasicMaterial({ color: 0xd49654 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
   envScene.add(ground);
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(6, 16),
-    new THREE.MeshBasicMaterial({ color: 0xffe0b8 }));
-  sunDisc.position.set(17, 11, 6); sunDisc.lookAt(0, 0, 0);
+    new THREE.MeshBasicMaterial({ color: 0xfff0d4 }));
+  sunDisc.position.set(16, 13, 7); sunDisc.lookAt(0, 0, 0);
   envScene.add(sunDisc);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const tex = pmrem.fromScene(envScene, 0.04).texture;
@@ -293,26 +299,177 @@ function addPalmSway(mat, key) {
   mat.customProgramCacheKey = () => key;
   return mat;
 }
+let _propTex = null;
+function propTextures() {
+  if (_propTex) return _propTex;
+  const make = (size, draw, repeatX, repeatY, srgb) => {
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    draw(c.getContext('2d'), size);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (repeatX || repeatY) t.repeat.set(repeatX || 1, repeatY || 1);
+    if (srgb !== false) t.encoding = THREE.sRGBEncoding;
+    t.anisotropy = 4;
+    return t;
+  };
+  const rand = mulberry32(39175);
+  // 1. Palm bark (fibrous diamond/ringed leaf scars) + normal map
+  const palmBark = make(128, (g, s) => {
+    g.fillStyle = '#8b653e'; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 16) {
+      g.fillStyle = 'rgba(62,41,22,0.42)';
+      g.fillRect(0, y, s, 4);
+      g.fillStyle = 'rgba(176,136,92,0.30)';
+      g.fillRect(0, y + 4, s, 3);
+      for (let x = (y % 32 === 0 ? 0 : 12); x < s; x += 24) {
+        g.fillStyle = 'rgba(54,34,18,0.32)';
+        g.beginPath();
+        g.moveTo(x, y + 3); g.lineTo(x + 12, y + 10); g.lineTo(x, y + 16); g.lineTo(x - 12, y + 10);
+        g.closePath(); g.fill();
+      }
+    }
+    for (let i = 0; i < 420; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(50,30,14,0.22)' : 'rgba(190,150,104,0.18)';
+      g.fillRect(rand() * s, rand() * s, 2, 5);
+    }
+  }, 2, 2, true);
+  const palmBarkN = typeof normalTextureFromHeight === 'function'
+    ? normalTextureFromHeight(128, (u, v) => {
+        const ring = Math.sin(v * Math.PI * 16) * 0.5;
+        const diag = Math.sin((u * 6 + v * 8) * Math.PI * 2) * 0.25;
+        return ring + diag;
+      }, 2.2)
+    : null;
+  if (palmBarkN) { palmBarkN.wrapS = palmBarkN.wrapT = THREE.RepeatWrapping; palmBarkN.repeat.set(2, 2); }
+
+  // 2. Woven burlap fabric for sandbags + normal map
+  const burlap = make(128, (g, s) => {
+    g.fillStyle = '#c9a36a'; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      g.fillStyle = (y % 8 === 0) ? 'rgba(138,100,52,0.24)' : 'rgba(232,202,150,0.20)';
+      g.fillRect(0, y, s, 2);
+    }
+    for (let x = 0; x < s; x += 4) {
+      g.fillStyle = (x % 8 === 0) ? 'rgba(126,90,44,0.22)' : 'rgba(240,214,168,0.16)';
+      g.fillRect(x, 0, 2, s);
+    }
+    for (let i = 0; i < 360; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(104,72,34,0.20)' : 'rgba(245,222,178,0.20)';
+      g.fillRect(rand() * s, rand() * s, 2, 2);
+    }
+  }, 3, 3, true);
+  const burlapN = typeof normalTextureFromHeight === 'function'
+    ? normalTextureFromHeight(128, (u, v) => Math.sin(u * Math.PI * 64) * 0.5 + Math.sin(v * Math.PI * 64) * 0.5, 1.8)
+    : null;
+  if (burlapN) { burlapN.wrapS = burlapN.wrapT = THREE.RepeatWrapping; burlapN.repeat.set(3, 3); }
+
+  // 3. Wood-plank crate texture
+  const crateWood = make(128, (g, s) => {
+    g.fillStyle = '#9b6b3b'; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 32) {
+      g.fillStyle = (y % 64 === 0) ? 'rgba(176,128,76,0.22)' : 'rgba(116,74,38,0.18)';
+      g.fillRect(0, y, s, 30);
+      g.fillStyle = 'rgba(48,28,12,0.55)';
+      g.fillRect(0, y + 30, s, 2);
+    }
+    for (let i = 0; i < 70; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(72,44,20,0.16)' : 'rgba(205,158,104,0.14)';
+      g.fillRect(0, rand() * s, s, 1.2);
+    }
+    g.strokeStyle = 'rgba(54,32,14,0.65)'; g.lineWidth = 6;
+    g.strokeRect(3, 3, s - 6, s - 6);
+  }, 1, 1, true);
+
+  // 4. Weathered painted metal for barrels & carts
+  const drumMetal = make(128, (g, s) => {
+    g.fillStyle = '#d8dde3'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 240; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.10)';
+      g.fillRect(rand() * s, rand() * s, 3 + rand() * 14, 1.5);
+    }
+    g.fillStyle = 'rgba(255,255,255,0.14)';
+    g.fillRect(0, s * 0.44, s, s * 0.12);
+  }, 1, 1, true);
+
+  // 5. Ribbed saguaro cactus skin with spine dots
+  const cactusSkin = make(128, (g, s) => {
+    g.fillStyle = '#2d7a36'; g.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 16) {
+      g.fillStyle = 'rgba(22,66,26,0.45)'; g.fillRect(x, 0, 5, s);
+      g.fillStyle = 'rgba(92,172,82,0.32)'; g.fillRect(x + 6, 0, 5, s);
+      for (let y = 6; y < s; y += 16) {
+        g.fillStyle = '#e7dec2';
+        g.fillRect(x + 8, y, 2, 2);
+      }
+    }
+  }, 2, 2, true);
+
+  // 6. Terracotta clay pot texture
+  const terracotta = make(128, (g, s) => {
+    g.fillStyle = '#b46230'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 380; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(84,40,16,0.18)' : 'rgba(214,142,92,0.16)';
+      g.fillRect(rand() * s, rand() * s, 2, 2);
+    }
+    g.fillStyle = 'rgba(226,188,150,0.15)';
+    g.fillRect(0, s * 0.72, s, s * 0.12);
+  }, 2, 1, true);
+
+  // 7. Layered desert sandstone texture + normal map for lot rocks
+  const stone = make(128, (g, s) => {
+    g.fillStyle = '#9c7856'; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 14) {
+      g.fillStyle = (y % 28 === 0) ? 'rgba(68,46,28,0.22)' : 'rgba(204,166,120,0.20)';
+      g.fillRect(0, y, s, 6 + (y % 5));
+    }
+    for (let i = 0; i < 420; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(54,36,20,0.22)' : 'rgba(222,190,148,0.22)';
+      g.fillRect(rand() * s, rand() * s, 2, 2);
+    }
+  }, 2, 2, true);
+  const stoneN = typeof normalTextureFromHeight === 'function'
+    ? normalTextureFromHeight(128, (u, v) => Math.sin(v * Math.PI * 12) * 0.4 + Math.sin(u * Math.PI * 8 + v * 5) * 0.25, 2.4)
+    : null;
+  if (stoneN) { stoneN.wrapS = stoneN.wrapT = THREE.RepeatWrapping; stoneN.repeat.set(2, 2); }
+
+  // 8. Woven fabric pennant texture for zone flags
+  const flagCloth = make(128, (g, s) => {
+    g.fillStyle = '#f8f8f8'; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      g.fillStyle = (y % 8 === 0) ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)';
+      g.fillRect(0, y, s, 2);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.fillRect(0, 0, s, 8); g.fillRect(0, s - 8, s, 8);
+    g.fillRect(0, 0, 12, s);
+  }, 1, 1, true);
+
+  _propTex = { palmBark, palmBarkN, burlap, burlapN, crateWood, drumMetal, cactusSkin, terracotta, stone, stoneN, flagCloth };
+  return _propTex;
+}
 function palmFrondTexture() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const g = c.getContext('2d');
-  // Near-white leaflets on transparency: the material colour tints them,
-  // so one texture serves both greens. u runs base->tip, v across.
-  for (let i = 0; i < 30; i++) {
-    const t = 0.03 + (i / 30) * 0.95;
+  // Richer leaflets with subtle shading and a crisp tapered midrib.
+  for (let i = 0; i < 34; i++) {
+    const t = 0.03 + (i / 34) * 0.95;
     const x = t * 256;
-    const len = 58 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.12)), 0.7) + 4;
-    g.fillStyle = i % 2 ? '#e9e9e9' : '#ffffff';
+    const len = 58 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.12)), 0.72) + 4;
     for (const s of [-1, 1]) {
-      const ex = x + len * 0.55, ey = 64 + s * len * 0.85;
+      const ex = x + len * 0.58, ey = 64 + s * len * 0.86;
+      const grad = g.createLinearGradient(x, 64, ex, ey);
+      grad.addColorStop(0, i % 2 ? '#d6d6d6' : '#ebebeb');
+      grad.addColorStop(0.65, '#ffffff');
+      grad.addColorStop(1, '#d8e4c8');
+      g.fillStyle = grad;
       g.beginPath();
-      g.moveTo(x - 2, 64); g.lineTo(x + 2, 64); g.lineTo(ex, ey);
+      g.moveTo(x - 2.2, 64); g.lineTo(x + 2.2, 64); g.lineTo(ex, ey);
       g.closePath(); g.fill();
     }
   }
-  g.fillStyle = '#f4f4f4'; // centre rib, tapering to the tip
+  g.fillStyle = '#e8e4c8'; // centre rib, tapering to the tip
   g.beginPath();
-  g.moveTo(0, 61); g.lineTo(256, 63.4); g.lineTo(256, 64.6); g.lineTo(0, 67);
+  g.moveTo(0, 60.5); g.lineTo(256, 63.4); g.lineTo(256, 64.6); g.lineTo(0, 67.5);
   g.closePath(); g.fill();
   const tex = new THREE.CanvasTexture(c);
   tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 8;
@@ -321,41 +478,44 @@ function palmFrondTexture() {
 function ensurePalmAssets() {
   if (palmAssets) return palmAssets;
   const frondTex = palmFrondTexture();
-  // One bent leaf: base at the origin, tip along +X, arched up then
-  // drooping, edges folded down from the rib (cheap V cross-section).
-  const leaf = new THREE.PlaneGeometry(2.15, 0.9, 10, 2);
+  const pt = propTextures();
+  // Gracefully arched frond: rises out of the crown then curves downward
+  // toward the tip with a V-folded rib so palms read crisp and organic.
+  const leaf = new THREE.PlaneGeometry(2.35, 0.96, 12, 2);
   leaf.rotateX(-Math.PI / 2); // lie flat: length X, width Z, normal +Y
-  leaf.translate(1.075, 0, 0);
+  leaf.translate(1.175, 0, 0);
   const pos = leaf.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const t = pos.getX(i) / 2.15;
-    pos.setY(i, 0.5 * Math.sin(Math.PI * t) - 0.25 * t * t
-      - Math.abs(pos.getZ(i)) * 0.3);
+    const t = pos.getX(i) / 2.35;
+    pos.setY(i, 0.62 * Math.sin(Math.PI * Math.pow(t, 0.82)) - 0.42 * t * t * t
+      - Math.abs(pos.getZ(i)) * 0.28);
   }
   leaf.computeVertexNormals();
   const leafMat = hex => addPalmSway(std({
-    color: hex, map: frondTex, alphaTest: 0.4,
-    side: THREE.DoubleSide, roughness: 0.9
+    color: hex, map: frondTex, alphaTest: 0.38,
+    side: THREE.DoubleSide, roughness: 0.78
   }), 'palm-sway-v1');
   palmAssets = {
-    // 5 trunk segments, radii tapering up with a small bulge at each
-    // joint so the stacking reads at distance.
-    segments: [0, 1, 2, 3, 4].map(i => new THREE.CylinderGeometry(
-      0.27 - 0.026 * (i + 1), 0.29 - 0.026 * i, 0.74, 8)),
+    // 6 curved trunk segments, tapering gracefully toward the crown
+    segments: [0, 1, 2, 3, 4, 5].map(i => new THREE.CylinderGeometry(
+      0.26 - 0.022 * (i + 1), 0.285 - 0.022 * i, 0.70, 10)),
     leaf,
-    nut: new THREE.SphereGeometry(1, 7, 5),
-    trunkMat: addPalmSway(std({ color: 0x8a6b45, roughness: 0.95 }),
-      'palm-sway-v1'),
-    leafLightMat: leafMat(0x3f8f3a),
-    leafDarkMat: leafMat(0x2f7a2e),
-    nutMat: addPalmSway(std({ color: 0x6b4a2a, roughness: 0.9 }),
+    nut: new THREE.SphereGeometry(1, 8, 6),
+    trunkMat: addPalmSway(std({
+      color: 0xffffff, map: pt.palmBark,
+      normalMap: pt.palmBarkN, normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.95
+    }), 'palm-sway-v1'),
+    leafLightMat: leafMat(0x52bd2c),
+    leafDarkMat: leafMat(0x328c1e),
+    nutMat: addPalmSway(std({ color: 0x704a26, map: pt.burlap, roughness: 0.92 }),
       'palm-sway-v1'),
     // Shadow pass: same sway, fronds keep their alpha-tested shape.
     depthMat: addPalmSway(new THREE.MeshDepthMaterial(
       { depthPacking: THREE.RGBADepthPacking }), 'palm-sway-depth-v1'),
     leafDepthMat: addPalmSway(new THREE.MeshDepthMaterial(
       { depthPacking: THREE.RGBADepthPacking, map: frondTex,
-        alphaTest: 0.4 }), 'palm-sway-depth-v1')
+        alphaTest: 0.38 }), 'palm-sway-depth-v1')
   };
   return palmAssets;
 }
@@ -368,8 +528,13 @@ function palmHash(x, z, k) {
 function makePalm(x, z, scale) {
   const a = ensurePalmAssets();
   const s = scale || 1;
+  // Palms outside the yard sit directly on the desert dune surface (slightly
+  // socketed so trunks never float on steep slopes and never bury underground).
+  const outside = typeof backdropDist === 'function' && backdropDist(x, z) > 0.4;
+  const baseY = outside && typeof backdropHeightAt === 'function'
+    ? backdropHeightAt(x, z) - 0.18 * s : 0;
   const palmM = new THREE.Matrix4().compose(
-    new THREE.Vector3(x, 0, z), new THREE.Quaternion(),
+    new THREE.Vector3(x, baseY, z), new THREE.Quaternion(),
     new THREE.Vector3(s, s, s));
   const swayPhase = palmHash(x, z, 50) * Math.PI * 2;
   const put = (list, geo, localM) => {
@@ -377,41 +542,40 @@ function makePalm(x, z, scale) {
     const n = g.attributes.position.count;
     const palm = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) {
-      palm[i * 4] = x; palm[i * 4 + 2] = z; palm[i * 4 + 3] = swayPhase;
+      palm[i * 4] = x; palm[i * 4 + 1] = baseY; palm[i * 4 + 2] = z; palm[i * 4 + 3] = swayPhase;
     }
     g.setAttribute('aPalm', new THREE.BufferAttribute(palm, 4));
     list.push(g);
   };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-  // Trunk: chain of segments, each leaning 3.5-5 deg further toward a
-  // per-palm direction, overlapping slightly at the joints.
+  // Trunk: 6 segments curving naturally toward a per-palm lean direction.
   const leanA = palmHash(x, z, 1) * Math.PI * 2;
-  const leanPer = (3.5 + palmHash(x, z, 2) * 1.5) * Math.PI / 180;
+  const leanPer = (3.2 + palmHash(x, z, 2) * 1.8) * Math.PI / 180;
   const base = new THREE.Vector3(0, 0, 0), dir = new THREE.Vector3();
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const tilt = leanPer * (i + 1);
     dir.set(Math.sin(tilt) * Math.cos(leanA), Math.cos(tilt),
       Math.sin(tilt) * Math.sin(leanA));
-    const centre = base.clone().addScaledVector(dir, 0.37);
+    const centre = base.clone().addScaledVector(dir, 0.35);
     q.setFromUnitVectors(up, dir);
     put(palmGeos.trunk, a.segments[i],
       m4.compose(centre, q, new THREE.Vector3(1, 1, 1)));
-    base.addScaledVector(dir, 0.66);
+    base.addScaledVector(dir, 0.62);
   }
-  const crown = base.clone().addScaledVector(dir, 0.12);
-  // Crown: 8 fronds, alternating light raised / dark drooping tiers.
+  const crown = base.clone().addScaledVector(dir, 0.10);
+  // Crown: 9 lush fronds, alternating sunlit upper and shaded drooping tiers.
   const phase = palmHash(x, z, 3) * Math.PI * 2;
-  for (let i = 0; i < 8; i++) {
-    const yaw = phase + (i / 8) * Math.PI * 2;
-    const pitch = (i % 2 ? -0.12 : 0.18)
-      + (palmHash(x, z, 10 + i) - 0.5) * 0.08;
+  for (let i = 0; i < 9; i++) {
+    const yaw = phase + (i / 9) * Math.PI * 2 + (palmHash(x, z, 5 + i) - 0.5) * 0.18;
+    const pitch = (i % 2 ? -0.16 : 0.16)
+      + (palmHash(x, z, 10 + i) - 0.5) * 0.10;
     q.setFromEuler(new THREE.Euler(0, yaw, pitch, 'YZX'));
-    const ls = 0.92 + palmHash(x, z, 20 + i) * 0.16;
+    const ls = 0.90 + palmHash(x, z, 20 + i) * 0.22;
     put(i % 2 ? palmGeos.leafDark : palmGeos.leafLight, a.leaf,
       m4.compose(crown, q, new THREE.Vector3(ls, 1, ls)));
   }
-  // Dark clusters: nuts under the crown, squashed rocks at the base.
+  // Coconuts under the crown + small stones around the trunk base.
   for (let i = 0; i < 3; i++) {
     const na = phase + i * 2.1;
     const p = crown.clone(); p.y -= 0.18;
@@ -419,12 +583,12 @@ function makePalm(x, z, scale) {
     put(palmGeos.nut, a.nut, m4.compose(p, new THREE.Quaternion(),
       new THREE.Vector3(0.16, 0.18, 0.16)));
     const ra = leanA + i * 2.2 + 0.6, rr = 0.34 + palmHash(x, z, 30 + i) * 0.14;
-    const rp = new THREE.Vector3(Math.cos(ra) * rr, 0.07, Math.sin(ra) * rr);
-    const rs = 0.17 + palmHash(x, z, 40 + i) * 0.1;
+    const rp = new THREE.Vector3(Math.cos(ra) * rr, 0.06, Math.sin(ra) * rr);
+    const rs = 0.16 + palmHash(x, z, 40 + i) * 0.1;
     put(palmGeos.nut, a.nut, m4.compose(rp, new THREE.Quaternion(),
       new THREE.Vector3(rs, rs * 0.55, rs)));
   }
-  colliders.push({ x, z, r: 0.5, decor: true });
+  if (!outside) colliders.push({ x, z, r: 0.5, decor: true });
 }
 /* Merge every collected palm into one mesh per material under the
    decor group, so stage rebuilds remove them with the rest. */
@@ -523,23 +687,45 @@ function screenTexture() {
    lamp (green = bag has sand to sell), sacks, and a two-sided sign. */
 function makeHopper() {
   const g = new THREE.Group();
-  const yellow = std({ color: 0xf7c40a, roughness: 0.5, metalness: 0.35 }); // palette hopper yellow
-  const grey = std({ color: 0x6b7280, roughness: 0.55, metalness: 0.55 });
-  const dark = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
-  // tank body
+  const pt = propTextures();
+  const yellow = std({ color: 0xf7c40a, map: pt.drumMetal, roughness: 0.46, metalness: 0.35 }); // palette hopper yellow
+  const grey = std({ color: 0x6b7280, map: pt.drumMetal, roughness: 0.50, metalness: 0.58 });
+  const dark = std({ color: 0x1f2937, roughness: 0.65, metalness: 0.35 });
+  const chrome = std({ color: 0xd1d5db, roughness: 0.25, metalness: 0.82 });
+  // tank body + corner armor pillars + rivet accents
   const body = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.0, 2.3), yellow);
-  body.position.y = 1.45; body.castShadow = true; g.add(body);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(3.06, 0.22, 2.36), dark);
+  body.position.y = 1.45; body.castShadow = true; body.receiveShadow = true; g.add(body);
+  [[-1.48, -1.13], [1.48, -1.13], [-1.48, 1.13], [1.48, 1.13]].forEach(([cx, cz]) => {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.04, 0.16), dark);
+    col.position.set(cx, 1.45, cz); col.castShadow = true; g.add(col);
+  });
+  const band = new THREE.Mesh(new THREE.BoxGeometry(3.08, 0.22, 2.38), dark);
   band.position.y = 2.32; g.add(band);
+  // side inspection ladder + pressure gauge on the east flank
+  [-0.24, 0.24].forEach(lz => {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.6, 6), dark);
+    rail.position.set(1.56, 1.85, lz); g.add(rail);
+  });
+  for (let r = 0; r < 6; r++) {
+    const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.48, 6), chrome);
+    rung.rotation.x = Math.PI / 2; rung.position.set(1.56, 0.75 + r * 0.42, 0); g.add(rung);
+  }
+  const gaugeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 14), chrome);
+  gaugeBody.rotation.z = Math.PI / 2; gaugeBody.position.set(-1.54, 1.85, 0.45); g.add(gaugeBody);
+  const gaugeFace = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14),
+    new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+  gaugeFace.rotation.y = -Math.PI / 2; gaugeFace.position.set(-1.585, 1.85, 0.45); g.add(gaugeFace);
   // hazard skirt (4.4): striped band along the bottom, reads from 15 m
   const skirt = new THREE.Mesh(new THREE.BoxGeometry(3.06, 0.5, 2.36),
     std({ map: hazardTexture(), roughness: 0.7 }));
   skirt.position.y = 0.35; skirt.castShadow = true; g.add(skirt);
-  // open funnel: truncated cone shell, dark mouth disc, grate bars
+  // open funnel: truncated cone shell, dark mouth disc, grate bars, rim bolts
   const funnel = new THREE.Mesh(
     new THREE.CylinderGeometry(1.75, 0.55, 1.15, 4, 1, true),
-    std({ color: 0xb9bec4, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide })); // palette funnel grey
+    std({ color: 0xb9bec4, map: pt.drumMetal, roughness: 0.42, metalness: 0.62, side: THREE.DoubleSide }));
   funnel.position.y = 3.0; funnel.rotation.y = Math.PI / 4; funnel.castShadow = true; g.add(funnel);
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.16, 1.25), dark);
+  collar.position.y = 2.48; g.add(collar);
   const mouth = new THREE.Mesh(new THREE.CircleGeometry(1.18, 4),
     new THREE.MeshBasicMaterial({ color: 0x0a0a0a }));
   mouth.rotation.x = -Math.PI / 2; mouth.rotation.z = Math.PI / 4;
@@ -549,25 +735,35 @@ function makeHopper() {
     bar.position.set(0, 3.56, i * 0.42); g.add(bar);
   }
   const rim = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.16, 2.62),
-    std({ color: 0xfff516, roughness: 0.45, metalness: 0.2 })); // palette rim yellow (4.4)
+    std({ color: 0xfff516, roughness: 0.42, metalness: 0.22 }));
   rim.position.y = 3.6; rim.castShadow = true; g.add(rim);
+  for (const bx of [-1.18, 0, 1.18]) {
+    for (const bz of [-1.18, 1.18]) {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.05, 6), dark);
+      bolt.position.set(bx, 3.69, bz); g.add(bolt);
+    }
+  }
   const rimHole = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.18, 2.3),
     new THREE.MeshBasicMaterial({ color: 0x0a0a0a }));
   rimHole.position.y = 3.6; g.add(rimHole);
-  // legs + chute
+  // legs + reinforced chute with side wings
   [[-1.25, -0.9], [1.25, -0.9], [-1.25, 0.9], [1.25, 0.9]].forEach(([lx, lz]) => {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.55, 0.24), dark);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.55, 0.26), dark);
     leg.position.set(lx, 0.27, lz); g.add(leg);
   });
-  const chute = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.7), grey);
-  chute.position.set(-0.85, 0.85, 1.3); chute.rotation.x = 0.35; g.add(chute);
+  const chute = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.42, 0.72), grey);
+  chute.position.set(-0.85, 0.85, 1.3); chute.rotation.x = 0.35; chute.castShadow = true; g.add(chute);
+  [-0.46, 0.46].forEach(wx => {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.52, 0.74), dark);
+    wing.position.set(-0.85 + wx, 0.90, 1.3); wing.rotation.x = 0.35; g.add(wing);
+  });
   // tank fill window (front): frame + sand level driven by updateHub()
   const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.5, 0.08), dark);
   winFrame.position.set(1.05, 1.35, 1.16); g.add(winFrame);
   const fill = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.34, 0.05),
     std({ color: 0xe8c37a, roughness: 0.95 }));
   fill.position.set(1.05, 0.68, 1.19); g.add(fill);
-  hubState.tankFill = fill;
+  hubState.tankFills = [fill];
   // digital scale (front, left of the window)
   const scale = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75),
     new THREE.MeshBasicMaterial({ map: makeScaleDisplay() }));
@@ -578,15 +774,43 @@ function makeHopper() {
   hubState.lampMat = std({ color: 0x374151, roughness: 0.4, emissive: 0xf59e0b, emissiveIntensity: 1.2 });
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), hubState.lampMat);
   lamp.position.set(1.35, 3.18, 1.0); g.add(lamp);
-  // filled sacks in a loose triangle against the chute side (4.4); centres
-  // sit clear of the body collider box (hx 1.65, front edge z 1.55) so the
-  // spheres never intersect it, with their own circle collider instead
-  const sackMat = std({ color: 0xeca41c, roughness: 0.95 }); // palette sack amber
-  [[-2.2, 1.15], [-1.45, 2.1], [-2.35, 2.05]].forEach(([sx, sz]) => {
-    const sack = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), sackMat);
-    sack.scale.set(1, 0.75, 1);
-    sack.position.set(sx, 0.38, sz);
-    sack.castShadow = true;
+  // Woven burlap sandbags stacked beside the chute (4.4): pinched necks,
+  // rope ties, ruffled tops, and woven burlap texture instead of plain spheres.
+  const ptSack = propTextures();
+  const sackMat = std({
+    color: 0xe6be82, map: ptSack.burlap,
+    normalMap: ptSack.burlapN, normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.95
+  });
+  const ropeMat = std({ color: 0x6b4a2b, roughness: 0.92 });
+  const sackGeo = new THREE.SphereGeometry(0.46, 14, 10);
+  const sp = sackGeo.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    let x = sp.getX(i), y = sp.getY(i), z = sp.getZ(i);
+    if (y < 0) y *= 0.56; // flatten bottom resting on the asphalt
+    else y *= 1.04;
+    const bulge = 1 + 0.06 * Math.sin(x * 11 + z * 9);
+    sp.setXYZ(i, x * bulge, y, z * bulge);
+  }
+  sackGeo.computeVertexNormals();
+  [[-2.2, 1.15, 0.25], [-1.45, 2.1, -0.5], [-2.35, 2.05, 1.1]].forEach(([sx, sz, ry]) => {
+    const sack = new THREE.Group();
+    const body = new THREE.Mesh(sackGeo, sackMat);
+    body.scale.set(1.02, 0.82, 0.88);
+    body.position.y = 0.26;
+    body.castShadow = true; body.receiveShadow = true;
+    sack.add(body);
+    const neck = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 7, 14), ropeMat);
+    neck.rotation.x = Math.PI / 2;
+    neck.position.y = 0.63;
+    sack.add(neck);
+    const ruffle = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.09, 0.14, 10, 1, true),
+      std({ color: 0xe6be82, map: ptSack.burlap, roughness: 0.95, side: THREE.DoubleSide }));
+    ruffle.position.y = 0.70;
+    ruffle.castShadow = true;
+    sack.add(ruffle);
+    sack.position.set(sx, 0, sz);
+    sack.rotation.y = ry;
     g.add(sack);
   });
   colliders.push({ x: hopperPos.x - 1.95, z: hopperPos.z + 1.7, r: 0.8 });
@@ -599,8 +823,26 @@ function makeHopper() {
   // 0.83..1.33 is above the skirt top (0.6) and below the scale
   // bottom (1.575), so nothing covers the lettering
   signF.position.set(0.17, 1.08, 1.17); g.add(signF);
-  const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), signMat);
-  signB.position.set(0, 1.6, -1.16); signB.rotation.y = Math.PI; g.add(signB);
+  /* Rear face (Ahmed): the hopper is on show from the sand side too, so the
+     back repeats the front - the same tank window, scale, status lamp, navy
+     plate and chute mirrored through the body - instead of a blank yellow
+     slab with one oversized sign. */
+  const winFrameB = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.5, 0.08), dark);
+  winFrameB.position.set(1.05, 1.35, -1.16); g.add(winFrameB);
+  const fillB = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.34, 0.05),
+    std({ color: 0xe8c37a, roughness: 0.95 }));
+  fillB.position.set(1.05, 0.68, -1.19); g.add(fillB);
+  const scaleB = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75), scale.material);
+  scaleB.position.set(-0.55, 1.95, -1.16); scaleB.rotation.y = Math.PI; g.add(scaleB);
+  const poleB = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 8), dark);
+  poleB.position.set(1.35, 2.75, -1.0); g.add(poleB);
+  const lampB = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), hubState.lampMat);
+  lampB.position.set(1.35, 3.18, -1.0); g.add(lampB);
+  const plateB = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.5), signMat);
+  plateB.position.set(0.17, 1.08, -1.17); plateB.rotation.y = Math.PI; g.add(plateB);
+  const chuteB = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.7), grey);
+  chuteB.position.set(-0.85, 0.85, -1.3); chuteB.rotation.x = -0.35; g.add(chuteB);
+  hubState.tankFills.push(fillB);
   g.position.set(hopperPos.x, 0.03, hopperPos.z);
   scene.add(g);
   addBoxCollider(hopperPos.x, hopperPos.z + 0.15, 1.65, 1.4); // body + chute footprint
@@ -662,6 +904,17 @@ function setToolFill(built, frac) {
    posed this frame): the nozzle tip for suction/pour streams and the tank
    window for the catch stream. Fall back to the camera origin if no rig. */
 const _toolWorldTmp = new THREE.Vector3();
+/* World position of the held tool's blade rim (dig tools), the point the
+   pour stream starts from. Falls back to false for a vacuum, which pours
+   from its nozzle instead. */
+const _pourEdge = new THREE.Vector3();
+function toolPourEdgeWorld(out) {
+  if (!toolRig || toolRig.kind === 'vacuum' || !toolRig.built || !toolRig.pourEdge) return false;
+  _pourEdge.copy(toolRig.pourEdge);
+  toolRig.built.group.localToWorld(_pourEdge);
+  out.copy(_pourEdge);
+  return true;
+}
 function toolNozzleWorld(out) {
   const v = out || _toolWorldTmp;
   if (toolRig && toolRig.built && toolRig.built.nozzle) return toolRig.built.nozzle.getWorldPosition(v);
@@ -671,6 +924,14 @@ function toolNozzleWorld(out) {
 function toolTankWorld(out) {
   const v = out || _toolWorldTmp;
   if (toolRig && toolRig.built && toolRig.built.tank) return toolRig.built.tank.getWorldPosition(v);
+  return toolNozzleWorld(v);
+}
+function toolCatchWorld(out) {
+  const v = out || _toolWorldTmp;
+  if (typeof sandMound !== 'undefined' && sandMound) {
+    if (typeof handTool !== 'undefined' && handTool) handTool.updateMatrixWorld(true);
+    return sandMound.getWorldPosition(v);
+  }
   return toolNozzleWorld(v);
 }
 
@@ -687,6 +948,11 @@ function disposeObject(obj) {
       }
     }
   });
+  alertMarkers.push(makeFloatingAlertMarker({
+    x: terminalPos.x, y: 4.35, z: terminalPos.z,
+    coreColor: 0xfde047, emissive: 0xf59e0b, ringColor: 0x38bdf8, glowHex: '#fbbf24',
+    check: () => typeof shopAffordableTabs === 'function' && shopAffordableTabs().any
+  }));
 }
 
 function buildToolModel(id) {
@@ -956,19 +1222,27 @@ function buildToolModel(id) {
     // slim neck sweeping from the bolster up to the bowl's rear shell
     hose([[0, 0.05, -0.003], [0, 0.1, -0.012], [0, 0.16, -0.026], [0, 0.22, -0.038],
       [0, 0.275, -0.04], [0, 0.3, -0.038]], 0.0155, bowlSteel);
-    // bowl collar where the neck meets the shell
+    // bowl collar where the neck meets the shell + twin brass rivets
     part(new THREE.SphereGeometry(0.021, 12, 10), bowlSteel, 0, 0.288, -0.036, 0, 0, 0, 1, 1.3, 0.7);
-    // brass bolster joining neck and handle
+    part(new THREE.TorusGeometry(0.017, 0.0036, 8, 18), brassLight, 0, 0.272, -0.038, Math.PI / 2 - 0.15, 0, 0);
+    rivet(-0.013, 0.288, -0.042, brassLight, 0.0045);
+    rivet(0.013, 0.288, -0.042, brassLight, 0.0045);
+    // polished inner highlight ring & brass bolster with twin rings + front crest stud
+    part(new THREE.TorusGeometry(0.062, 0.0022, 6, 36), M(0xf8fafc, 0.14, 0.9),
+      0, bowlY, bowlZ - 0.044, 0, 0, 0, bx * 0.95, by * 0.95, 1);
     part(cyl(0.019, 0.023, 0.07, 16), brass, 0, 0.058, -0.004, -0.22, 0, 0);
     part(new THREE.TorusGeometry(0.0195, 0.0045, 8, 20), brassLight, 0, 0.0307, 0.0021, Math.PI / 2 + 0.22, 0, 0);
     part(new THREE.TorusGeometry(0.021, 0.0045, 8, 20), brass, 0, 0.086, -0.0106, Math.PI / 2 + 0.22, 0, 0);
-    // flattened walnut handle with wood grain, brass collar and pommel
+    rivet(0, 0.058, 0.017, brassLight, 0.006);
+    // flattened walnut handle with wood grain, twin brass collars and pommel bezel
     const walnut = woodMat('#6f4526', '#3c2210', '#a87344', 0.55);
     const handlePts = [[0.015, 0.095], [0.02, 0.07], [0.025, 0.02], [0.031, -0.06],
       [0.036, -0.15], [0.038, -0.22], [0.034, -0.275], [0.025, -0.315],
       [0.014, -0.335], [0.002, -0.34]];
     part(lathe(handlePts, 20), walnut, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
     part(new THREE.TorusGeometry(0.0385, 0.006, 8, 22), brass, 0, -0.235, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
+    part(new THREE.TorusGeometry(0.0365, 0.0042, 8, 22), brassLight, 0, -0.254, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
+    part(new THREE.TorusGeometry(0.020, 0.0038, 8, 20), brassLight, 0, -0.326, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
     part(new THREE.SphereGeometry(0.017, 12, 8), brass, 0, -0.338, 0, 0, 0, 0, 0.95, 0.7, 0.62);
     moundPos = [0, bowlY, 0.012]; moundBase = [1.25, 1.85, 0.62];
   } else if (id === 'trowel') {
@@ -982,18 +1256,23 @@ function buildToolModel(id) {
     const steelB = M(0xc4cdd7, 0.3, 0.74);
     const steelL = M(0xe6edf3, 0.2, 0.84);
     const leatherT = M(0x6b4a2c, 0.8, 0.05);
-    // emerald grip: teardrop lathe, slightly flattened, with dark rings
+    // emerald grip: teardrop lathe, slightly flattened, with dark grip ribs & guard
     const gripPts = [[0.002, -0.34], [0.016, -0.332], [0.024, -0.3], [0.029, -0.24],
       [0.031, -0.15], [0.029, -0.07], [0.023, -0.01], [0.018, 0.02]];
     part(lathe(gripPts, 20), emerald, 0, 0, 0, 0, 0, 0, 1, 1, 0.74);
-    part(new THREE.TorusGeometry(0.023, 0.0045, 8, 22), emeraldDark, 0, -0.315, 0, Math.PI / 2, 0, 0, 1, 0.74, 1);
-    part(new THREE.TorusGeometry(0.026, 0.0045, 8, 22), emeraldDark, 0, -0.255, 0, Math.PI / 2, 0, 0, 1, 0.74, 1);
-    // leather lanyard loop hanging below the grip end
+    for (const gy of [-0.315, -0.255, -0.195, -0.135, -0.075]) {
+      part(new THREE.TorusGeometry(gy < -0.28 ? 0.024 : 0.0295, 0.0042, 8, 22), emeraldDark, 0, gy, 0, Math.PI / 2, 0, 0, 1, 0.74, 1);
+    }
+    part(new THREE.TorusGeometry(0.025, 0.006, 8, 22), emeraldDark, 0, 0.01, 0, Math.PI / 2, 0, 0, 1.05, 0.78, 1);
+    // leather lanyard loop hanging below the grip end with brass grommet
     part(new THREE.TorusGeometry(0.026, 0.006, 8, 22), leatherT, 0, -0.372, 0, 0, 0, 0, 1, 1.15, 1);
     part(new THREE.SphereGeometry(0.011, 10, 8), steelB, 0, -0.343, 0);
-    // steel ferrule and stepped collar
+    part(new THREE.TorusGeometry(0.012, 0.003, 6, 16), M(0xd9a441, 0.32, 0.78), 0, -0.343, 0, 0, Math.PI / 2, 0);
+    // steel ferrule and stepped collar with rivets
     part(cyl(0.021, 0.019, 0.065, 16), steelB, 0, 0.048, 0);
     part(new THREE.TorusGeometry(0.0205, 0.004, 8, 20), steelL, 0, 0.08, 0, Math.PI / 2, 0, 0);
+    rivet(0.018, 0.048, 0, steelL, 0.0045);
+    rivet(-0.018, 0.048, 0, steelL, 0.0045);
     part(cyl(0.016, 0.014, 0.03, 14), steelB, 0, 0.095, 0);
     // cranked neck swept from the ferrule up behind the blade heel
     hose([[0, 0.1, -0.004], [0, 0.126, -0.02], [0, 0.158, -0.026],
@@ -1010,10 +1289,19 @@ function buildToolModel(id) {
     const bzT = (u, v) => -0.006 + 0.04 * u * u + 0.012 * u * u * v + 0.03 * v * v;
     const bladeT = std({ color: 0xc2ccd6, roughness: 0.32, metalness: 0.7, side: THREE.DoubleSide });
     sheet(18, 24, (u, v) => [u * halfWT(v), yT + v * LT, bzT(u, v)], bladeT);
-    // pressed spine rib running from the socket toward the tip
+    // pressed spine rib running from the socket toward the tip + depth gauge marks + polished tip bevel
     const ribT = [];
     for (let i = 0; i <= 6; i++) { const v = 0.04 + i * 0.13; ribT.push([0, yT + v * LT, bzT(0, v) + 0.0035]); }
     hose(ribT, 0.0055, steelL, null, 18);
+    const gaugeMat = M(0x4b5563, 0.4, 0.65);
+    for (const gv of [0.36, 0.50, 0.64, 0.78]) {
+      const gw = halfWT(gv) * 0.42;
+      part(box(gw, 0.004, 0.003), gaugeMat, 0, yT + gv * LT, bzT(0, gv) + 0.0045);
+    }
+    sheet(14, 4, (u, v) => {
+      const vv = 0.78 + 0.22 * v;
+      return [u * halfWT(vv) * 0.985, yT + vv * LT, bzT(u, vv) + 0.0018];
+    }, steelL);
     // chrome rim around the full outline: heel, right, tip, left
     const rimT = [];
     for (let i = 0; i <= 8; i++) { const u = -1 + i * 0.25; rimT.push([u * halfWT(0), yT, bzT(u, 0)]); }
@@ -1053,12 +1341,14 @@ function buildToolModel(id) {
     for (const s of [-1, 1]) {
       part(new THREE.TorusGeometry(0.019, 0.004, 8, 18), brassS, s * 0.046, -0.572, 0, 0, Math.PI / 2, 0);
     }
-    // tapered steel socket rising onto the blade face, brass rivet
+    // tapered steel socket rising onto the blade face, twin brass rivets + shaft collar
+    part(cyl(0.0305, 0.0305, 0.022, 16), brassS, 0, 0.05, 0);
     const sockPts = [[0.03, 0.295], [0.031, 0.33], [0.034, 0.40], [0.043, 0.455],
       [0.052, 0.475], [0.048, 0.49], [0.03, 0.497], [0.002, 0.50]];
     part(lathe(sockPts, 24), steelB, 0, 0, -0.002, 0, 0, 0, 1, 1, 0.6);
     part(new THREE.TorusGeometry(0.031, 0.0045, 8, 22), steelD, 0, 0.297, -0.002, Math.PI / 2, 0, 0, 1, 0.6, 1);
     rivet(0, 0.468, 0.029, brassL, 0.012);
+    rivet(0, 0.415, 0.022, brassL, 0.009);
     // deep round-point blade: shoulders swell at 35% then taper to a
     // rounded point; scoops forward toward the cutting edge
     const LS = 0.31, yS = 0.405;
@@ -1084,6 +1374,17 @@ function buildToolModel(id) {
     }
     hose(shRib, 0.0065, steelD, null, 18);
     hose(heelStep, 0.012, steelD, null, 18);
+    // boot-step tread plates + twin forged gusset ribs + shoulder rivets
+    for (const s of [-1, 1]) {
+      const hx = s * halfWS(0.035) * 0.62, hz = bzS(s * 0.62, 0.035) - 0.004;
+      part(box(0.048, 0.012, 0.022), steelB, hx, yS + 0.035 * LS, hz);
+      for (const tx of [-0.014, 0, 0.014]) {
+        part(box(0.004, 0.015, 0.024), steelD, hx + tx, yS + 0.035 * LS, hz);
+      }
+      hose([[s * 0.024, yS + 0.06 * LS, bzS(s * 0.22, 0.06) + 0.004],
+        [s * halfWS(0.2) * 0.58, yS + 0.2 * LS, bzS(s * 0.58, 0.2) + 0.005]], 0.005, steelB, null, 10);
+      rivet(s * halfWS(0.2) * 0.72, yS + 0.2 * LS, bzS(s * 0.72, 0.2) + 0.006, brassL, 0.0075);
+    }
     // chrome rim around the full outline: heel, right, tip, left
     const rimS = [];
     for (let i = 0; i <= 8; i++) { const u = -1 + i * 0.25; rimS.push([u * halfWS(0), yS, bzS(u, 0)]); }
@@ -1144,11 +1445,33 @@ function buildToolModel(id) {
     part(cyl(0.036, 0.036, 0.05, 16), steelB, 0, 0.225, shaftZ);
     part(new THREE.TorusGeometry(0.0365, 0.004, 8, 20), steelD, 0, 0.252, shaftZ, Math.PI / 2, 0, 0);
     part(box(0.16, 0.022, 0.085), steelB, 0, 0.262, -0.092, -0.42);
-    // bolt heads inside the rear wall where the saddle fastens
+    // bolt heads inside the rear wall + floor wear-skids + side reinforcement plates
     for (const [ru, rv] of [[-0.4, 0.1], [0.4, 0.1], [-0.4, 0.21], [0.4, 0.21]]) {
       const p = scoopPt(ru, rv);
       rivet(p[0], p[1], p[2] + 0.004, chromeW, 0.011);
     }
+    for (const su of [-0.48, 0, 0.48]) {
+      const skid = [];
+      for (let i = 0; i <= 8; i++) {
+        const p = scoopPt(su, 0.26 + i * 0.075);
+        skid.push([p[0], p[1], p[2] + 0.0045]);
+      }
+      hose(skid, 0.0055, steelB, null, 16);
+    }
+    for (const s of [-1, 1]) {
+      const sideRib = [];
+      for (let i = 0; i <= 8; i++) {
+        const p = scoopPt(s * 0.99, 0.15 + i * 0.08);
+        sideRib.push([p[0] + s * 0.004, p[1], p[2]]);
+      }
+      hose(sideRib, 0.0075, steelD, null, 16);
+    }
+    sheet(18, 3, (u, v) => {
+      const vv = 0.91 + 0.09 * v;
+      const p = scoopPt(u, vv);
+      return [p[0] * 0.99, p[1], p[2] + 0.003];
+    }, chromeW);
+    part(new THREE.TorusGeometry(0.031, 0.005, 8, 20), orangeB, 0, 0.12, shaftZ, Math.PI / 2, 0, 0);
     // ribbed rubber grip, orange collar, chrome pommel
     part(lathe([[0.002, -0.36], [0.024, -0.352], [0.032, -0.335], [0.035, -0.3],
       [0.036, -0.24], [0.036, -0.17], [0.034, -0.135], [0.03, -0.125]], 20), rubber, 0, 0, shaftZ);
@@ -1191,12 +1514,15 @@ function buildToolModel(id) {
       part(new THREE.TorusGeometry(0.025, 0.003, 8, 20), evaD, s * 0.092, -0.542, 0, 0, Math.PI / 2, 0);
       part(new THREE.SphereGeometry(0.021, 14, 10), chromeS, s * 0.108, -0.542, 0, 0, 0, 0, 0.5, 1, 1);
     }
-    // long cobalt socket with chrome ring, rising onto the blade heel
+    // long cobalt socket with chrome rings and twin rivets, rising onto the blade heel
+    part(new THREE.TorusGeometry(0.025, 0.004, 8, 20), chromeS, 0, 0.16, 0, Math.PI / 2, 0, 0);
+    part(new THREE.TorusGeometry(0.0255, 0.004, 8, 20), chromeS, 0, 0.28, 0, Math.PI / 2, 0, 0);
     const sockPts = [[0.03, 0.36], [0.031, 0.395], [0.033, 0.44], [0.038, 0.475],
       [0.044, 0.5], [0.042, 0.515], [0.03, 0.522], [0.002, 0.525]];
     part(lathe(sockPts, 24), cobalt, 0, 0, -0.002, 0, 0, 0, 1, 1, 0.78);
     part(new THREE.TorusGeometry(0.0315, 0.0045, 8, 22), chromeS, 0, 0.375, -0.002, Math.PI / 2, 0, 0, 1, 0.78, 1);
     rivet(0, 0.49, 0.035, chromeS, 0.012);
+    rivet(0, 0.435, 0.027, chromeS, 0.0095);
     // narrow drain-spade blade: parallel-ish sides then a long taper
     // to a slim rounded tip; cupped toward +z with a raised centre rib
     const LD = 0.46, yD = 0.455;
@@ -1225,6 +1551,21 @@ function buildToolModel(id) {
       stepPts.push([u * halfWD(v), yD + v * LD, bzD(u, v) + 0.0095]);
     }
     hose(stepPts, 0.01, chromeS, null, 26);
+    // depth scale tick bars & twin side flute ribs & step bar knurls
+    for (const dv of [0.25, 0.42, 0.59, 0.76]) {
+      part(box(0.026, 0.005, 0.004), chromeS, 0, yD + dv * LD, bzD(0, dv) + 0.004);
+    }
+    for (const s of [-1, 1]) {
+      const flute = [];
+      for (let i = 0; i <= 6; i++) {
+        const vv = 0.16 + i * 0.1;
+        flute.push([s * halfWD(vv) * 0.48, yD + vv * LD, bzD(s * 0.48, vv) + 0.003]);
+      }
+      hose(flute, 0.0045, steelB, null, 14);
+      for (const ku of [0.55, 0.75]) {
+        part(box(0.005, 0.014, 0.018), steelB, s * halfWD(0.115) * ku, yD + 0.115 * LD, bzD(s * ku, 0.115) + 0.0095);
+      }
+    }
     // chrome rim around the outline: heel, right, tip, left
     const rimD = [];
     for (let i = 0; i <= 8; i++) { const u = -1 + i * 0.25; rimD.push([u * halfWD(0), yD, bzD(u, 0)]); }
@@ -1250,11 +1591,15 @@ function buildToolModel(id) {
     const gun = std({ color: 0x6b7480, roughness: 0.34, metalness: 0.72 });
     const gunD = std({ color: 0x4b5563, roughness: 0.42, metalness: 0.66 });
     const steelL = M(0xeef2f6, 0.16, 0.9);
-    // ash shaft
+    // ash shaft with expedition brass nameplate & red mid-collar
     const shaftPts = [[0.02, 0.5], [0.03, 0.475], [0.029, 0.42], [0.0275, 0.2],
       [0.0275, 0.0], [0.028, -0.2], [0.029, -0.4], [0.028, -0.43],
       [0.02, -0.445], [0.002, -0.45]];
     part(lathe(shaftPts, 16), ash);
+    part(new THREE.TorusGeometry(0.0295, 0.0045, 8, 22), anod, 0, 0.02, 0, Math.PI / 2, 0, 0);
+    part(box(0.024, 0.056, 0.006), M(0xd9a441, 0.3, 0.8), 0, 0.22, 0.027);
+    rivet(0, 0.242, 0.031, steelL, 0.004);
+    rivet(0, 0.198, 0.031, steelL, 0.004);
     // leather grip wrap with dark end collars and cream whip stitching
     part(lathe([[0.027, -0.115], [0.034, -0.125], [0.035, -0.15], [0.035, -0.27],
       [0.034, -0.3], [0.03, -0.325], [0.027, -0.33]], 18), leatherE);
@@ -1301,9 +1646,16 @@ function buildToolModel(id) {
       const vv = 0.9 + 0.1 * v;
       return [u * halfWE(vv) * 0.985, yE + vv * LE, bzE(u, vv) + 0.0024];
     }, steelL);
-    // chrome bolts on the shoulders
+    // chrome bolts on the shoulders + forged centre spine plate + side gusset flanges & boot steps
     for (const [ru, rv] of [[-0.78, 0.085], [0.78, 0.085], [-0.5, 0.14], [0.5, 0.14]]) {
       rivet(ru * halfWE(rv), yE + rv * LE, bzE(ru, rv) + 0.004, steelL, 0.0115);
+    }
+    part(box(0.034, 0.1, 0.009), gunD, 0, yE + 0.17 * LE, bzE(0, 0.17) + 0.003);
+    rivet(0, yE + 0.11 * LE, bzE(0, 0.11) + 0.009, steelL, 0.009);
+    rivet(0, yE + 0.24 * LE, bzE(0, 0.24) + 0.009, steelL, 0.009);
+    for (const s of [-1, 1]) {
+      part(box(0.055, 0.012, 0.026), gunD, s * halfWE(0.02) * 0.56, yE + 0.02 * LE, bzE(s * 0.56, 0.02) - 0.004);
+      part(box(0.01, 0.08, 0.022), anod, s * halfWE(0.14) * 0.96, yE + 0.14 * LE, bzE(s * 0.96, 0.14) + 0.006);
     }
     // chrome rim around the outline: heel, right, bottom, left
     const rimE = [];
@@ -1672,22 +2024,72 @@ function buildToolModel(id) {
     moundBase: moundBase.map(v => v * s) };
 }
 
-/* Two-tone sand heap (ART-DIRECTION 4.8 colours) with grain bumps. */
+/* Textured, grainy multi-tone sand heap inside the held tool: uses
+   organic displaced spheres with sand grain colour + normal maps plus
+   dense surface granules so it reads as real sand, not a smooth blob. */
+let _moundMap = null, _moundNorm = null;
 function makeSandMound() {
   const mound = new THREE.Group();
-  const heapBase = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 9),
-    std({ color: 0xc99a5e, roughness: 0.95 }));
-  mound.add(heapBase);
-  const heapTop = new THREE.Mesh(new THREE.SphereGeometry(0.047, 12, 9),
-    std({ color: 0xe8b977, roughness: 0.95 }));
-  heapTop.position.set(0, 0.028, 0.004); heapTop.scale.set(0.92, 0.72, 0.92);
-  mound.add(heapTop);
-  const grainMat = std({ color: 0xf2cd8a, roughness: 0.95 });
-  for (const [gx, gy, gz, gr] of [[-0.03, 0.045, 0.02, 0.014], [0.026, 0.052, -0.014, 0.012],
-                                  [0.004, 0.062, 0.026, 0.011]]) {
-    const grain = new THREE.Mesh(new THREE.SphereGeometry(gr, 8, 6), grainMat);
-    grain.position.set(gx, gy, gz); mound.add(grain);
+  if (!_moundMap && typeof looseTexture === 'function') {
+    _moundMap = looseTexture().clone();
+    _moundMap.repeat.set(2.2, 2.2);
+    _moundMap.needsUpdate = true;
   }
+  if (!_moundNorm && typeof looseNormalTexture === 'function') {
+    _moundNorm = looseNormalTexture().clone();
+    _moundNorm.repeat.set(2.2, 2.2);
+    _moundNorm.needsUpdate = true;
+  }
+  const sandMat = (hex) => std({
+    color: hex,
+    map: _moundMap || null,
+    normalMap: _moundNorm || null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.96,
+    metalness: 0,
+    emissive: 0xd99b38,
+    emissiveIntensity: 0
+  });
+  const baseMat = sandMat(0xd6a662);
+  const midMat = sandMat(0xf0c980);
+  const topMat = sandMat(0xfbe09c);
+  const lumpySphere = (r, wSeg, hSeg, seed) => {
+    const geo = new THREE.SphereGeometry(r, wSeg, hSeg);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const n = Math.sin(x * 75 + seed) * Math.cos(y * 82 + seed * 1.3) * Math.sin(z * 78 + seed * 0.7);
+      const k = 1 + n * 0.10;
+      p.setXYZ(i, x * k, y * k, z * k);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const heapBase = new THREE.Mesh(lumpySphere(0.062, 16, 12, 1.7), baseMat);
+  heapBase.scale.set(1.05, 0.84, 1.05);
+  mound.add(heapBase);
+  const heapMid = new THREE.Mesh(lumpySphere(0.052, 16, 12, 4.3), midMat);
+  heapMid.position.set(0, 0.022, 0.004); heapMid.scale.set(0.95, 0.76, 0.95);
+  mound.add(heapMid);
+  const heapTop = new THREE.Mesh(lumpySphere(0.036, 14, 10, 7.9), topMat);
+  heapTop.position.set(-0.004, 0.041, 0.006); heapTop.scale.set(0.88, 0.62, 0.88);
+  mound.add(heapTop);
+  const grainGeo = new THREE.DodecahedronGeometry(1, 0);
+  const mats = [baseMat, midMat, topMat];
+  for (let i = 0; i < 18; i++) {
+    const a = i * 2.39996;
+    const rad = 0.012 + (i % 5) * 0.0085;
+    const gx = Math.cos(a) * rad;
+    const gz = Math.sin(a) * rad;
+    const gy = 0.056 - rad * 0.58 + ((i % 3) - 1) * 0.004;
+    const gr = 0.0055 + (i % 4) * 0.0022;
+    const grain = new THREE.Mesh(grainGeo, mats[i % 3]);
+    grain.position.set(gx, gy, gz);
+    grain.rotation.set(i * 0.8, i * 1.4, i * 0.5);
+    grain.scale.set(gr, gr * 0.72, gr * 0.9);
+    mound.add(grain);
+  }
+  mound.userData.mats = mats;
   return mound;
 }
 
@@ -1787,64 +2189,70 @@ function priceBoardTexture() {
    and a price board with the real catalog prices. */
 function makeTerminal() {
   const g = new THREE.Group();
-  const blue = std({ color: 0x147cac, roughness: 0.55, metalness: 0.15 }); // palette kiosk blue (4.3)
-  const white = std({ color: 0xf1f5f9, roughness: 0.6 });
-  const wood = std({ color: 0x8a5f36, roughness: 0.85 });
-  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
-  // back wall + side cheeks (open front)
+  const pt = propTextures();
+  const blue = std({ color: 0x1686b8, map: pt.drumMetal, roughness: 0.52, metalness: 0.18 });
+  const white = std({ color: 0xf1f5f9, roughness: 0.58 });
+  const wood = std({ color: 0xb6814b, map: pt.crateWood, roughness: 0.82 });
+  const darkWood = std({ color: 0x734924, map: pt.crateWood, roughness: 0.88 });
+  const metalTrim = std({ color: 0x334155, roughness: 0.5, metalness: 0.55 });
+  // back wall + side cheeks (open front) + corner trim
   const back = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.6, 0.18), blue);
-  back.position.set(0, 1.3, -1.05); back.castShadow = true; g.add(back);
+  back.position.set(0, 1.3, 0); back.castShadow = true; g.add(back);
   [-1.72, 1.72].forEach(px => {
     const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 2.2), blue);
     cheek.position.set(px, 1.3, 0); cheek.castShadow = true; g.add(cheek);
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.3, 0.16), darkWood);
-    post.position.set(px, 1.65, 1.15); post.castShadow = true; g.add(post);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.64, 0.18), darkWood);
+    post.position.set(px, 1.32, 1.5); post.castShadow = true; g.add(post);
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.24), metalTrim);
+    plinth.position.set(px, 0.08, 1.5); g.add(plinth);
+    // diagonal awning support bracket
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.65, 0.07), metalTrim);
+    brace.position.set(px, 2.15, 1.72); brace.rotation.x = 0.78; g.add(brace);
   });
-  // counter
+  // counter with panelled front kick + timber top
   const counter = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.95, 0.65), white);
   counter.position.set(0, 0.48, 1.0); counter.castShadow = true; g.add(counter);
+  const counterKick = new THREE.Mesh(new THREE.BoxGeometry(3.54, 0.14, 0.68), metalTrim);
+  counterKick.position.set(0, 0.07, 1.0); g.add(counterKick);
   const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.66, 0.09, 0.8), wood);
   counterTop.position.set(0, 1.0, 1.0); g.add(counterTop);
+  // small till/keypad box on the counter beside the screen
+  const till = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.28), metalTrim);
+  till.position.set(-0.55, 1.10, 1.02); g.add(till);
   // shelves with the actual catalog on display
   [1.55, 2.15].forEach(sy => {
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.08, 0.55), wood);
-    shelf.position.set(0, sy, -0.72); g.add(shelf);
+    shelf.position.set(0, sy, 0.72); g.add(shelf);
   });
-  // B8: core tools on the shelves as their real models
-  // (same builder as the hand tool), heaped with sand, sized to the
-  // 0.6 m shelf gap; bags share the top shelf.
-  [['spoon', -1.3, 1.59, 0.68], ['shovel', -0.65, 1.59, 0.68],
-   ['goldenSpoon', 0, 1.59, 0.68], ['kilnScoop', 0.65, 1.59, 0.6]
-  ].forEach(([tid, tx, ty, ts]) => {
-    const m = miniTool(tid);
-    m.scale.setScalar(ts); m.position.set(tx, ty, -0.72); g.add(m);
-  });
-  const bagS = miniBag(0.55); bagS.position.set(-1.25, 2.19, -0.72); g.add(bagS);
-  const bagL = miniBag(0.62); bagL.position.set(-0.72, 2.19, -0.72); g.add(bagL);
-  const shelfExc = miniTool('excavator');
-  shelfExc.scale.setScalar(0.62); shelfExc.position.set(0.05, 2.19, -0.72); g.add(shelfExc);
+  // B8: the catalog tools are real models (same builder as the hand tool),
+  // The five catalog tools used to be fanned across the stall mouth on the
+  // shop floor. They now stand on the display table outside the stall (see
+  // makeDisplayTable), so the floor stays clear for the walk-up and the
+  // display reads from the walkway on both faces.
+  const bagS = miniBag(0.55); bagS.position.set(-1.25, 2.19, 0.72); g.add(bagS);
+  const bagL = miniBag(0.62); bagL.position.set(-0.72, 2.19, 0.72); g.add(bagL);
   const crate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.55), wood);
-  crate.position.set(1.25, 1.87, -0.72); crate.castShadow = true; g.add(crate);
+  crate.position.set(1.25, 1.87, 0.72); crate.castShadow = true; g.add(crate);
   // canopy: striped, front edge below the sign so it never hides it
   const awningTex = stripeTexture('#ffffff', '#147cac');
   awningTex.wrapS = THREE.RepeatWrapping; awningTex.repeat.set(2, 1); // ~0.5 m stripes (4.3)
   const awningMat = std({ map: awningTex, roughness: 0.8, side: THREE.DoubleSide });
-  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.7), awningMat);
-  canopy.position.set(0, 3.05, 0.55); canopy.rotation.x = -0.42; canopy.castShadow = true; g.add(canopy);
+  const canopy = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.25), awningMat);
+  canopy.position.set(0, 2.26, 2.05); canopy.rotation.x = -0.5; canopy.castShadow = true; g.add(canopy);
   // awning valance/frieze hanging from the canopy front edge
-  const valance = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 0.3), awningMat);
-  valance.position.set(0, 2.13, 0.91); valance.castShadow = true; g.add(valance);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 2.5), darkWood);
-  roof.position.set(0, 3.32, -0.1); roof.castShadow = true; g.add(roof);
+  const valance = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 0.3), awningMat);
+  valance.position.set(0, 1.84, 2.55); valance.castShadow = true; g.add(valance);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.14, 3.2), darkWood);
+  roof.position.set(0, 2.67, 0); roof.castShadow = true; g.add(roof);
   // lit sign above the canopy + price board on the counter front
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 0.95),
     new THREE.MeshBasicMaterial({ map: plateTexture('DESERT SUPPLY', '#ffffff', '#147cac') }));
-  sign.position.set(0, 3.95, 0.35); g.add(sign);
+  sign.position.set(0, 2.99, 1.52); sign.userData.flipText = true; g.add(sign);
   const signBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.1), darkWood);
-  signBack.position.set(0, 3.95, 0.28); g.add(signBack);
+  signBack.position.set(0, 2.99, 1.45); g.add(signBack);
   [-1.4, 1.4].forEach(px => {
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.75, 0.09), darkWood);
-    strut.position.set(px, 3.55, 0.3); g.add(strut);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.4, 0.09), darkWood);
+    strut.position.set(px, 2.82, 1.46); g.add(strut);
   });
   // powered counter screen (4.3): dark glass, green status line, on a stand
   const screenStand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.1),
@@ -1859,13 +2267,70 @@ function makeTerminal() {
   screenFace.translateZ(0.03); g.add(screenFace);
   const board = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.19),
     new THREE.MeshBasicMaterial({ map: priceBoardTexture() }));
-  board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08; g.add(board);
+  board.position.set(1.15, 1.62, 1.34); board.rotation.x = -0.08;
+  board.userData.flipText = true; g.add(board);
+  // string lights hanging under the awning's front edge
+  const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
+  const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
+  const wireMat = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
+  const a = new THREE.Vector3(-1.72, 2.24, 2.5), b = new THREE.Vector3(1.72, 2.24, 2.5);
+  const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.38;
+  const wire = (p, q) => {
+    const d = new THREE.Vector3().subVectors(q, p);
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, d.length(), 6), wireMat);
+    seg.position.copy(p).addScaledVector(d, 0.5);
+    seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    g.add(seg);
+  };
+  let prevP = null;
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const p = new THREE.Vector3()
+      .addScaledVector(a, (1 - t) * (1 - t))
+      .addScaledVector(mid, 2 * (1 - t) * t)
+      .addScaledVector(b, t * t);
+    if (prevP) wire(prevP, p);
+    if (i > 0 && i < 10) {
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+      bulb.position.set(p.x, p.y - 0.1, p.z); g.add(bulb);
+      wire(p, new THREE.Vector3(p.x, p.y - 0.04, p.z));
+    }
+    prevP = p;
+  }
   // every kiosk mesh receives shadows so the canopy shadow lands on the
   // counter, wooden top/shelves, back wall and side cheeks (4.3)
   g.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
   g.position.set(terminalPos.x, 0.03, terminalPos.z);
   scene.add(g);
-  addBoxCollider(terminalPos.x, terminalPos.z + 0.1, 1.85, 1.45); // stall + counter footprint
+  addBoxCollider(terminalPos.x, terminalPos.z, 1.95, 1.75); // both faces + counters
+  /* One shop, two faces: the finished kiosk is mirrored through z = 0, so
+     whichever face the player stands at shows the same roof, awning,
+     counter, sign, price board and lights. Materials are cloned once per
+     original and made double-sided, because the negative scale reverses
+     the face winding. */
+  const backFace = g.clone(true);
+  backFace.scale.z = -1;
+  const sideCache = new Map();
+  backFace.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    let m = sideCache.get(o.material.uuid);
+    if (!m) {
+      m = o.material.clone();
+      m.side = THREE.DoubleSide;
+      if (o.userData.flipText && m.map) {
+        // a mirrored face also mirrors its lettering, so flip the map back
+        m.map = m.map.clone();
+        m.map.wrapS = THREE.RepeatWrapping;
+        m.map.repeat.x = -1;
+        m.map.offset.x = 1;
+        m.map.needsUpdate = true;
+      }
+      sideCache.set(o.material.uuid, m);
+    }
+    o.material = m;
+  });
+  backFace.position.copy(g.position);
+  scene.add(backFace);
 }
 
 /* Central hub dressing (Issue #19): plaza pad, ground paths with arrows
@@ -1897,32 +2362,9 @@ function groundArrow(x, z, rotY, label) {
 function makeHub() {
   const g = new THREE.Group();
   hubFx.group = g;
-  // plaza pad under both buildings + centre path. B6 review: the pad
-  // and lot take little sky environment (envMapIntensity below the
-  // rig's 0.5) so their cast shadow stays warm grey instead of olive,
-  // while the material colour itself stays near-neutral so sunlit
-  // asphalt does not go brown-orange and merge with the sand.
-  const pad = new THREE.Mesh(new THREE.CircleGeometry(6.4, 36),
-    std({ color: 0x7f6f5c, roughness: 0.95, emissive: 0x16100a }));
-  pad.material.envMapIntensity = 0.22;
-  pad.rotation.x = -Math.PI / 2; pad.position.set(0, 0.07, 10);
-  pad.receiveShadow = true; g.add(pad);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(6.05, 6.4, 36),
-    new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
-  ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.08, 10); g.add(ring);
-  const pathMat = std({ color: 0x8a7a5c, roughness: 0.95 });
-  const pathS = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 4.6), pathMat);
-  pathS.rotation.x = -Math.PI / 2; pathS.position.set(0, 0.075, 14.6);
-  pathS.receiveShadow = true; g.add(pathS);
-  const pathN = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 7.6), pathMat);
-  pathN.rotation.x = -Math.PI / 2; pathN.position.set(0, 0.075, 5.4);
-  pathN.receiveShadow = true; g.add(pathN);
+  // Keep the asphalt parking lot underneath clean and uninterrupted (no
+  // overlapping brown disc, yellow ring, or floor arrow stickers).
   scene.add(g);
-  // ground arrows: spawn -> hub, hub -> sand, and side cues to each front
-  groundArrow(0, 13.2, 0, 'HUB');
-  groundArrow(0, 6.4, 0, 'DIG');
-  groundArrow(1.9, 12.6, -Math.PI / 3.2, 'SELL');
-  groundArrow(-1.9, 12.6, Math.PI / 3.2, 'SHOP');
   // gantry sign over the centre path (south entrance)
   const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
   [-1.7, 1.7].forEach(px => {
@@ -1938,16 +2380,23 @@ function makeHub() {
   const hsB = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.0), hubSignMat);
   hsB.position.set(0, 3.75, 12.77); hsB.rotation.y = Math.PI; scene.add(hsB);
   // warm lamps flanking the plaza (emissive heads only — no dynamic lights, ART-DIRECTION 4.5/§7)
-  [[-6.1, 13.4], [6.1, 13.4]].forEach(([lx, lz]) => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8),
-      std({ color: 0x374151, roughness: 0.6, metalness: 0.5 }));
-    pole.position.set(lx, 1.8, lz); pole.castShadow = true; scene.add(pole);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10),
-      std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.6, roughness: 0.4 }));
-    head.position.set(lx, 3.75, lz); scene.add(head);
+  [[-6.4, 7.4], [6.4, 7.4]].forEach(([lx, lz]) => {
+    const poleMat = std({ color: 0x374151, roughness: 0.55, metalness: 0.55 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.36, 10), poleMat);
+    base.position.set(lx, 0.18, lz); base.castShadow = true; scene.add(base);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.1, 3.55, 10), poleMat);
+    pole.position.set(lx, 1.82, lz); pole.castShadow = true; scene.add(pole);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.12, 10), poleMat);
+    collar.position.set(lx, 3.45, lz); scene.add(collar);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 10),
+      std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.6, roughness: 0.35 }));
+    head.position.set(lx, 3.74, lz); scene.add(head);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.14, 12), poleMat);
+    cap.position.set(lx, 3.96, lz); scene.add(cap);
     colliders.push({ x: lx, z: lz, r: 0.3 });
   });
   makeHubDetails(); // Phase 2 hub dressing on hubFx.group (below)
+  g.position.x = HUB_DX; // lot centre (0 now: the lot is inside the yard)
 }
 
 /* Hub detail dressing (Phase 2, هيرو): crates/barrels flanking both
@@ -1959,10 +2408,11 @@ function makeHub() {
    walk-over dressing does not. Pure dressing — no gameplay state. */
 function makeHubDetails() {
   const g = hubFx.group; if (!g) return;
-  const wood = std({ color: 0x8a5f36, roughness: 0.85 });
-  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
-  const dark = std({ color: 0x1f2937, roughness: 0.7, metalness: 0.3 });
-  const grey = std({ color: 0x6b7280, roughness: 0.55, metalness: 0.55 });
+  const pt = propTextures();
+  const wood = std({ color: 0xd9a870, map: pt.crateWood, roughness: 0.85 });
+  const darkWood = std({ color: 0x734924, map: pt.crateWood, roughness: 0.9 });
+  const dark = std({ color: 0x1f2937, roughness: 0.6, metalness: 0.4 });
+  const grey = std({ color: 0x6b7280, roughness: 0.5, metalness: 0.6 });
   // thin cylinder between two points (awning struts, string-light wire)
   const strut = (a, b, r, mat) => {
     const dir = new THREE.Vector3().subVectors(b, a);
@@ -1971,21 +2421,27 @@ function makeHubDetails() {
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     g.add(m);
   };
-  // stacked shipping crates with slat trim, one per building flank
+  // stacked wooden shipping crates with plank texture, cross-braces & corner trim
   const crateStack = (x, z, rotY) => {
     const stack = new THREE.Group();
     const crate = (s, y, ry) => {
       const c = new THREE.Group();
       const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), wood);
-      box.castShadow = true; c.add(box);
-      [-0.32, 0, 0.32].forEach(f => {
+      box.castShadow = true; box.receiveShadow = true; c.add(box);
+      [-0.34, 0, 0.34].forEach(f => {
         [1, -1].forEach(side => {
-          const slat = new THREE.Mesh(new THREE.BoxGeometry(s + 0.04, s * 0.13, 0.04), darkWood);
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(s + 0.03, s * 0.11, 0.035), darkWood);
           slat.position.set(0, f * s, side * (s / 2 + 0.01)); c.add(slat);
         });
       });
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(s + 0.06, 0.07, s + 0.06), darkWood);
-      lid.position.y = s / 2 + 0.02; c.add(lid);
+      [1, -1].forEach(side => {
+        const diag = new THREE.Mesh(new THREE.BoxGeometry(s * 1.12, s * 0.09, 0.03), darkWood);
+        diag.position.set(0, 0, side * (s / 2 + 0.012));
+        diag.rotation.z = side * 0.76;
+        c.add(diag);
+      });
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(s + 0.05, 0.06, s + 0.05), darkWood);
+      lid.position.y = s / 2 + 0.02; lid.castShadow = true; c.add(lid);
       c.position.y = y; c.rotation.y = ry;
       stack.add(c);
     };
@@ -1997,18 +2453,21 @@ function makeHubDetails() {
   };
   crateStack(5.85, 10.7, -0.15);  // hopper east flank
   crateStack(-5.85, 10.7, 0.2);   // kiosk west flank
-  // oil drums with rim bands at the back corners
+  // weathered steel oil drums with rolled ribs, rim rings & top bung cap
   const barrel = (x, z, color) => {
     const b = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.95, 14),
-      std({ color, roughness: 0.5, metalness: 0.45 }));
-    body.position.y = 0.48; body.castShadow = true; b.add(body);
-    [0.22, 0.74].forEach(y => {
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.07, 14), dark);
-      rim.position.y = y; b.add(rim);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.95, 18),
+      std({ color, map: pt.drumMetal, roughness: 0.45, metalness: 0.48 }));
+    body.position.y = 0.48; body.castShadow = true; body.receiveShadow = true; b.add(body);
+    [0.04, 0.30, 0.64, 0.92].forEach(y => {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.342, 0.022, 6, 20), dark);
+      rib.rotation.x = Math.PI / 2;
+      rib.position.y = y; b.add(rib);
     });
-    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.04, 14), grey);
-    lid.position.y = 0.97; b.add(lid);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.03, 18), grey);
+    lid.position.y = 0.96; b.add(lid);
+    const bung = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 10), dark);
+    bung.position.set(0.14, 0.985, 0.08); b.add(bung);
     b.position.set(x, 0.03, z);
     g.add(b);
     colliders.push({ x, z, r: 0.42 });
@@ -2043,28 +2502,40 @@ function makeHubDetails() {
     colliders.push({ x, z, r: 0.34 });
   };
   aFrame(2.55, 12.55, -0.35, 'SELL', '#111827', '#facc15');
-  aFrame(-2.55, 12.55, 0.35, 'SHOP', '#ffffff', '#1e6fd9');
-  // potted cacti flanking the gantry entrance
+  /* The SHOP sign stood out on the plaza asphalt by the cactus, a long way
+     from the shop. It now stands beside the crate stack on the display
+     table's north run, where it marks the walk to the stall, clear of the
+     walkway and of the table itself. */
+  aFrame(-11.6, 9.0, -0.55, 'SHOP', '#ffffff', '#1e6fd9');
+  // potted ribbed saguaro cacti with terracotta texture, soil & flower bud
   const cactus = (x, z) => {
     const c = new THREE.Group();
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.48, 12),
-      std({ color: 0xa85b2a, roughness: 0.9 }));
-    pot.position.y = 0.24; pot.castShadow = true; c.add(pot);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.09, 12),
-      std({ color: 0x8f4a20, roughness: 0.9 }));
-    rim.position.y = 0.48; c.add(rim);
-    const green = std({ color: 0x2f7d3a, roughness: 0.85 });
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.95, 10), green);
+    const potMat = std({ color: 0xffffff, map: pt.terracotta, roughness: 0.88 });
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.24, 0.48, 16), potMat);
+    pot.position.y = 0.24; pot.castShadow = true; pot.receiveShadow = true; c.add(pot);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.35, 0.09, 16),
+      std({ color: 0xe6d4c2, map: pt.terracotta, roughness: 0.9 }));
+    rim.position.y = 0.48; rim.castShadow = true; c.add(rim);
+    const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.02, 14),
+      std({ color: 0x5c3e26, roughness: 0.98 }));
+    soil.position.y = 0.47; c.add(soil);
+    const green = std({ color: 0xffffff, map: pt.cactusSkin, roughness: 0.82 });
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.19, 0.95, 14), green);
     trunk.position.y = 0.98; trunk.castShadow = true; c.add(trunk);
-    const top = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), green);
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 10), green);
     top.position.y = 1.45; c.add(top);
+    const flower = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.09, 7),
+      std({ color: 0xf43f5e, roughness: 0.7 }));
+    flower.position.y = 1.63; flower.rotation.x = Math.PI; c.add(flower);
     [[1, 1.05], [-1, 0.85]].forEach(([s, y]) => {
-      const out = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 8), green);
-      out.rotation.z = Math.PI / 2; out.position.set(s * 0.28, y, 0); c.add(out);
-      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.42, 8), green);
-      up.position.set(s * 0.44, y + 0.2, 0); up.castShadow = true; c.add(up);
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), green);
-      tip.position.set(s * 0.44, y + 0.41, 0); c.add(tip);
+      const out = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.095, 0.32, 12), green);
+      out.rotation.z = Math.PI / 2; out.position.set(s * 0.27, y, 0); out.castShadow = true; c.add(out);
+      const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), green);
+      elbow.position.set(s * 0.43, y, 0); c.add(elbow);
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.42, 12), green);
+      up.position.set(s * 0.43, y + 0.21, 0); up.castShadow = true; c.add(up);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), green);
+      tip.position.set(s * 0.43, y + 0.42, 0); c.add(tip);
     });
     c.position.set(x, 0.03, z);
     g.add(c);
@@ -2072,9 +2543,11 @@ function makeHubDetails() {
   };
   cactus(2.5, 13.6); cactus(-2.5, 13.6);
   // spare bags by the kiosk counter; a shovel leaning on the hopper crates
-  const bagA = miniBag(1.25); bagA.position.set(-5.0, 0.03, 11.85); g.add(bagA);
-  const bagB = miniBag(1.0); bagB.position.set(-4.35, 0.03, 11.95); bagB.rotation.y = 0.6; g.add(bagB);
-  colliders.push({ x: -4.7, z: 11.85, r: 0.45 });
+  // spare bags kept left of the shop, clear of the stall mouth so the tool
+  // display reads from the walkway on both faces
+  const bagA = miniBag(1.25); bagA.position.set(-13.5, 0.03, 12.4); g.add(bagA);
+  const bagB = miniBag(1.0); bagB.position.set(-13.4, 0.03, 13.5); bagB.rotation.y = 0.6; g.add(bagB);
+  colliders.push({ x: -11.7, z: 9.9, r: 0.45 });
   const lean = miniTool('shovel'); lean.scale.setScalar(1.35);
   lean.position.set(5.45, 0.03, 11.3); lean.rotation.z = -0.32; lean.rotation.y = -0.4;
   g.add(lean);
@@ -2084,10 +2557,18 @@ function makeHubDetails() {
     const spill = new THREE.Mesh(new THREE.ConeGeometry(r, r * 0.38, 14), spillMat);
     spill.position.set(x, 0.07 + r * 0.19, z); spill.receiveShadow = true; g.add(spill);
   });
-  // string lights: gantry beam -> each roof, sagging wire + warm bulbs
-  const bulbMat = std({ color: 0xfff2cc, emissive: 0xffc766, emissiveIntensity: 1.8, roughness: 0.4 });
-  const bulbGeo = new THREE.SphereGeometry(0.07, 8, 6);
-  const stringLights = (a, b) => {
+  // string lights: gantry beam -> each roof, sagging wire + socketed warm bulbs
+  const bulbMat = std({ color: 0xfff6d6, emissive: 0xffc766, emissiveIntensity: 1.9, roughness: 0.3 });
+  const socketMat = std({ color: 0x2b3038, roughness: 0.55, metalness: 0.5 });
+  const brassMat = std({ color: 0xb48a3e, roughness: 0.4, metalness: 0.7 });
+  const bulbGeo = new THREE.SphereGeometry(0.068, 10, 8);
+  const sockGeo = new THREE.CylinderGeometry(0.032, 0.044, 0.055, 8);
+  const capRingGeo = new THREE.TorusGeometry(0.042, 0.010, 6, 12);
+  // skipBulbs: the string from the gantry's east anchor to the shop roof
+  // corner crosses the SAND HUB sign, and its first two bulbs land right
+  // over the lettering; those two bulbs (and their drop wires) are
+  // omitted, the sagging wire itself stays.
+  const stringLights = (a, b, skipBulbs) => {
     const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= 0.55;
     let prev = null;
     for (let i = 0; i <= 10; i++) {
@@ -2097,22 +2578,54 @@ function makeHubDetails() {
         .addScaledVector(mid, 2 * (1 - t) * t)
         .addScaledVector(b, t * t);
       if (prev) strut(prev, p, 0.015, dark);
-      if (i > 0 && i < 10) {
+      if (i > 0 && i < 10 && i > (skipBulbs || 0)) {
+        const sock = new THREE.Mesh(sockGeo, socketMat);
+        sock.position.set(p.x, p.y - 0.055, p.z); g.add(sock);
+        const collar = new THREE.Mesh(capRingGeo, brassMat);
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(p.x, p.y - 0.082, p.z); g.add(collar);
         const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-        bulb.position.set(p.x, p.y - 0.1, p.z); g.add(bulb);
-        strut(p, new THREE.Vector3(p.x, p.y - 0.04, p.z), 0.012, dark);
+        bulb.scale.set(0.95, 1.18, 0.95);
+        bulb.position.set(p.x, p.y - 0.135, p.z); g.add(bulb);
+        strut(p, new THREE.Vector3(p.x, p.y - 0.035, p.z), 0.012, dark);
       }
       prev = p;
     }
   };
+  const roofEdgeE = new THREE.Vector3(terminalPos.x + 2.0, 2.74, terminalPos.z);
+  const roofEdgeN = new THREE.Vector3(terminalPos.x, 2.74, terminalPos.z - 1.6);
+  const anchorPost = (x, y, z) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.28, 0.10), dark);
+    post.position.set(x, y - 0.14, z); g.add(post);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.014, 6, 12), brassMat);
+    ring.position.set(x, y, z); g.add(ring);
+  };
+  anchorPost(1.7, 4.3, 12.9); anchorPost(-1.7, 4.3, 12.9);
+  anchorPost(roofEdgeE.x, 2.74, roofEdgeE.z);
+  anchorPost(roofEdgeN.x, 2.74, roofEdgeN.z);
   stringLights(new THREE.Vector3(1.7, 4.3, 12.9), new THREE.Vector3(4.85, 3.68, 11.25));  // gantry -> hopper rim
-  stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), new THREE.Vector3(-5.3, 3.32, 11.15)); // gantry -> kiosk post
+  stringLights(new THREE.Vector3(-1.7, 4.3, 12.9), roofEdgeE);                            // gantry -> shop roof edge
+  stringLights(new THREE.Vector3(1.7, 4.3, 12.9), roofEdgeN, 2);                          // gantry -> shop roof corner
 }
 
 /* Per-frame hub readouts: scale text (redrawn on change only), status lamp
    colour, tank fill level (cycles every 500 kg sold, derived from the
    persisted totalRemoved so no save-schema change is needed). */
 function updateHub() {
+  if (skyDomeMat && typeof stormState !== 'undefined') {
+    skyDomeMat.uniforms.uStormMix.value = stormState.cur.mix;
+    skyDomeMat.uniforms.uStorm.value.copy(stormState.dustColor);
+  }
+  if (backdropUniforms && typeof stormState !== 'undefined') {
+    backdropUniforms.uStormMix.value = stormState.cur.mix;
+    backdropUniforms.uStormColor.value.copy(stormState.dustColor);
+    backdropUniforms.uFogNear.value = stormState.cur.near;
+    backdropUniforms.uFogFar.value = stormState.cur.far;
+  }
+  if (backdropDustTex && typeof stormState !== 'undefined') {
+    backdropDustTex.offset.x = (performance.now() * 0.0000038) % 1;
+    if (backdropDustMat) backdropDustMat.opacity = 0.96 * (1 - stormState.cur.mix * 0.75);
+  }
   /* Storm visuals ride this existing per-frame hook (core.js is Dave's);
      they read Dave's stormState absolutely, so a menu pause catches up
      on the next frame instead of drifting. */
@@ -2132,11 +2645,13 @@ function updateHub() {
     hubState.lampMat.emissive.set(on ? 0xf59e0b : 0x374151);
     hubState.lampMat.emissiveIntensity = on ? 1.2 : 0.05;
   }
-  if (hubState.tankFill) {
+  if (hubState.tankFills) {
     const frac = ((state.totalRemoved % 500) / 500);
     const h = Math.max(0.02, frac);
-    hubState.tankFill.scale.y = h;
-    hubState.tankFill.position.y = 0.68 + (h - 1) * 0.67;
+    for (const f of hubState.tankFills) {
+      f.scale.y = h;
+      f.position.y = 0.68 + (h - 1) * 0.67;
+    }
   }
 }
 
@@ -2147,7 +2662,7 @@ function makeGate() {
   [-GATE.half, GATE.half].forEach(px => {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.6, 0.6), postMat);
     post.position.set(px, 1.8, 0); post.castShadow = true; g.add(post);
-    addBoxCollider(GATE.x + px, GATE.z, 0.35, 0.35);
+    addBoxCollider(GATE.x + px, GATE.z, 0.35, 0.35, false, 'wall');
   });
   const beam = new THREE.Mesh(new THREE.BoxGeometry(GATE.half * 2 + 1.2, 0.7, 0.7),
     std({ color: 0x6b4423, roughness: 0.8 }));
@@ -2190,45 +2705,97 @@ function makeGate() {
    rectangular collider per panel, plus the lot fence. The north run sits on
    the gate line and leaves the gate span open — the only way out, and only
    once the stage gate opens. Geometries/materials are shared by all panels. */
-let fencePanelGeo = null, fencePostGeo = null, fenceMats = null;
-let fencePostMat = null, fencePlinthMat = null, fencePanelCount = 0;
-const fencePostKeys = new Set();
-// Panels/posts are collected as transforms while the runs are laid out,
-// then merged into one mesh per panel colour plus one post mesh (PR #64
-// perf fix): 105 panel meshes + 107 post meshes became 5 draw calls.
-// All five cast shadows, so the fence shadow costs at most 5 extra
-// shadow-pass draw calls. Colliders stay per panel.
-const fencePanelTransforms = [[], [], [], []];
-const fencePostPositions = [];
-// ART-DIRECTION 4.2 colour cycle: rust, teal, silver repeating, with a
-// mustard accent every seventh panel. The counter threads through every
-// run, so the cycle never restarts at a corner and no two neighbouring
-// panels share a colour.
-const FENCE_COLOUR_ORDER = [0, 1, 2, 0, 1, 2, 3];
+/* Container wall (Ahmed's reference photo): the yard is enclosed by one
+   continuous wall of shipping-container panels. Panels abut edge to edge
+   with only a thin seam between them, every panel is the same height so the
+   top line runs unbroken around the corners, the corrugation and the door
+   hardware are drawn into the panel texture, and the container colours
+   (red / blue / teal / grey / orange) cycle so no two neighbours match.
+   The wall stands on the yard line (YARD_WALL, js/core.js) with the gate
+   span left open on the north run. */
+const WALL_H = 2.6;      // one 20-ft container: every panel the same height
+const WALL_T = 0.24;     // panel thickness
+const WALL_BURY = 0.6;   // foot buried under the sand, so no gap on any slope
+let wallPanelGeo = null, wallMats = null, wallTrimMat = null;
+let fencePanelCount = 0;
+// Panels are collected as transforms while the runs are laid out, then
+// merged into one mesh per colour plus one trim mesh and one door mesh
+// (PR #64 perf fix, kept): the whole wall is a handful of draw calls.
+const wallPanelTransforms = [[], [], [], [], []];
+const wallDoorTransforms = [];
+const wallRunTrims = [];      // continuous cap + kick plate, one pair per run
+const fencePostPositions = []; // corner posts only
+/* Container paint, base and shaded rib (from Ahmed's reference photo). */
+const WALL_COLOURS = [
+  ['#bf3b2c', '#93291d'],  // container red
+  ['#35618c', '#26486b'],  // container blue
+  ['#1f6f74', '#155055'],  // teal
+  ['#9ba4a9', '#7b8489'],  // weathered grey
+  ['#bf6a2b', '#8f4b1c']   // container orange
+];
+// The cycle runs through every run and every corner, so two neighbouring
+// panels never share a colour and the pattern does not restart at a corner.
+const WALL_COLOUR_ORDER = [0, 2, 1, 4, 3, 0, 3, 1, 4, 2];
+/* Panel texture: vertical container corrugation (8 ribs per metre, lit edge
+   and shaded face), a thin dark seam down both edges so neighbouring panels
+   read as separate boxes, and on door panels the two leaves with their
+   locking bars, hinges and the horizontal door header. */
+function containerTexture(a, b, door) {
+  return canvasTexture(256, (g, s) => {
+    g.fillStyle = a; g.fillRect(0, 0, s, s);
+    const ribs = 8, w = s / ribs;
+    for (let i = 0; i < ribs; i++) {
+      const x = i * w;
+      g.fillStyle = b; g.fillRect(x + w * 0.5, 0, w * 0.5, s);
+      g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(x, 0, 2, s);
+      g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(x + w * 0.5 - 2, 0, 2, s);
+    }
+    if (door) {
+      // two leaves: centre split, 4 locking bars per leaf, hinge plates
+      g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(s / 2 - 2, 0, 4, s);
+      const bar = (x) => {
+        g.fillStyle = 'rgba(0,0,0,.42)'; g.fillRect(x - 4, 0, 8, s);
+        g.fillStyle = 'rgba(255,255,255,.30)'; g.fillRect(x - 2, 0, 3, s);
+      };
+      [0.09, 0.2, 0.8, 0.91].forEach(f => bar(s * f));
+      g.fillStyle = 'rgba(0,0,0,.30)';
+      g.fillRect(0, s * 0.06, s, 3); g.fillRect(0, s * 0.94, s, 3);
+      g.fillStyle = 'rgba(255,255,255,.10)';
+      g.fillRect(0, s * 0.06 + 3, s, 2); g.fillRect(0, s * 0.94 + 3, s, 2);
+      [0.22, 0.44, 0.66, 0.88].forEach(f => {
+        g.fillStyle = 'rgba(0,0,0,.35)';
+        g.fillRect(s * 0.03, s * f, 10, 6);
+        g.fillRect(s * 0.97 - 10, s * f, 10, 6);
+      });
+    }
+    // seam: a thin dark line at both panel edges, nothing else
+    g.fillStyle = 'rgba(0,0,0,.55)';
+    g.fillRect(0, 0, 3, s); g.fillRect(s - 3, 0, 3, s);
+  }, 1);
+}
 function ensureFenceAssets() {
-  if (fencePanelGeo) return;
-  fencePanelGeo = new THREE.BoxGeometry(3.0, 2.4, 0.12);
-  fencePostGeo = new THREE.BoxGeometry(0.14, 2.55, 0.14);
-  fenceMats = [['#c0561f', '#9c4415'], ['#2a7d8c', '#1f5f6b'],
-               ['#aeb6bd', '#8d959d'], ['#d9a227', '#b4831c']]
-    .map(pair => std({ color: 0xe1eaf5, map: fenceTexture(pair[0], pair[1]), roughness: 0.8 }));
-  fencePostMat = std({ color: 0x2a3850, roughness: 0.7 });
-  fencePlinthMat = std({ color: 0x6b7280, roughness: 0.95 });
+  if (wallPanelGeo) return;
+  wallPanelGeo = new THREE.BoxGeometry(1, WALL_H + WALL_BURY, WALL_T);
+  wallMats = WALL_COLOURS.map(pair => std({
+    color: 0xffffff, map: containerTexture(pair[0], pair[1], false),
+    roughness: 0.72, emissive: new THREE.Color(pair[0]), emissiveIntensity: 0.10
+  }));
+  wallMats.door = WALL_COLOURS.map(pair => std({
+    color: 0xffffff, map: containerTexture(pair[0], pair[1], true),
+    roughness: 0.72, emissive: new THREE.Color(pair[0]), emissiveIntensity: 0.10
+  }));
+  wallTrimMat = std({ color: 0x39424b, roughness: 0.75 }); // cap + kick plate
 }
-function addFencePost(x, z) {
-  const key = Math.round(x * 20) + ',' + Math.round(z * 20);
-  if (fencePostKeys.has(key)) return; // one post per joint, corners included
-  fencePostKeys.add(key);
-  fencePostPositions.push([x, z]);
-}
-function fencePanel(x, z, rotY, len, ci) {
+function wallPanel(x, z, rotY, len, ci, door) {
   ensureFenceAssets();
-  const colour = FENCE_COLOUR_ORDER[ci % FENCE_COLOUR_ORDER.length];
-  fencePanelTransforms[colour].push({ x, z, rotY, len });
-  addFencePost(x + (rotY === 0 ? len / 2 : 0), z + (rotY === 0 ? 0 : len / 2));
-  // one rectangular collider per panel, exactly the panel footprint
-  if (rotY === 0) addBoxCollider(x, z, len / 2, 0.06);
-  else addBoxCollider(x, z, 0.06, len / 2);
+  const colour = WALL_COLOUR_ORDER[ci % WALL_COLOUR_ORDER.length];
+  wallPanelTransforms[colour].push({ x, z, rotY, len, door });
+  // One rectangular collider per panel, exactly the panel footprint.
+  // Tagged 'wall' so digging can clear the sand strip against its inner
+  // face (SandField.canDig still forbids every cell beyond the wall line),
+  // while buildings/decor keep blocking the bowl underneath them.
+  if (rotY === 0) addBoxCollider(x, z, len / 2, WALL_T / 2, false, 'wall');
+  else addBoxCollider(x, z, WALL_T / 2, len / 2, false, 'wall');
   fencePanelCount++;
 }
 /* Merge already-transformed indexed geometries (position/normal/uv,
@@ -2237,19 +2804,30 @@ function fencePanel(x, z, rotY, len, ci) {
    stays small. */
 function mergeGeometries(geos) {
   let vTotal = 0, iTotal = 0;
-  for (const g of geos) { vTotal += g.attributes.position.count; iTotal += g.index.count; }
+  for (const g of geos) {
+    const vc = g.attributes.position.count;
+    vTotal += vc;
+    iTotal += g.index ? g.index.count : vc;
+  }
   const pos = new Float32Array(vTotal * 3), nor = new Float32Array(vTotal * 3);
   const uv = new Float32Array(vTotal * 2), idx = new Uint32Array(iTotal);
   const palm = geos[0].attributes.aPalm ? new Float32Array(vTotal * 4) : null;
   let vOff = 0, iOff = 0;
   for (const g of geos) {
+    const vc = g.attributes.position.count;
     pos.set(g.attributes.position.array, vOff * 3);
     nor.set(g.attributes.normal.array, vOff * 3);
-    uv.set(g.attributes.uv.array, vOff * 2);
+    if (g.attributes.uv) uv.set(g.attributes.uv.array, vOff * 2);
     if (palm) palm.set(g.attributes.aPalm.array, vOff * 4);
-    const gi = g.index.array;
-    for (let i = 0; i < gi.length; i++) idx[iOff + i] = gi[i] + vOff;
-    vOff += g.attributes.position.count; iOff += gi.length;
+    if (g.index) {
+      const gi = g.index.array;
+      for (let i = 0; i < gi.length; i++) idx[iOff + i] = gi[i] + vOff;
+      iOff += gi.length;
+    } else {
+      for (let i = 0; i < vc; i++) idx[iOff + i] = vOff + i;
+      iOff += vc;
+    }
+    vOff += vc;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -2259,86 +2837,95 @@ function mergeGeometries(geos) {
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   return out;
 }
-/* Build the merged fence meshes from the collected transforms: one
-   mesh per panel colour, one for all posts. Same geometry, materials
-   and placement as the per-panel meshes they replace. castShadow on:
-   five merged meshes add at most five shadow-pass draw calls (the
-   pre-merge fence redrew every panel), panels still receive. */
+/* Build the merged wall: one mesh per panel colour (plain and door
+   faces), one trim mesh for every run's cap and kick plate, one mesh for
+   the corner posts. */
 function buildMergedFence() {
   ensureFenceAssets();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
   const e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  fencePanelTransforms.forEach((list, colour) => {
+  const addMerged = (list, mats, key) => {
     if (!list.length) return;
     const geos = list.map(t => {
       q.setFromEuler(e.set(0, t.rotY, 0));
-      m4.compose(v.set(t.x, 1.2, t.z), q, sc.set(t.len / 3.0, 1, 1));
-      return fencePanelGeo.clone().applyMatrix4(m4);
+      m4.compose(v.set(t.x, (WALL_H - WALL_BURY) / 2, t.z), q, sc.set(t.len, 1, 1));
+      return wallPanelGeo.clone().applyMatrix4(m4);
     });
-    const mesh = new THREE.Mesh(mergeGeometries(geos), fenceMats[colour]);
+    const mesh = new THREE.Mesh(mergeGeometries(geos), mats);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
+  };
+  wallPanelTransforms.forEach((list, colour) => {
+    addMerged(list.filter(t => !t.door), wallMats[colour]);
+    addMerged(list.filter(t => t.door), wallMats.door[colour]);
   });
+  // one unbroken top line and one kick plate per run
+  const trims = [];
+  for (const r of wallRunTrims) {
+    const cap = new THREE.BoxGeometry(r.len + WALL_T, 0.14, WALL_T + 0.06);
+    q.setFromEuler(e.set(0, r.rotY, 0));
+    m4.compose(v.set((r.x0 + r.x1) / 2, WALL_H + 0.07, (r.z0 + r.z1) / 2), q, sc.set(1, 1, 1));
+    trims.push(cap.applyMatrix4(m4));
+    const kick = new THREE.BoxGeometry(r.len + WALL_T, 0.34, WALL_T + 0.04);
+    m4.compose(v.set((r.x0 + r.x1) / 2, 0.17, (r.z0 + r.z1) / 2), q, sc.set(1, 1, 1));
+    trims.push(kick.applyMatrix4(m4));
+  }
+  if (trims.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(trims), wallTrimMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
   if (fencePostPositions.length) {
+    const geo = new THREE.BoxGeometry(0.34, WALL_H + 0.2, 0.34);
     const geos = fencePostPositions.map(([x, z]) =>
-      fencePostGeo.clone().applyMatrix4(m4.makeTranslation(x, 1.27, z)));
-    const posts = new THREE.Mesh(mergeGeometries(geos), fencePostMat);
+      geo.clone().applyMatrix4(m4.makeTranslation(x, (WALL_H + 0.2) / 2 - 0.05, z)));
+    const posts = new THREE.Mesh(mergeGeometries(geos), wallTrimMat);
     posts.castShadow = true;
+    posts.receiveShadow = true;
     scene.add(posts);
   }
 }
-/* Axis-aligned run of panels from (x0, z0) to (x1, z1), split into equal
-   panels of at most 3 m so there are no gaps. A dark cap rail and a
-   concrete plinth run the full length so panels never float above
-   uneven sand. Returns the next colour index. */
+/* One axis-aligned run of container panels from (x0, z0) to (x1, z1).
+   Panels are equal length and abut exactly, so the run reads as one wall
+   with thin seams; a continuous cap rail and kick plate run its whole
+   length, so the top line never steps. Returns the next colour index. */
 function fenceRun(x0, z0, x1, z1, ci) {
   ensureFenceAssets();
   const dx = x1 - x0, dz = z1 - z0;
   const len = Math.hypot(dx, dz);
-  const n = Math.max(1, Math.ceil(len / 3.0));
+  const n = Math.max(1, Math.round(len / 3.0));
   const panelLen = len / n;
   const rotY = Math.abs(dx) >= Math.abs(dz) ? 0 : Math.PI / 2;
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.16), fencePostMat);
-  cap.position.set((x0 + x1) / 2, 2.44, (z0 + z1) / 2);
-  cap.rotation.y = rotY;
-  cap.castShadow = true;
-  scene.add(cap);
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.2), fencePlinthMat);
-  plinth.position.set((x0 + x1) / 2, 0.11, (z0 + z1) / 2);
-  plinth.rotation.y = rotY;
-  plinth.receiveShadow = true;
-  scene.add(plinth);
-  addFencePost(x0, z0);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
-    fencePanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++);
+    wallPanel(x0 + dx * t, z0 + dz * t, rotY, panelLen, ci++, (ci % 4) === 0);
   }
+  wallRunTrims.push({ x0, z0, x1, z1, rotY, len });
   return ci;
 }
 function makeFences() {
-  const bx = WORLD_BOUND_X, bz = WORLD_BOUND_Z;
+  const W = YARD_WALL.x, ZN = YARD_WALL.zNorth, ZS = YARD_WALL.zSouth;
   let ci = 0;
-  // arena perimeter: north run on the gate line, gate span left open
-  ci = fenceRun(-bx, GATE.z, GATE.x - GATE.half, GATE.z, ci);
-  ci = fenceRun(GATE.x + GATE.half, GATE.z, bx, GATE.z, ci);
-  ci = fenceRun(-bx, GATE.z, -bx, bz, ci);   // west
-  ci = fenceRun(bx, GATE.z, bx, bz, ci);     // east
-  ci = fenceRun(-bx, bz, bx, bz, ci);        // south
-  // lot fence (hub yard): south + sides, open to the sand at the north end
-  ci = fenceRun(LOT.x0 - 0.6, LOT.z1 + 0.6, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
-  ci = fenceRun(LOT.x0 - 0.6, LOT.z0, LOT.x0 - 0.6, LOT.z1 + 0.6, ci);
-  ci = fenceRun(LOT.x1 + 0.6, LOT.z0, LOT.x1 + 0.6, LOT.z1 + 0.6, ci);
-  // one flat advertising board on the south lot fence, facing into the
-  // yard; the fence collider behind it already blocks the player
-  const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), fencePostMat);
-  board.position.set(10.5, 1.55, LOT.z1 + 0.49);
+  // north run on the gate line, the 9 m gate span left open
+  ci = fenceRun(-W, ZN, GATE.x - GATE.half, ZN, ci);
+  ci = fenceRun(GATE.x + GATE.half, ZN, W, ZN, ci);
+  ci = fenceRun(-W, ZN, -W, ZS, ci);   // west
+  ci = fenceRun(W, ZN, W, ZS, ci);     // east
+  ci = fenceRun(-W, ZS, W, ZS, ci);    // south, closes the box behind the lot
+  // corner posts close the four joints, so no gap shows through a corner
+  for (const [x, z] of [[-W, ZN], [W, ZN], [-W, ZS], [W, ZS]]) fencePostPositions.push([x, z]);
+  // the advertising board hangs on the inside face of the north wall, west
+  // of the gate, where it reads from the yard and from the lot
+  const boardX = -10.5, boardZ = ZN + WALL_T / 2 + 0.02;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.2, 0.08), wallTrimMat);
+  board.position.set(boardX, 1.75, boardZ + 0.04);
   board.castShadow = true;
   scene.add(board);
   const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.15),
     std({ map: hoardingTexture(), roughness: 0.85 }));
-  boardFace.position.set(10.5, 1.55, LOT.z1 + 0.44);
-  boardFace.rotation.y = Math.PI;
+  boardFace.position.set(boardX, 1.75, boardZ + 0.09);
   scene.add(boardFace);
   buildMergedFence();
 }
@@ -2371,14 +2958,23 @@ function resolveBoxColliders() {
 }
 function makeLamp(x, z) {
   const g = new THREE.Group();
-  const poleMat = std({ color: 0x374151, roughness: 0.6, metalness: 0.5 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 5.2, 8), poleMat);
-  pole.position.y = 2.6; pole.castShadow = true; g.add(pole);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.09, 0.09), poleMat);
-  arm.position.set(0.5, 5.1, 0); g.add(arm);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3),
-    std({ color: 0x1f2937, roughness: 0.5, emissive: 0xffe9a8, emissiveIntensity: 0.9 }));
-  head.position.set(1.0, 5.05, 0); g.add(head);
+  const poleMat = std({ color: 0x374151, roughness: 0.55, metalness: 0.55 });
+  const trimMat = std({ color: 0x1f2937, roughness: 0.5, metalness: 0.6 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.25, 0.42, 10), trimMat);
+  base.position.y = 0.21; base.castShadow = true; g.add(base);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.125, 5.15, 10), poleMat);
+  pole.position.y = 2.65; pole.castShadow = true; g.add(pole);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.14, 10), trimMat);
+  collar.position.y = 2.6; g.add(collar);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.09, 0.09), poleMat);
+  arm.position.set(0.52, 5.12, 0); arm.castShadow = true; g.add(arm);
+  const brace = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.06, 0.06), trimMat);
+  brace.position.set(0.32, 4.88, 0); brace.rotation.z = 0.65; g.add(brace);
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.13, 0.34), trimMat);
+  hood.position.set(1.02, 5.10, 0); hood.castShadow = true; g.add(hood);
+  const lens = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.06, 0.24),
+    std({ color: 0xfff6d6, emissive: 0xffe29a, emissiveIntensity: 1.2, roughness: 0.3 }));
+  lens.position.set(1.02, 5.02, 0); g.add(lens);
   g.position.set(x, 0, z);
   (decorGroup || scene).add(g);
   colliders.push({ x, z, r: 0.3, decor: true });
@@ -2518,8 +3114,11 @@ function ensurePhase3Treasures(stage) {
   let added = 0;
   for (const t of extra) {
     if (stage.treasures.some(e => e.id === t.id)) continue;
-    const zone = zoneAt(t.x, t.z, stage);
+    // authored for the old 66 x 60 yard: fit it inside the walled sand
+    const fx = yardFitX(t.x), fz = yardFitZ(t.z);
+    const zone = zoneAt(fx, fz, stage);
     stage.treasures.push(Object.assign({}, t, {
+      x: fx, z: fz,
       zoneId: zone ? zone.id : null,
       sandType: zone ? zone.sandType : null
     }));
@@ -2533,28 +3132,48 @@ function ensurePhase3Treasures(stage) {
    colliders are for buildings/fences). Rebuilt with decorGroup per stage. */
 function makeZoneFlag(x, z, color) {
   const g = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 6),
-    std({ color: 0x6b4423, roughness: 0.9 }));
-  pole.position.y = 0.75; pole.castShadow = true; g.add(pole);
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.34),
-    std({ color, roughness: 0.85, side: THREE.DoubleSide }));
-  flag.position.set(0.33, 1.28, 0); g.add(flag);
+  const pt = propTextures();
+  const poleMat = std({ color: 0x6b4423, map: pt.crateWood, roughness: 0.88 });
+  const brassMat = std({ color: 0xfacc15, roughness: 0.32, metalness: 0.72 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.048, 1.56, 8), poleMat);
+  pole.position.y = 0.78; pole.castShadow = true; g.add(pole);
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), brassMat);
+  finial.position.y = 1.59; g.add(finial);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.06, 8), brassMat);
+  collar.position.y = 1.46; g.add(collar);
+  // Gently rippling fabric pennant
+  const flagGeo = new THREE.PlaneGeometry(0.68, 0.36, 8, 2);
+  const fp = flagGeo.attributes.position;
+  for (let i = 0; i < fp.count; i++) {
+    const u = (fp.getX(i) + 0.34) / 0.68;
+    fp.setZ(i, Math.sin(u * Math.PI * 2.2) * 0.045 * u);
+  }
+  flagGeo.computeVertexNormals();
+  const flag = new THREE.Mesh(flagGeo,
+    std({ color, map: pt.flagCloth, roughness: 0.85, side: THREE.DoubleSide }));
+  flag.position.set(0.36, 1.30, 0); flag.castShadow = true; g.add(flag);
   g.position.set(x, 0, z);
   decorGroup.add(g);
 }
 function buildZoneMarkers(stage) {
+  const pt = propTextures();
+  const postMat = std({ color: 0x6b4423, map: pt.crateWood, roughness: 0.88 });
+  const frameMat = std({ color: 0x374151, roughness: 0.65, metalness: 0.4 });
   for (const zone of zonesForStage(stage)) {
     const b = zone.bounds;
     const sand = SAND_TYPES[zone.sandType];
     makeZoneFlag(b[0] + 0.7, b[3] - 0.7, sand.flag);
     makeZoneFlag(b[1] - 0.7, b[3] - 0.7, sand.flag);
     const sign = new THREE.Group();
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.05, 0.09),
-      std({ color: 0x6b4423, roughness: 0.9 }));
-    post.position.y = 0.52; post.castShadow = true; sign.add(post);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75),
-      new THREE.MeshBasicMaterial({ map: signTexture(zone.name, '#111827', sand.tint) }));
-    face.position.y = 1.18; sign.add(face);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.15, 0.11), postMat);
+    post.position.y = 0.57; post.castShadow = true; sign.add(post);
+    const backing = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.62, 0.07), frameMat);
+    backing.position.set(0, 1.22, -0.02); backing.castShadow = true; sign.add(backing);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.70, 0.07, 0.12), postMat);
+    cap.position.set(0, 1.54, -0.01); sign.add(cap);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.52),
+      new THREE.MeshBasicMaterial({ map: plateTexture(zone.name, '#111827', sand.tint) }));
+    face.position.set(0, 1.22, 0.02); sign.add(face);
     sign.position.set(b[1] - 2.3, 0, b[3] - 1.1);
     decorGroup.add(sign);
   }
@@ -2829,11 +3448,6 @@ function buildDecorations(stage) {
   const decor = stage.decorations || {};
   (decor.palms || []).forEach(([x, z, s]) => makePalm(x, z, s));
   (decor.lamps || []).forEach(([x, z]) => makeLamp(x, z));
-  // Issue #18: palms inside the lot's north corners, so the hub yard reads
-  // as a planted work lot from spawn (rebuilt with the stage decor, so
-  // their colliders are cleaned up with the rest).
-  makePalm(-13.8, 3.6, 0.95);
-  makePalm(13.8, 3.6, 0.95);
   buildMergedPalms(); // 4.6: one mesh per material for all palms
   // Phase 3 (هيرو): zone flags/signs + extra buried treasures for this stage.
   ensurePhase3Treasures(stage);
@@ -2855,75 +3469,159 @@ function buildDecorations(stage) {
    once in initScene like the hopper/terminal, so their colliders persist
    across stage loads. Positions keep the spawn -> sand centre line and
    the hopper/terminal fronts clear. */
+let _contractNoteTex = null;
+function contractNoteTexture(idx) {
+  if (_contractNoteTex && _contractNoteTex[idx]) return _contractNoteTex[idx];
+  if (!_contractNoteTex) _contractNoteTex = [];
+  const bgs = ['#fff7d6', '#ffffff', '#ffe9a8', '#e0f2fe'];
+  const c = document.createElement('canvas'); c.width = 96; c.height = 80;
+  const g = c.getContext('2d');
+  g.fillStyle = bgs[idx % bgs.length]; g.fillRect(0, 0, 96, 80);
+  g.strokeStyle = 'rgba(0,0,0,0.14)'; g.lineWidth = 2; g.strokeRect(1, 1, 94, 78);
+  g.fillStyle = '#dc2626'; g.beginPath(); g.arc(48, 9, 4.5, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#1e293b'; g.fillRect(14, 20, 44, 5);
+  g.fillStyle = '#64748b';
+  g.fillRect(14, 32, 68, 3); g.fillRect(14, 41, 56, 3);
+  g.fillRect(14, 50, 62, 3); g.fillRect(14, 59, 38, 3);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  _contractNoteTex[idx] = t;
+  return t;
+}
 function makeContractsBoard(x, z) {
   const g = new THREE.Group();
-  const wood = std({ color: 0x8a5f36, roughness: 0.9 });
-  const darkWood = std({ color: 0x6b4423, roughness: 0.9 });
-  [-1.15, 1.15].forEach(px => {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 0.16), darkWood);
-    post.position.set(px, 1.25, 0); post.castShadow = true; g.add(post);
+  const pt = propTextures();
+  const wood = std({ color: 0xc28a52, map: pt.crateWood, roughness: 0.86 });
+  const darkWood = std({ color: 0x734924, map: pt.crateWood, roughness: 0.9 });
+  const iron = std({ color: 0x374151, roughness: 0.55, metalness: 0.55 });
+  [-1.22, 1.22].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.55, 0.18), darkWood);
+    post.position.set(px, 1.27, 0); post.castShadow = true; g.add(post);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.26), iron);
+    foot.position.set(px, 0.06, 0); g.add(foot);
   });
-  const board = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.6, 0.12), wood);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.65, 0.12), wood);
   board.position.y = 1.55; board.castShadow = true; g.add(board);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.1, 0.7), darkWood);
-  roof.position.set(0, 2.48, -0.12); roof.rotation.x = 0.28; roof.castShadow = true; g.add(roof);
-  // the readable face looks north, toward spawn and the sand
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.55),
-    new THREE.MeshBasicMaterial({ map: signTexture('CONTRACTS', '#111827', '#facc15') }));
-  sign.position.set(0, 2.02, -0.07); sign.rotation.y = Math.PI; g.add(sign);
-  const noteMats = [0xfff7d6, 0xffffff, 0xffe9a8, 0xe0f2fe].map(c =>
-    std({ color: c, roughness: 0.95 }));
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(2.86, 1.76, 0.08), darkWood);
+  trim.position.y = 1.55; g.add(trim);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.08, 0.11, 0.78), darkWood);
+  roof.position.set(0, 2.50, -0.14); roof.rotation.x = 0.28; roof.castShadow = true; g.add(roof);
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.07, 0.12), iron);
+  ridge.position.set(0, 2.56, -0.02); g.add(ridge);
+  // Crisp aspect-matched CONTRACTS header plate
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.65),
+    new THREE.MeshBasicMaterial({ map: plateTexture('CONTRACTS', '#111827', '#facc15') }));
+  sign.position.set(0, 2.04, -0.075); sign.rotation.y = Math.PI; g.add(sign);
   for (let i = 0; i < 8; i++) {
-    const note = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.34), noteMats[i % noteMats.length]);
-    note.position.set(-0.92 + (i % 4) * 0.61, 1.42 - Math.floor(i / 4) * 0.46, -0.07);
+    const note = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.36),
+      std({ map: contractNoteTexture(i % 4), roughness: 0.92 }));
+    note.position.set(-0.92 + (i % 4) * 0.61, 1.38 - Math.floor(i / 4) * 0.45, -0.072);
     note.rotation.y = Math.PI;
-    note.rotation.z = (i % 3 - 1) * 0.05;
+    note.rotation.z = (i % 3 - 1) * 0.06;
     g.add(note);
   }
   g.position.set(x, 0.03, z);
   scene.add(g);
   addBoxCollider(x, z, 1.4, 0.3);
+  alertMarkers.push(makeFloatingAlertMarker({
+    x: x, y: 3.45, z: z,
+    coreColor: 0xfacc15, emissive: 0xf59e0b, ringColor: 0xfef08a, glowHex: '#f59e0b',
+    check: () => typeof hasContractsAlert === 'function' && hasContractsAlert()
+  }));
 }
 function makeWaterTank(x, z) {
   const g = new THREE.Group();
-  const steel = std({ color: 0x7fb3c8, roughness: 0.45, metalness: 0.45 });
-  const dark = std({ color: 0x374151, roughness: 0.65, metalness: 0.4 });
+  const pt = propTextures();
+  const steel = std({ color: 0x8bc0d4, map: pt.drumMetal, roughness: 0.42, metalness: 0.48 });
+  const dark = std({ color: 0x374151, roughness: 0.6, metalness: 0.45 });
+  const brass = std({ color: 0xd97706, roughness: 0.35, metalness: 0.7 });
   [[-0.75, -0.75], [0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]].forEach(([lx, lz]) => {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.14), dark);
-    leg.position.set(lx, 0.45, lz); g.add(leg);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.95, 0.15), dark);
+    leg.position.set(lx, 0.47, lz); leg.castShadow = true; g.add(leg);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.24), dark);
+    pad.position.set(lx, 0.03, lz); g.add(pad);
   });
-  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1.9, 20), steel);
-  tank.position.y = 1.85; tank.castShadow = true; g.add(tank);
-  const lid = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.5, 20), dark);
+  // cross-braces between legs
+  [0.75, -0.75].forEach(zPos => {
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.06), dark);
+    brace.position.set(0, 0.45, zPos); g.add(brace);
+  });
+  [0.75, -0.75].forEach(xPos => {
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.5), dark);
+    brace.position.set(xPos, 0.45, 0); g.add(brace);
+  });
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1.9, 24), steel);
+  tank.position.y = 1.85; tank.castShadow = true; tank.receiveShadow = true; g.add(tank);
+  // reinforcing steel rib rings around the cylinder
+  [1.02, 1.60, 2.20, 2.76].forEach(ry => {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.028, 6, 24), dark);
+    ring.rotation.x = Math.PI / 2; ring.position.y = ry; g.add(ring);
+  });
+  const lid = new THREE.Mesh(new THREE.ConeGeometry(1.14, 0.52, 24), dark);
   lid.position.y = 3.05; lid.castShadow = true; g.add(lid);
-  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.1, 8), dark);
-  pipe.position.set(-0.95, 0.85, 0); g.add(pipe);
-  const tap = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.1), dark);
-  tap.position.set(-1.08, 0.38, 0); g.add(tap);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.55),
-    new THREE.MeshBasicMaterial({ map: signTexture('WATER', '#ffffff', '#1e6fd9') }));
-  sign.position.set(-1.06, 1.95, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
+  const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.24, 12), dark);
+  vent.position.y = 3.36; g.add(vent);
+  const ventCap = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.14, 12), brass);
+  ventCap.position.y = 3.53; g.add(ventCap);
+  // water level sight-gauge tube + outlet pipe + valve wheel
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.15, 10), dark);
+  pipe.position.set(-0.98, 0.85, 0.18); g.add(pipe);
+  const tap = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.1), dark);
+  tap.position.set(-1.12, 0.38, 0.18); g.add(tap);
+  const valve = new THREE.Mesh(new THREE.TorusGeometry(0.10, 0.022, 6, 12),
+    std({ color: 0xdc2626, roughness: 0.45, metalness: 0.3 }));
+  valve.rotation.y = Math.PI / 2; valve.position.set(-1.28, 0.46, 0.18); g.add(valve);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.42),
+    new THREE.MeshBasicMaterial({ map: plateTexture('WATER', '#ffffff', '#1e6fd9') }));
+  sign.position.set(-1.06, 1.92, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
   g.position.set(x, 0.03, z);
   scene.add(g);
   colliders.push({ x, z, r: 1.4 });
 }
 function makeCart(x, z, color) {
   const g = new THREE.Group();
-  const bedMat = std({ color, roughness: 0.6, metalness: 0.3 });
-  const dark = std({ color: 0x1f2937, roughness: 0.8 });
+  const pt = propTextures();
+  const bedMat = std({ color, map: pt.drumMetal, roughness: 0.52, metalness: 0.35 });
+  const rimMat = std({ color: 0x2b333e, roughness: 0.65, metalness: 0.45 });
+  const tireMat = std({ color: 0x181b20, roughness: 0.88, metalness: 0.05 });
+  const hubMat = std({ color: 0x9ca3af, roughness: 0.35, metalness: 0.72 });
+  // Painted steel cart bed with top rim lip & corner ribs
   const bed = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.42, 1.05), bedMat);
-  bed.position.y = 0.72; bed.castShadow = true; g.add(bed);
-  const sandLoad = new THREE.Mesh(new THREE.SphereGeometry(0.72, 12, 8),
-    std({ color: 0xe8c37a, roughness: 0.95 }));
-  sandLoad.scale.set(1.15, 0.42, 0.68); sandLoad.position.y = 0.95; g.add(sandLoad);
-  [[-0.62, -0.58], [0.62, -0.58], [-0.62, 0.58], [0.62, 0.58]].forEach(([wx, wz]) => {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 14), dark);
-    wheel.rotation.x = Math.PI / 2;
-    wheel.position.set(wx, 0.34, wz); wheel.castShadow = true; g.add(wheel);
+  bed.position.y = 0.72; bed.castShadow = true; bed.receiveShadow = true; g.add(bed);
+  const topLip = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.06, 1.13), rimMat);
+  topLip.position.y = 0.93; topLip.castShadow = true; g.add(topLip);
+  [-0.86, 0, 0.86].forEach(rx => {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.44, 1.10), rimMat);
+    rib.position.set(rx, 0.72, 0); g.add(rib);
   });
+  // Grainy textured sand mound inside the cart
+  const sandMap = typeof looseTexture === 'function' ? looseTexture() : null;
+  const sandNorm = typeof looseNormalTexture === 'function' ? looseNormalTexture() : null;
+  const sandLoad = new THREE.Mesh(new THREE.SphereGeometry(0.72, 16, 10),
+    std({ color: 0xf0c980, map: sandMap, normalMap: sandNorm, roughness: 0.95 }));
+  sandLoad.scale.set(1.14, 0.42, 0.66); sandLoad.position.y = 0.96;
+  sandLoad.castShadow = true; sandLoad.receiveShadow = true; g.add(sandLoad);
+  // Axles + rubber-tired wheels with metallic rims & hubcaps
+  [-0.62, 0.62].forEach(wx => {
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.24, 8), rimMat);
+    axle.rotation.x = Math.PI / 2; axle.position.set(wx, 0.34, 0); g.add(axle);
+  });
+  [[-0.62, -0.58], [0.62, -0.58], [-0.62, 0.58], [0.62, 0.58]].forEach(([wx, wz]) => {
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.095, 10, 18), tireMat);
+    tire.position.set(wx, 0.335, wz); tire.castShadow = true; g.add(tire);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.11, 14), hubMat);
+    rim.rotation.x = Math.PI / 2; rim.position.set(wx, 0.335, wz); g.add(rim);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 10), rimMat);
+    cap.rotation.x = Math.PI / 2; cap.position.set(wx, 0.335, wz); g.add(cap);
+  });
+  // Angled handles with rubber grips
   [-0.34, 0.34].forEach(hz => {
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 0.07), dark);
-    handle.position.set(-1.25, 0.62, hz); handle.rotation.z = 0.18; g.add(handle);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.9, 8), rimMat);
+    handle.rotation.z = Math.PI / 2 + 0.18;
+    handle.position.set(-1.26, 0.62, hz); handle.castShadow = true; g.add(handle);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.28, 10), tireMat);
+    grip.rotation.z = Math.PI / 2 + 0.18;
+    grip.position.set(-1.58, 0.56, hz); g.add(grip);
   });
   g.position.set(x, 0.03, z);
   scene.add(g);
@@ -2931,11 +3629,28 @@ function makeCart(x, z, color) {
 }
 function makeRockCluster(x, z, s) {
   const g = new THREE.Group();
-  const mats = [0x9a7b5f, 0x87705c, 0xa89070].map(c => std({ color: c, roughness: 1 }));
-  [[0, 0, 0.72], [0.62, 0.28, 0.48], [-0.55, 0.34, 0.42], [0.18, -0.52, 0.38]].forEach(([rx, rz, r], i) => {
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mats[i % mats.length]);
-    rock.position.set(rx, r * 0.52, rz);
-    rock.scale.y = 0.72;
+  const pt = propTextures();
+  const mats = [0xc2986c, 0xa8825c, 0xd1aa7c].map(c => std({
+    color: c, map: pt.stone, normalMap: pt.stoneN,
+    normalScale: new THREE.Vector2(0.95, 0.95), roughness: 0.96
+  }));
+  const rockGeo = (r, seed) => {
+    const geo = new THREE.DodecahedronGeometry(r, 1);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+      const n = Math.sin(vx * 5.2 + seed) * Math.cos(vy * 6.4 - seed) * Math.sin(vz * 4.8 + seed * 0.7);
+      const k = 1 + n * 0.18;
+      p.setXYZ(i, vx * k, vy * k, vz * k);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+  [[0, 0, 0.72], [0.62, 0.28, 0.48], [-0.55, 0.34, 0.42], [0.18, -0.52, 0.38],
+   [-0.36, -0.45, 0.24], [0.58, -0.32, 0.21]].forEach(([rx, rz, r], i) => {
+    const rock = new THREE.Mesh(rockGeo(r, i * 2.1 + x), mats[i % mats.length]);
+    rock.position.set(rx, r * 0.46, rz);
+    rock.scale.y = 0.68;
     rock.rotation.set(i * 0.7, i * 1.3, i * 0.4);
     rock.castShadow = true; rock.receiveShadow = true;
     g.add(rock);
@@ -2945,34 +3660,221 @@ function makeRockCluster(x, z, s) {
   scene.add(g);
   colliders.push({ x, z, r: 1.05 * (s || 1) });
 }
-/* B7a: one asphalt apron under the whole yard (66 x 60, fence to
-   fence), replacing the old 30 x 16 lot plane. It sits at 0.005,
-   under the 0.02 sand base, so wherever sand is dug away inside the
-   fence the same dashed-bay asphalt shows, connected, with no seam
-   at the old lot edge. No collider: the sand base above it is the
-   ground the player walks and digs on. Material is the B6-reviewed
-   lot material verbatim (near-neutral tint, low sky-environment
-   share so shadowed asphalt stays warm grey, faint warm emissive);
-   asphaltTexture() now repeats 9 x 8, same tile density as before. */
+/* B7a: one asphalt apron under the walled yard (34 x 46, wall to wall),
+   replacing the old 66 x 60 plane that covered the old yard. It sits at
+   0.005, under the 0.02 sand base, so wherever sand is dug away inside the
+   wall the same dashed-bay asphalt shows, connected, with no seam at the
+   lot edge. No collider: the sand base above it is the ground the player
+   walks and digs on. Material is the B6-reviewed lot material verbatim
+   (near-neutral tint, low sky-environment share so shadowed asphalt stays
+   warm grey, faint warm emissive); asphaltTexture() repeats 9 x 8. */
 function makeYardApron() {
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(66, 60),
-    std({ map: asphaltTexture(), color: 0xf6f3e9, roughness: 0.95, emissive: 0x16100a }));
-  apron.material.envMapIntensity = 0.22;
+  const w = YARD_WALL.x * 2;
+  const d = YARD_WALL.zSouth - YARD_WALL.zNorth;
+  const mat = std({ map: asphaltTexture(), color: 0xf2eee6, roughness: 0.94, emissive: 0x100c08 });
+  mat.envMapIntensity = 0.20;
+  // Crisp, anti-aliased world-space parking bay lines + warm blown-sand
+  // perimeter dusting so the asphalt lot is clean, true-to-scale, and
+  // harmonizes naturally with the surrounding desert sand.
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = 'varying vec3 vLotW;\n' + s.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nvLotW = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+    );
+    s.fragmentShader = 'varying vec3 vLotW;\n' + s.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+      {
+        float wx = vLotW.x;
+        float wz = vLotW.z;
+        float grain = dot(diffuseColor.rgb, vec3(0.333));
+        // 8 clean 3.4 m parking bays across the 30 m lot (-13.6 .. +13.6)
+        float bx = abs(fract((wx + 13.6) / 3.4 + 0.5) - 0.5) * 3.4;
+        float fwX = max(fwidth(wx), 0.008);
+        float fwZ = max(fwidth(wz), 0.008);
+        float inSpanX = (1.0 - smoothstep(13.62, 13.72, abs(wx)));
+        float stallLine = (1.0 - smoothstep(0.065 - fwX * 0.5, 0.065 + fwX * 0.8, bx)) * inSpanX;
+
+        // Neat parking rows along Z with open driving lanes between them
+        float rowSouth = smoothstep(18.1 - fwZ, 18.1 + fwZ, wz) * (1.0 - smoothstep(23.1 - fwZ, 23.1 + fwZ, wz));
+        float rowMidA  = smoothstep(8.2 - fwZ, 8.2 + fwZ, wz)   * (1.0 - smoothstep(12.8 - fwZ, 12.8 + fwZ, wz));
+        float rowMidB  = smoothstep(1.2 - fwZ, 1.2 + fwZ, wz)   * (1.0 - smoothstep(5.6 - fwZ, 5.6 + fwZ, wz));
+        float rowNorthA = smoothstep(-9.2 - fwZ, -9.2 + fwZ, wz) * (1.0 - smoothstep(-4.6 - fwZ, -4.6 + fwZ, wz));
+        float rowNorthB = smoothstep(-19.8 - fwZ, -19.8 + fwZ, wz) * (1.0 - smoothstep(-15.2 - fwZ, -15.2 + fwZ, wz));
+        float rows = clamp(rowSouth + rowMidA + rowMidB + rowNorthA + rowNorthB, 0.0, 1.0);
+
+        // Subtle end-cap T-ticks at the front of the middle rows
+        float capMid = (1.0 - smoothstep(0.055 - fwZ * 0.5, 0.055 + fwZ * 0.8,
+                        min(abs(wz - 5.6), abs(wz - 12.8))))
+                     * (1.0 - smoothstep(0.32, 0.40, bx)) * inSpanX;
+        float paintMask = clamp(stallLine * rows + capMid, 0.0, 1.0);
+        // Worn off-white paint modulated gently by the asphalt aggregate
+        float wear = clamp(0.76 + (grain - 0.14) * 1.4, 0.58, 0.96);
+        vec3 paintCol = vec3(0.76, 0.72, 0.63);
+        diffuseColor.rgb = mix(diffuseColor.rgb, paintCol, paintMask * wear * 0.86);
+
+        // Warm blown-sand dust along the container wall perimeter so the
+        // asphalt edges blend naturally into the sand and fence plinth.
+        float wallEdge = max(smoothstep(11.8, 15.0, abs(wx)),
+                         max(smoothstep(20.8, 24.0, wz), smoothstep(-24.5, -28.0, wz)));
+        vec3 dustTint = vec3(0.245, 0.205, 0.155);
+        diffuseColor.rgb = mix(diffuseColor.rgb, dustTint, wallEdge * 0.34);
+      }`
+    );
+  };
+  mat.customProgramCacheKey = () => 'yard-apron-v2';
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
   apron.rotation.x = -Math.PI / 2;
-  apron.position.set(0, 0.005, 0);
+  apron.position.set(0, 0.012, (YARD_WALL.zNorth + YARD_WALL.zSouth) / 2);
   apron.receiveShadow = true;
   apron.castShadow = false;
   scene.add(apron);
 }
+/* The lot's asphalt. The ground shader paints the lot only inside the
+   70 x 64 heightfield, and the lot now sits beyond the yard's boundary, so
+   the pad is laid as its own surface: asphalt slab plus the parking lines.
+   The terrain under the footprint is levelled to the yard base (0.02, see
+   buildField in js/sand.js), so the slab's top sits just above it and the
+   asphalt is what the player stands on across the whole pad. */
+const LOT_GROUND = 0.02; // flat terrain under the lot footprint (buildField)
+function makeLotPad() {
+  const w = LOT.x1 - LOT.x0, d = LOT.z1 - LOT.z0;
+  const cx = (LOT.x0 + LOT.x1) / 2, cz = (LOT.z0 + LOT.z1) / 2;
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d),
+    std({ color: 0x6f7276, roughness: 0.95 }));
+  slab.position.set(cx, LOT_GROUND - 0.01, cz); // top at 0.05, 3 cm over the ground
+  slab.receiveShadow = true;
+  scene.add(slab);
+  const paint = std({ color: 0xe8eaec, roughness: 0.9 });
+  for (let i = 0; i < 5; i++) {
+    const line = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, d * 0.8), paint);
+    line.position.set(LOT.x0 + 4 + i * 5.5, LOT_GROUND + 0.035, cz);
+    line.receiveShadow = true;
+    scene.add(line);
+  }
+}
 function makeLotProps() {
-  makeContractsBoard(-5, 16.6);
-  makeWaterTank(12.6, 13.2);
-  makeCart(-12.3, 10.5, 0xd97706);
-  makeCart(5.8, 16.7, 0x2563eb);
-  makeRockCluster(-13.6, 6.4, 1);
-  makeRockCluster(13.9, 8.4, 0.9);
-  makeRockCluster(-9, 17.1, 0.8);
-  makeRockCluster(-3.6, 3.1, 0.75);
+  makeDisplayTable();
+  makeContractsBoard(-2.0, 21.2);
+  makeWaterTank(12.4, 21.0);
+  makeCart(-13.0, 7.6, 0xd97706);
+  makeCart(6.4, 19.4, 0x2563eb);
+  makeRockCluster(-13.6, 4.6, 1);
+  makeRockCluster(13.8, 8.2, 0.9);
+  makeRockCluster(-13.4, 19.6, 0.8);
+  makeRockCluster(-3.6, 3.4, 0.75);
+}
+/* Tool display table (Ahmed): a shop display, not a workbench. A light
+   warm-wood top on dark legs with a visible edge band, a front lip and a low
+   back kick, standing along the shop's east side facing the walkway and
+   continuing across its north face. The five catalog tools stand on the
+   east run at display size, one clean line, equal gaps, every head up and
+   turned to the walkway, each with its name and price card on the lip. The
+   north run carries the spare bags and a crate so it is not bare. Two
+   colliders, one per run; the walkway and both stall faces stay walkable. */
+function priceCardTexture(name, price) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 192;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f7f1e3'; g.fillRect(0, 0, 512, 192);
+  g.strokeStyle = '#3a2b1c'; g.lineWidth = 10; g.strokeRect(6, 6, 500, 180);
+  g.fillStyle = '#3a2b1c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '900 54px Trebuchet MS, sans-serif';
+  g.fillText(name, 256, 62);
+  g.fillStyle = '#147cac';
+  g.font = '900 66px Trebuchet MS, sans-serif';
+  g.fillText('$' + price, 256, 138);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 8;
+  return t;
+}
+function makeDisplayTable() {
+  const topWood = std({ color: 0xdcb478, roughness: 0.68 });  // light warm wood
+  const trim = std({ color: 0x5a3f26, roughness: 0.8 });      // dark edge band
+  const TOP = 0.92, D = 0.9, TH = 0.1;
+  const run = (cx, cz, len, alongX, faceSign) => {
+    const g = new THREE.Group();
+    const sx = alongX ? len : D, sz = alongX ? D : len;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(sx, TH, sz), topWood);
+    top.position.y = TOP - TH / 2;
+    top.castShadow = true; top.receiveShadow = true;
+    g.add(top);
+    // dark edge band proud of the top, so the top reads as a built piece
+    const band = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.06, 0.07, sz + 0.06), trim);
+    band.position.y = TOP - TH - 0.02;
+    g.add(band);
+    // front lip and back kick: the tools stand in a shallow tray
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : 0.07, 0.09, alongX ? 0.07 : len), trim);
+    lip.position.set(alongX ? 0 : faceSign * (D / 2 - 0.035), TOP + 0.045,
+                     alongX ? faceSign * (D / 2 - 0.035) : 0);
+    lip.castShadow = true; g.add(lip);
+    const kick = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : 0.06, 0.24, alongX ? 0.06 : len), trim);
+    kick.position.set(alongX ? 0 : -faceSign * (D / 2 - 0.03), TOP + 0.12,
+                      alongX ? -faceSign * (D / 2 - 0.03) : 0);
+    kick.castShadow = true; g.add(kick);
+    const legAt = (ox, oz) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, TOP - TH, 0.1), trim);
+      leg.position.set(ox, (TOP - TH) / 2, oz);
+      leg.castShadow = true;
+      g.add(leg);
+    };
+    const hx = (alongX ? len : D) / 2 - 0.16, hz = (alongX ? D : len) / 2 - 0.16;
+    [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]].forEach(([ox, oz]) => legAt(ox, oz));
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len - 0.34 : 0.08, 0.07, alongX ? 0.08 : len - 0.34), trim);
+    rail.position.y = 0.26;
+    g.add(rail);
+    g.position.set(cx, 0, cz);
+    scene.add(g);
+    if (alongX) addBoxCollider(cx, cz, len / 2 + 0.04, D / 2 + 0.04);
+    else addBoxCollider(cx, cz, D / 2 + 0.04, len / 2 + 0.04);
+  };
+  // east run faces the walkway; north run runs across the shop's north face
+  const east = { x: -7.85, z: 13.2, len: 4.6 };
+  const north = { x: -10.7, z: 9.95, len: 4.2 }; // leaves a walkable gap to the shop's north face
+  run(east.x, east.z, east.len, false, 1);
+  run(north.x, north.z, north.len, true, 1);
+  // five tools on the east run, display size, heads up and turned out
+  const ids = ['shovel', 'spoon', 'goldenSpoon', 'kilnScoop', 'excavator'];
+  ids.forEach((id, i) => {
+    const z = east.z - east.len / 2 + 0.55 + i * ((east.len - 1.1) / (ids.length - 1));
+    const outer = new THREE.Group();
+    outer.position.set(east.x, TOP + 0.02, z);
+    outer.rotation.y = Math.PI / 2;   // face the walkway
+    const m = miniTool(id);
+    m.scale.setScalar(1.7);           // ~1.5 m tall on the table
+    m.rotation.x = -0.1;              // a slight lean back, so it is not pasted
+    outer.add(m);
+    scene.add(outer);
+    const info = TOOLS[id];
+    // name and price card standing on the top in front of its tool
+    const card = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.19),
+      new THREE.MeshBasicMaterial({ map: priceCardTexture(info.name, info.price) }));
+    card.position.set(east.x + 0.3, TOP + 0.115, z);
+    card.rotation.y = Math.PI / 2;
+    scene.add(card);
+    const cardBack = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.52), trim);
+    cardBack.position.set(east.x + 0.285, TOP + 0.115, z);
+    scene.add(cardBack);
+  });
+  // Daylight hemisphere fill lights the display table cleanly without
+  // adding an extra per-pixel dynamic PointLight across the terrain.
+  // north run: a neat line of crates and a small barrel, so it is not a
+  // bare bench without turning into a heap
+  const crateWood = std({ color: 0x8a6234, roughness: 0.82 });
+  [[-1.25, 0.62, 0.52], [-0.55, 0.5, 0.44], [0.12, 0.4, 0.36]].forEach(([dx, w, h]) => {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.86), crateWood);
+    crate.position.set(north.x + dx, TOP + h / 2, north.z);
+    crate.castShadow = true; crate.receiveShadow = true;
+    scene.add(crate);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.05, w * 0.86 + 0.04), trim);
+    lid.position.set(north.x + dx, TOP + h + 0.02, north.z);
+    scene.add(lid);
+  });
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.56, 16),
+    std({ color: 0x243b6b, roughness: 0.6, metalness: 0.2 }));
+  barrel.position.set(north.x + 1.35, TOP + 0.28, north.z);
+  barrel.castShadow = true; scene.add(barrel);
 }
 
 /* ---------------- Contracts board (Option A) ----------------
@@ -2987,7 +3889,7 @@ function makeLotProps() {
    the 3.0 m board radius never overlaps the terminal (3.2 m) or hopper
    (3.4 m) radii, and the key handler additionally refuses to open while
    hubTarget() resolves to either, so E never conflicts with them. */
-const CONTRACT_BOARD = { x: -5, z: 16.6, radius: 3.0 };
+const CONTRACT_BOARD = { x: -2.0 + HUB_DX, z: 21.2, radius: 3.0 }; // where makeLotProps puts the board
 const CONTRACTS = [
   { id: 'clear-20',  name: 'First Clearing', goalKg: 20,  reward: 30 },
   { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },
@@ -3112,6 +4014,95 @@ function contractReady(c) {
 function contractReadyOne() {
   return contractList().find(c => contractReady(c)) ||
     contractActives().find(c => contractReady(c)) || null;
+}
+function hasContractsAlert() {
+  return contractsLoaded && (contractReady() || contractList().some(c => contractAvailable(c)));
+}
+const alertMarkers = [];
+function alertGlowTexture(hex) {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(255,252,220,0.95)');
+  g.addColorStop(0.28, hex + 'cc');
+  g.addColorStop(0.6, hex + '44');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function makeFloatingAlertMarker(opts) {
+  const root = new THREE.Group();
+  root.position.set(opts.x, opts.y, opts.z);
+  const core = new THREE.Group();
+  const mainMat = std({
+    color: opts.coreColor, emissive: opts.emissive, emissiveIntensity: 1.4,
+    roughness: 0.22, metalness: 0.65
+  });
+  const trimMat = std({
+    color: 0xfffbeb, emissive: opts.emissive, emissiveIntensity: 0.9,
+    roughness: 0.18, metalness: 0.85
+  });
+  const ringMat = std({
+    color: opts.ringColor, emissive: opts.ringColor, emissiveIntensity: 1.15,
+    roughness: 0.25, metalness: 0.7
+  });
+  // Tapered octagonal crystal stem of the '!'
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.06, 0.54, 8), mainMat);
+  stem.position.y = 0.14; core.add(stem);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.115, 0.07, 8), trimMat);
+  cap.position.y = 0.44; core.add(cap);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.014, 8, 20), trimMat);
+  collar.rotation.x = Math.PI / 2; collar.position.y = 0.16; core.add(collar);
+  // Faceted diamond dot of the '!'
+  const dot = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 1), mainMat);
+  dot.position.y = -0.25; core.add(dot);
+  const dotRing = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.012, 8, 20), trimMat);
+  dotRing.rotation.x = Math.PI / 2; dotRing.position.y = -0.25; core.add(dotRing);
+  root.add(core);
+  // Twin tilted luminous halo rings + 4 orbiting spark diamonds
+  const halo = new THREE.Group();
+  const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.018, 8, 36), ringMat);
+  r1.rotation.set(0.55, 0.2, 0); halo.add(r1);
+  const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.012, 8, 36), trimMat);
+  r2.rotation.set(-0.65, -0.3, 0.4); halo.add(r2);
+  const sparkGeo = new THREE.OctahedronGeometry(0.036, 0);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const sp = new THREE.Mesh(sparkGeo, trimMat);
+    sp.position.set(Math.cos(a) * 0.47, Math.sin(a * 2) * 0.12, Math.sin(a) * 0.47);
+    halo.add(sp);
+  }
+  root.add(halo);
+  // Soft additive luminous aura sprite
+  const spriteMat = new THREE.SpriteMaterial({
+    map: alertGlowTexture(opts.glowHex), transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  const glow = new THREE.Sprite(spriteMat);
+  glow.scale.set(1.65, 1.65, 1);
+  glow.position.y = 0.04;
+  root.add(glow);
+  root.visible = false;
+  scene.add(root);
+  return { root, baseY: opts.y, core, halo, glow, mainMat, ringMat, check: opts.check };
+}
+function updateAlertMarkers(t) {
+  for (const m of alertMarkers) {
+    const show = !!m.check();
+    m.root.visible = show;
+    if (!show) continue;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
+    m.root.position.y = m.baseY + Math.sin(t * 2.5) * 0.13;
+    m.core.rotation.y = t * 1.45;
+    m.halo.rotation.y = -t * 1.1;
+    m.halo.rotation.z = Math.sin(t * 1.6) * 0.16;
+    m.mainMat.emissiveIntensity = 1.2 + pulse * 0.7;
+    m.ringMat.emissiveIntensity = 0.95 + pulse * 0.65;
+    const gs = 1.55 + pulse * 0.28;
+    m.glow.scale.set(gs, gs, 1);
+    m.glow.material.opacity = 0.68 + pulse * 0.26;
+  }
 }
 function nearContractsBoard() {
   return dist2d(player.pos.x, player.pos.z, CONTRACT_BOARD.x, CONTRACT_BOARD.z) <
@@ -3371,6 +4362,11 @@ function renderContracts() {
     row.appendChild(btn);
     wrap.appendChild(row);
   });
+  alertMarkers.push(makeFloatingAlertMarker({
+    x: terminalPos.x, y: 4.35, z: terminalPos.z,
+    coreColor: 0xfde047, emissive: 0xf59e0b, ringColor: 0x38bdf8, glowHex: '#fbbf24',
+    check: () => typeof shopAffordableTabs === 'function' && shopAffordableTabs().any
+  }));
 }
 /* The board freezes the world (paused), but progress can still move
    under it (a claim-ready total reached as it opened, debug/test hooks,
@@ -3452,6 +4448,11 @@ function refreshContractsLive() {
     }
     contractRowCache[c.id] = next;
   });
+  alertMarkers.push(makeFloatingAlertMarker({
+    x: terminalPos.x, y: 4.35, z: terminalPos.z,
+    coreColor: 0xfde047, emissive: 0xf59e0b, ringColor: 0x38bdf8, glowHex: '#fbbf24',
+    check: () => typeof shopAffordableTabs === 'function' && shopAffordableTabs().any
+  }));
 }
 function openContracts() {
   if (!started || paused || shopOpen || contractsOpen) return;
@@ -3552,92 +4553,668 @@ window.Contracts = {
   get open_() { return contractsOpen; }
 };
 
-/* Horizon closure (Issue #18): an extended desert floor under and beyond
-   the sand field, plus two overlapping dune rings, so no sky-coloured
-   void or world edge shows behind the field from any reachable point.
-   The floor disc reaches past the fog far plane (190 m), so its own edge
-   is fully fogged out; it shares duneMat so stage palettes recolour it
-   with the dunes. Ring placement is seeded — the old Math.random dunes
-   could leave a gap on the horizon. */
-function makeDunes() {
-  const mat = std({ color: 0xd9b380, roughness: 0.95 });
+/* ---------------- Behind-the-wall environment ----------------
+   Layered desert backdrop in the spirit of the reference the player
+   pointed at: a clean cobalt-to-pale-cyan gradient sky, a same-colour
+   sand apron immediately behind the container wall, then three sinuous
+   overlapping dune ridges whose crests get paler and lower-contrast with
+   distance, one soft brown dust mass swallowing the north-east horizon,
+   and very sparse readable props (palm pairs, one billboard, barriers, a
+   streetlight). One vertex-coloured terrain mesh carries the apron and
+   all ridges; ripple striping and speckle are baked into vertex colours,
+   so the whole backdrop costs a handful of draw calls and no dynamic
+   shadows or particles. Heights are a function of distance outside the
+   yard rectangle, so ridges wrap every side of the wall and never rise
+   inside the playable yard; the gate corridor north stays low. */
+let skyDomeMat = null;
+let backdropGeo = null;
+let backdropMeta = null;
+let backdropUniforms = null;
+let backdropDustTex = null;
+let backdropDustMat = null;
+const backdropNoise = makeNoise2D(9137);
+const backdropNoise2 = makeNoise2D(4711);
+function backdropSmooth(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+function backdropDist(x, z) {
+  const dx = Math.max(-YARD_WALL.x - x, 0, x - YARD_WALL.x);
+  const dz = Math.max(YARD_WALL.zNorth - z, 0, z - YARD_WALL.zSouth);
+  return Math.hypot(dx, dz);
+}
+function backdropHeightAt(x, z) {
+  const d = backdropDist(x, z);
+  if (d <= 0) return -0.3; // hidden under the yard field/lot
+  // Sinuous crest wander so dune ridge lines curve across the desert
+  // instead of tracing the yard rectangle at a constant offset.
+  const wander = 13.5 * backdropNoise(x * 0.0135 + 9, z * 0.0135 - 4)
+    + 4.5 * backdropNoise2(x * 0.040, z * 0.040);
+  const dd = Math.max(0, d + wander * backdropSmooth(3.5, 24, d));
+  const band = (centre, width, amp) => {
+    const t = (dd - centre) / width;
+    return amp * Math.exp(-t * t);
+  };
+  // Azimuthal massif-vs-valley modulation: tall sweeping dune walls behind
+  // the south lot and WNW/ESE flanks, opening into multi-layered receding
+  // desert vistas toward the NE dust wall / billboard and NW desert valley.
+  const ang = Math.atan2(x, -(z + 2));
+  const southMassif = 0.5 + 0.5 * Math.cos(ang - Math.PI);
+  const flankWaves = 0.5 + 0.5 * Math.sin(ang * 2.0 - 0.65);
+  const neVista = Math.exp(-Math.pow((ang - 0.76) / 0.64, 2));
+  const nearScale = (0.66 + 0.58 * southMassif + 0.34 * flankWaves) * (1 - 0.36 * neVista);
+
+  // Wind-carved transverse/barchan ridge crests (1 - |noise|) so dunes have
+  // authentic desert crestlines and slip-faces rather than round lumps.
+  const windU = x * 0.0165 + z * 0.011;
+  const windV = -x * 0.011 + z * 0.0165;
+  const ridgeA = 1 - Math.abs(backdropNoise(windU + 3.1, windV - 5.4));
+  const ridgeB = 1 - Math.abs(backdropNoise2(windU * 1.85 - 7.2, windV * 1.85 + 2.6));
+  const crestShape = Math.pow(Math.max(0, ridgeA), 1.5) * 0.72 + Math.pow(Math.max(0, ridgeB), 1.65) * 0.28;
+  const swell = 0.42 + 0.96 * crestShape;
+
+  let h = 0.36 * backdropSmooth(0, 3.2, d);                    // meets outer fence plinth cleanly
+  h += band(11, 7, 5.6) * swell * nearScale;                   // near dune ridge
+  h += band(29, 13, 10) * (0.62 + 0.52 * swell) * nearScale;   // mid dune massif
+  h += band(58, 24, 17) * (0.66 + 0.48 * crestShape);          // far sweeping ridge
+  h += band(108, 36, 23) * (0.60 + 0.52 * ridgeA);             // distant desert ridge tier
+  h += band(172, 54, 29) * (0.65 + 0.40 * ridgeB);             // deep horizon dune range
+  h += 0.42 * backdropSmooth(6, 34, d)
+    * backdropNoise2(x * 0.075 + 4, z * 0.075 + 2);            // wind-eroded gullies/flutes
+  // Keep the gate corridor north of the yard low near the gate while still
+  // revealing receding distant dune ridges further north.
+  if (z < YARD_WALL.zNorth) {
+    const sideK = backdropSmooth(5.2, 14.5, Math.abs(x));
+    const farRise = (1 - sideK) * backdropSmooth(22, 85, d) * 0.66;
+    h *= 0.32 + 0.68 * Math.min(1, sideK + farRise);
+  }
+  return h;
+}
+function makeSkyDome() {
+  skyDomeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTop: { value: new THREE.Color('#1f5fc4') },
+      uHorizon: { value: new THREE.Color('#bfe3f5') },
+      uHaze: { value: new THREE.Color('#c4d3df') },
+      uSunDir: { value: new THREE.Vector3(32, 26, 14).normalize() },
+      uStorm: { value: new THREE.Color('#c99b68') },
+      uStormMix: { value: 0 }
+    },
+    vertexShader: [
+      'varying vec3 vDir;',
+      'void main() {',
+      '  vDir = normalize(position);',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform vec3 uTop;',
+      'uniform vec3 uHorizon;',
+      'uniform vec3 uHaze;',
+      'uniform vec3 uSunDir;',
+      'uniform vec3 uStorm;',
+      'uniform float uStormMix;',
+      'varying vec3 vDir;',
+      'void main() {',
+      '  vec3 dir = normalize(vDir);',
+      '  float h = clamp(dir.y, -0.12, 1.0);',
+      // Full-dome natural vertical sky gradient (continues all the way to zenith)
+      '  float zenithT = pow(clamp(h, 0.0, 1.0), 0.56);',
+      '  vec3 col = mix(uHorizon, uTop, zenithT);',
+      // Atmospheric horizon haze band + warm forward solar scattering
+      '  float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);',
+      '  float hazeBand = pow(1.0 - smoothstep(-0.02, 0.22, h), 1.75);',
+      '  vec3 horizonHaze = mix(uHaze, uHaze * vec3(1.08, 0.99, 0.88), pow(sunCos, 3.0) * 0.65);',
+      '  col = mix(col, horizonHaze, hazeBand * 0.82);',
+      // Warm sun aureole and soft crisp solar disc
+      '  float aureole = pow(sunCos, 10.0) * 0.14 + pow(sunCos, 54.0) * 0.22;',
+      '  float sunDisc = smoothstep(0.9983, 0.99945, sunCos) * 0.92;',
+      '  col += (vec3(0.95, 0.76, 0.48) * aureole + vec3(1.15, 1.02, 0.82) * sunDisc) * (1.0 - uStormMix * 0.88);',
+      '  col = mix(col, uStorm, uStormMix);',
+      // Screen-space IGN dither eliminates 8-bit sky banding
+      '  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));',
+      '  col += (ign - 0.5) * (1.2 / 255.0);',
+      '  gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);',
+      '}'
+    ].join('\n')
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 20), skyDomeMat);
+  dome.frustumCulled = false;
+  dome.renderOrder = -10;
+  scene.add(dome);
+}
+/* Recolour sky + backdrop from the stage palette. Crest/mid/lee/haze
+   colours derive from the stage tints so every stage keeps its identity
+   (golden yard, dark wadi, white salt pan, dark glass flats) while the
+   multi-layered depth and horizon haze stay cohesive. */
+function applyBackdropPalette(stage) {
+  if (!stage || !stage.palette) return;
+  const pal = stage.palette;
+  const hazeHex = pal.skyHaze || pal.skyHorizon || pal.sky;
+  if (skyDomeMat) {
+    skyDomeMat.uniforms.uTop.value.set(pal.skyTop || pal.sky);
+    skyDomeMat.uniforms.uHorizon.value.set(pal.skyHorizon || pal.sky);
+    skyDomeMat.uniforms.uHaze.value.set(hazeHex);
+  }
+  const crest = new THREE.Color(pal.tintA).lerp(new THREE.Color('#ffe8b6'), 0.16);
+  const mid = new THREE.Color(pal.dune);
+  const lee = new THREE.Color(pal.tintB).multiplyScalar(0.84);
+  const hazeCol = new THREE.Color(hazeHex);
+  if (backdropUniforms) {
+    backdropUniforms.uCrest.value.copy(crest);
+    backdropUniforms.uMid.value.copy(mid);
+    backdropUniforms.uLee.value.copy(lee);
+    backdropUniforms.uHaze.value.copy(hazeCol);
+  }
+  if (!backdropGeo || !backdropMeta) return;
+  const pos = backdropGeo.attributes.position;
+  const col = backdropGeo.attributes.color;
+  for (let i = 0; i < pos.count; i++) {
+    const m = backdropMeta[i];
+    // Smooth macro ambient/elevation variation around 1.0 (never double-multiplied
+    // by pal.dune, and no high-frequency vertex stripes that alias on triangles).
+    const hLift = 0.94 + 0.10 * Math.min(1, Math.max(0, m.h / 18));
+    const ripple = 0.992 + 0.008 * Math.sin(m.ripple);
+    const speckle = m.speckle > 0.96 ? 1.012 : 1.0;
+    const v = hLift * ripple * speckle;
+    col.setXYZ(i, v, v * 0.995, v * 0.985);
+  }
+  col.needsUpdate = true;
+  if (duneMat) duneMat.color.set(0xffffff);
+}
+function makeBackdropTerrain() {
+  // Non-uniform 160x160 grid spanning -255..+255 m: dense (~0.6-1.1 m) right
+  // behind the fence for silky-smooth dune crests, stretching smoothly out to
+  // the 255 m horizon in a single draw call.
+  const N = 160;
+  const mapCoord = (idx, center) => {
+    const u = (idx / (N - 1)) * 2 - 1;
+    const a = Math.abs(u);
+    return center + (u < 0 ? -1 : 1) * (38 * a + 217 * Math.pow(a, 2.55));
+  };
+  const pos = new Float32Array(N * N * 3);
+  const nor = new Float32Array(N * N * 3);
+  const col = new Float32Array(N * N * 3);
+  backdropMeta = new Array(N * N);
+  let k = 0;
+  for (let j = 0; j < N; j++) {
+    const z = mapCoord(j, -2);
+    for (let i = 0; i < N; i++, k++) {
+      const x = mapCoord(i, 0);
+      const h = backdropHeightAt(x, z);
+      pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
+      const hash = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+      backdropMeta[k] = {
+        d: backdropDist(x, z), h,
+        ripple: (x * 0.14 + z * 0.22) + 1.4 * backdropNoise2(x * 0.04, z * 0.04),
+        speckle: hash - Math.floor(hash)
+      };
+    }
+  }
+  // Smooth grid central-difference normals (no extra height evaluations, no diagonal facets)
+  for (let j = 0; j < N; j++) {
+    const jm = Math.max(0, j - 1), jp = Math.min(N - 1, j + 1);
+    for (let i = 0; i < N; i++) {
+      const im = Math.max(0, i - 1), ip = Math.min(N - 1, i + 1);
+      const cIdx = j * N + i;
+      const lIdx = j * N + im, rIdx = j * N + ip;
+      const dIdx = jm * N + i, uIdx = jp * N + i;
+      const dhdx = (pos[rIdx * 3 + 1] - pos[lIdx * 3 + 1]) / Math.max(0.01, pos[rIdx * 3] - pos[lIdx * 3]);
+      const dhdz = (pos[uIdx * 3 + 1] - pos[dIdx * 3 + 1]) / Math.max(0.01, pos[uIdx * 3 + 2] - pos[dIdx * 3 + 2]);
+      const invL = 1 / Math.hypot(dhdx, 1, dhdz);
+      nor[cIdx * 3] = -dhdx * invL;
+      nor[cIdx * 3 + 1] = invL;
+      nor[cIdx * 3 + 2] = -dhdz * invL;
+    }
+  }
+  const idx = new Uint32Array((N - 1) * (N - 1) * 6);
+  let t = 0;
+  for (let j = 0; j < N - 1; j++) {
+    for (let i = 0; i < N - 1; i++) {
+      const a = j * N + i, b = a + 1, c2 = a + N, d2 = c2 + 1;
+      if ((i + j) & 1) { idx[t++] = a; idx[t++] = c2; idx[t++] = b; idx[t++] = b; idx[t++] = c2; idx[t++] = d2; }
+      else { idx[t++] = a; idx[t++] = c2; idx[t++] = d2; idx[t++] = a; idx[t++] = d2; idx[t++] = b; }
+    }
+  }
+  backdropGeo = new THREE.BufferGeometry();
+  backdropGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  backdropGeo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  backdropGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  backdropGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+
+  backdropUniforms = {
+    uRipple: { value: rippleTexture() },
+    uRippleN: { value: rippleNormalTexture() },
+    uCrest: { value: new THREE.Color('#fad682') },
+    uMid: { value: new THREE.Color('#eb9e48') },
+    uLee: { value: new THREE.Color('#b35f22') },
+    uHaze: { value: new THREE.Color('#c4d3df') },
+    uSunDir: { value: new THREE.Vector3(32, 26, 14).normalize() },
+    uStormColor: { value: new THREE.Color('#c99b68') },
+    uStormMix: { value: 0 },
+    uFogNear: { value: 70 },
+    uFogFar: { value: 245 }
+  };
+  const mat = std({ vertexColors: true, roughness: 0.93, metalness: 0, fog: false });
+  mat.envMapIntensity = 0.45;
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, backdropUniforms);
+    s.vertexShader = 'varying vec3 vDuneW;\nvarying vec3 vDuneN;\n' + s.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvDuneN = objectNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDuneW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    s.fragmentShader = `
+      uniform sampler2D uRipple;
+      uniform sampler2D uRippleN;
+      uniform vec3 uCrest;
+      uniform vec3 uMid;
+      uniform vec3 uLee;
+      uniform vec3 uHaze;
+      uniform vec3 uSunDir;
+      uniform vec3 uStormColor;
+      uniform float uStormMix;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      varying vec3 vDuneW;
+      varying vec3 vDuneN;
+      float duneHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float duneNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(duneHash(i), duneHash(i + vec2(1.0, 0.0)), u.x),
+                   mix(duneHash(i + vec2(0.0, 1.0)), duneHash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+    ` + s.fragmentShader
+      .replace('#include <map_fragment>', `
+        vec3 Nw0 = normalize(vDuneN);
+        float dist = length(cameraPosition - vDuneW);
+        float nMac = duneNoise(vDuneW.xz * 0.035 + 2.1);
+        float nMidD = duneNoise(vDuneW.xz * 0.14 + 6.7);
+        vec2 duv = vec2(vDuneW.x, -vDuneW.z) + (vec2(nMac, nMidD) - 0.5) * 2.2;
+
+        // Smooth light-to-dark dune colouring: sunlit golden crests, warm
+        // orange-amber mid-slopes, and deep burnt-sienna leeward slip-faces.
+        float hK = smoothstep(0.5, 16.0, vDuneW.y);
+        float sunN = dot(Nw0, uSunDir);
+        float litK = clamp(sunN * 0.55 + 0.45, 0.0, 1.0);
+        vec3 baseCol = mix(uMid, uCrest, clamp(pow(hK, 0.72) * 0.65 + smoothstep(0.35, 0.95, litK) * 0.42, 0.0, 1.0));
+        float leeK = smoothstep(0.18, -0.52, sunN) * (0.45 + 0.55 * clamp(1.0 - Nw0.y, 0.0, 1.0));
+        baseCol = mix(baseCol, uLee, leeK * 0.82);
+
+        // Multi-scale wind-swept surface ripples (soft & warm, distance-faded)
+        float fineFade = 1.0 - smoothstep(22.0, 92.0, dist);
+        float medFade = 1.0 - smoothstep(55.0, 165.0, dist);
+        vec3 ripTex = texture2D(uRipple, duv * 0.20).rgb;
+        vec3 ripMacro = texture2D(uRipple, duv * 0.052 + 0.31).rgb;
+        baseCol *= mix(1.0, 0.90 + 0.16 * dot(ripTex, vec3(0.333)), fineFade * 0.75);
+        baseCol *= mix(1.0, 0.94 + 0.12 * dot(ripMacro, vec3(0.333)), medFade);
+
+        float slopeCurve = (Nw0.x * 0.55 - Nw0.z * 0.82) * 1.4;
+        float rPhase = (duv.x * 0.76 + duv.y * 0.65) * 5.2 + (nMac - 0.5) * 5.0 + slopeCurve;
+        float rWave = sin(rPhase) + 0.22 * sin(2.0 * rPhase);
+        float rCrest = smoothstep(0.25, 1.1, rWave);
+        float rTrough = 1.0 - smoothstep(-1.1, -0.25, rWave);
+        baseCol = mix(baseCol, baseCol * 1.055 + vec3(0.015, 0.010, 0.002), rCrest * 0.52 * medFade);
+        baseCol = mix(baseCol, baseCol * vec3(0.955, 0.935, 0.905), rTrough * 0.44 * medFade);
+        baseCol *= 0.94 + 0.12 * nMac;
+        diffuseColor.rgb = baseCol;
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        {
+          vec3 Nw = normalize(vDuneN);
+          vec3 T = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x);
+          vec3 B = normalize(cross(Nw, T));
+          float distN = length(cameraPosition - vDuneW);
+          float fineN = 1.0 - smoothstep(20.0, 88.0, distN);
+          float medN = 1.0 - smoothstep(50.0, 155.0, distN);
+          float nMacN = duneNoise(vDuneW.xz * 0.035 + 2.1);
+          float nMidN = duneNoise(vDuneW.xz * 0.14 + 6.7);
+          vec2 duvN = vec2(vDuneW.x, -vDuneW.z) + (vec2(nMacN, nMidN) - 0.5) * 2.2;
+          float rPhN = (duvN.x * 0.76 + duvN.y * 0.65) * 5.2 + (nMacN - 0.5) * 5.0 + (Nw.x * 0.55 - Nw.z * 0.82) * 1.4;
+          float rDer = cos(rPhN) + 0.44 * cos(2.0 * rPhN);
+          Nw = normalize(Nw + (T * 0.76 + B * 0.65) * rDer * 0.08 * medN);
+          vec3 nRip = (texture2D(uRippleN, duvN * 0.20).xyz * 2.0 - 1.0) * vec3(fineN * 0.65, fineN * 0.65, 1.0);
+          vec3 nW = normalize(T * nRip.x + B * nRip.y + Nw * nRip.z);
+          normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+        }
+      `)
+      .replace('#include <dithering_fragment>', `
+        #include <dithering_fragment>
+        {
+          // Multi-layered aerial perspective haze: distant dune ridges fade
+          // progressively into warm horizon air so each ridge layer separates in depth.
+          float distH = length(cameraPosition - vDuneW);
+          float baseHaze = smoothstep(42.0, 235.0, distH) * 0.78;
+          float stormFog = smoothstep(uFogNear, uFogFar, distH);
+          float hazeK = mix(baseHaze, stormFog, clamp(uStormMix * 1.35, 0.0, 1.0));
+          // Lower valleys hold slightly denser warm desert haze than high crests
+          hazeK *= 1.0 - 0.22 * smoothstep(6.0, 28.0, vDuneW.y) * (1.0 - uStormMix);
+          vec3 targetHaze = mix(uHaze, uStormColor, uStormMix);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, targetHaze, clamp(hazeK, 0.0, 0.94));
+        }
+      `);
+  };
+  mat.customProgramCacheKey = () => 'backdrop-dunes-v2';
   duneMat = mat;
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), mat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.08; // just under the field base (0.02), no z-fight
-  scene.add(floor);
-  const rand = mulberry32(1818);
-  /* Height (b, the vertical semi-axis) is drawn independently of the
-     footprint radius s, and s is narrower than the old 16-23 / 20-30 for
-     the same heights. The old wide, flat ellipsoids (scale.y 0.26-0.40)
-     met their neighbours at a grazing angle, so the two surfaces ran
-     near-coincident along the crossing and showed a thin broken line on
-     the dune face. Steeper flanks cross at a clear angle instead: sampled
-     over the whole annulus, crossings with a normal angle under 22 degrees
-     go from 272 sample cells to 0, while the skyline stays put (min/mean/
-     max crest 3.7/6.5/9.9 m before, 3.2/6.4/9.7 m after). */
-  const ring = (count, rMin, rMax, sMin, sMax, bMin, bMax, y) => {
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + rand() * 0.08;
-      const r = rMin + rand() * (rMax - rMin);
-      const s = sMin + rand() * (sMax - sMin);
-      const b = bMin + rand() * (bMax - bMin);
-      const dune = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 12), mat);
-      dune.scale.y = b / s;
-      dune.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-      scene.add(dune);
+  const mesh = new THREE.Mesh(backdropGeo, mat);
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
+/* Massive billowing wall of desert dust towering on the distant north-east
+   horizon (like Reference Image 1). Built from 34 overlapping curved multi-tier
+   plume grids merged into ONE single BufferGeometry/Mesh (1 draw call, zero
+   particle overhead), tucked behind the mid-distance dune ridges so palms,
+   billboard, and dune crests stand crisply in front of it. */
+function makeBackdropDust() {
+  const W = 512, H = 256;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  let seed = 246813579;
+  const rand = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  // Base vertical dust density: dense dark-earth heart below, warm sunlit
+  // ochre-tan billows above, feathering smoothly into the blue sky at top.
+  const baseGrad = g.createLinearGradient(0, 0, 0, H);
+  baseGrad.addColorStop(0.0, 'rgba(218,164,96,0)');
+  baseGrad.addColorStop(0.16, 'rgba(210,154,86,0.34)');
+  baseGrad.addColorStop(0.42, 'rgba(182,124,58,0.78)');
+  baseGrad.addColorStop(0.72, 'rgba(148,96,42,0.94)');
+  baseGrad.addColorStop(1.0, 'rgba(116,72,30,0.98)');
+  g.fillStyle = baseGrad; g.fillRect(0, 0, W, H);
+
+  // Tileable multi-scale cumulus dust billows (wrapped across X for UV drift)
+  for (let i = 0; i < 190; i++) {
+    const x = rand() * W, y = 24 + rand() * (H - 28), r = 22 + rand() * 68;
+    const pick = rand();
+    const inner = pick < 0.36 ? 'rgba(232,178,106,0.26)'
+      : pick < 0.72 ? 'rgba(168,112,50,0.24)'
+      : 'rgba(102,62,26,0.26)';
+    for (const ox of [-W, 0, W]) {
+      const rg = g.createRadialGradient(x + ox, y - r * 0.18, 0, x + ox, y, r);
+      rg.addColorStop(0, inner);
+      rg.addColorStop(0.65, inner.replace(/0\.2[0-9]\)/, '0.10)'));
+      rg.addColorStop(1, 'rgba(160,108,52,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(x + ox, y, r, 0, Math.PI * 2); g.fill();
+    }
+  }
+  // Carve organic billowing top-edge cloud silhouettes so no flat top line shows
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 64; i++) {
+    const x = rand() * W, y = rand() * 58, r = 18 + rand() * 44;
+    for (const ox of [-W, 0, W]) {
+      const rg = g.createRadialGradient(x + ox, y, 0, x + ox, y, r);
+      rg.addColorStop(0, 'rgba(0,0,0,0.90)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(x + ox, y, r, 0, Math.PI * 2); g.fill();
+    }
+  }
+  g.globalCompositeOperation = 'source-over';
+  backdropDustTex = new THREE.CanvasTexture(c);
+  backdropDustTex.encoding = THREE.sRGBEncoding;
+  backdropDustTex.wrapS = THREE.RepeatWrapping;
+  backdropDustTex.wrapT = THREE.ClampToEdgeWrapping;
+  if (renderer && renderer.initTexture) renderer.initTexture(backdropDustTex);
+
+  // Merge 34 overlapping curved dust plumes across the NNE/ENE horizon arc
+  // (bearing -16..+76 deg, radius 86..136 m) in 3 vertical/depth tiers.
+  const arrays = { pos: [], uv: [], col: [], idx: [] };
+  const pushDustPlume = (bearingDeg, radius, width, yBase, height, tint, alphaPeak, u0) => {
+    const b = bearingDeg * Math.PI / 180;
+    const cx = radius * Math.sin(b), cz = -radius * Math.cos(b);
+    const tx = Math.cos(b), tz = Math.sin(b);
+    const fx = [-0.5, -0.26, 0, 0.26, 0.5];
+    const ax = [0, 0.68, 1.0, 0.68, 0];
+    const fy = [0, 0.35, 0.68, 0.88, 1.0];
+    const ay = [0.85, 1.0, 0.82, 0.42, 0];
+    const base = arrays.pos.length / 3;
+    for (let r = 0; r < fy.length; r++) {
+      for (let q = 0; q < fx.length; q++) {
+        const off = fx[q] * width;
+        const curveBack = (fx[q] * fx[q]) * 8.0;
+        arrays.pos.push(
+          cx + tx * off + Math.sin(b) * curveBack,
+          yBase + height * fy[r],
+          cz + tz * off - Math.cos(b) * curveBack
+        );
+        arrays.uv.push(u0 + fx[q] * 0.65 + 0.5, fy[r]);
+        const lift = 0.88 + 0.22 * fy[r];
+        arrays.col.push(
+          Math.min(1, tint[0] * lift),
+          Math.min(1, tint[1] * lift),
+          Math.min(1, tint[2] * lift),
+          ax[q] * ay[r] * alphaPeak
+        );
+      }
+    }
+    for (let r = 0; r < fy.length - 1; r++) {
+      for (let q = 0; q < fx.length - 1; q++) {
+        const a = base + r * fx.length + q, bq = a + 1, d = a + fx.length;
+        arrays.idx.push(a, bq, d + 1, a, d + 1, d);
+      }
     }
   };
-  ring(24, 56, 66, 13, 17, 5.0, 8.3, -1.2);   // near ridge
-  ring(16, 88, 102, 19, 26, 6.3, 11.5, -1.6); // far ridge, into the fog
-  makeDuneBerm();
-}
-
-/* Backdrop berm: a dune wall that starts half a metre behind the perimeter
-   fence and climbs to a 10-16 m crest within ~15 m of it, so from anywhere
-   inside the yard the ground outside the fence rises straight away instead
-   of running out as a flat empty strip to the far ridges. Decorative only:
-   it sits outside the field and outside the yard bounds, so the heightfield,
-   what is diggable and the player's ground height are untouched. Built as
-   one grid mesh in the shared dune material, so stage palettes recolour it. */
-function makeDuneBerm() {
-  const mat = duneMat || std({ color: 0xd9b380, roughness: 0.95 });
-  const fbm = makeNoise2D(4711);
-  const inX = WORLD_BOUND_X + 1.4, inZ = WORLD_BOUND_Z + 1.4; // just behind the fence
-  const outX = 74, outZ = 71, step = 2;
-  const nx = Math.round((2 * outX) / step) + 1, nz = Math.round((2 * outZ) / step) + 1;
-  const pos = [], idx = [];
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) {
-      const x = -outX + i * step, z = -outZ + j * step;
-      const dx = Math.max(Math.abs(x) - inX, 0), dz = Math.max(Math.abs(z) - inZ, 0);
-      const d = Math.hypot(dx, dz);
-      let y = 0;
-      if (d > 0) {
-        // rise off the sand within 3 m of the fence, then climb to the crest
-        const foot = Math.min(1, d / 3);
-        const ramp = Math.min(1, d / 15);
-        const crest = 0.45 + 0.55 * (0.5 + 0.5 * fbm(x * 0.035, z * 0.035));
-        const ripple = 0.5 + 0.5 * fbm(x * 0.11 + 3, z * 0.11 + 7);
-        y = foot * (1.2 + 13.5 * ramp * crest) + 1.4 * ramp * ripple;
-      }
-      pos.push(x, y - 0.02, z);
-    }
+  // Back towering crown tier
+  for (let i = 0; i < 12; i++) {
+    const brg = -14 + (i / 11) * 88 + (rand() - 0.5) * 4;
+    const edgeFade = Math.sin(((i + 0.6) / 12.2) * Math.PI);
+    pushDustPlume(brg, 118 + rand() * 18, 62 + rand() * 24, 4,
+      40 + rand() * 15 * (0.65 + 0.35 * edgeFade),
+      [1.04, 0.96, 0.86], 0.78 * (0.45 + 0.55 * edgeFade), rand());
   }
-  for (let j = 0; j < nz - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i, b = a + 1, c = a + nx, e = c + 1;
-      idx.push(a, c, b, b, c, e);
-    }
+  // Mid billowing cumulus body tier
+  for (let i = 0; i < 13; i++) {
+    const brg = -12 + (i / 12) * 84 + (rand() - 0.5) * 3.5;
+    const edgeFade = Math.sin(((i + 0.6) / 13.2) * Math.PI);
+    pushDustPlume(brg, 98 + rand() * 14, 52 + rand() * 20, 1,
+      30 + rand() * 12 * (0.65 + 0.35 * edgeFade),
+      [0.98, 0.90, 0.78], 0.90 * (0.45 + 0.55 * edgeFade), rand());
+  }
+  // Dense dark lower dust base behind the mid dune ridge
+  for (let i = 0; i < 9; i++) {
+    const brg = -8 + (i / 8) * 76 + (rand() - 0.5) * 3;
+    const edgeFade = Math.sin(((i + 0.6) / 9.2) * Math.PI);
+    pushDustPlume(brg, 86 + rand() * 10, 54 + rand() * 18, -1,
+      21 + rand() * 7,
+      [0.86, 0.76, 0.64], 0.94 * (0.5 + 0.5 * edgeFade), rand());
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const berm = new THREE.Mesh(geo, mat);
-  berm.receiveShadow = false;
-  scene.add(berm);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(arrays.pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(arrays.uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(arrays.col, 4));
+  geo.setIndex(arrays.idx);
+  backdropDustMat = new THREE.MeshBasicMaterial({
+    map: backdropDustTex, transparent: true, opacity: 0.96,
+    depthWrite: false, depthTest: true, fog: false,
+    vertexColors: true, side: THREE.DoubleSide
+  });
+  const wallMesh = new THREE.Mesh(geo, backdropDustMat);
+  wallMesh.frustumCulled = false;
+  wallMesh.renderOrder = 1;
+  scene.add(wallMesh);
 }
+/* Instanced small desert pebbles & stones (1 single InstancedMesh draw call):
+   scattered naturally along the fence base, rock clusters, and near dune
+   slopes with zero colliders and zero dig interference. */
+function makeDesertPebbles() {
+  const COUNT = 168;
+  const geo = new THREE.DodecahedronGeometry(1, 0);
+  const mat = std({ color: 0xffffff, roughness: 0.94, metalness: 0 });
+  const mesh = new THREE.InstancedMesh(geo, mat, COUNT);
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  const rand = mulberry32(86421);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+  const pos = new THREE.Vector3(), sc = new THREE.Vector3(), eul = new THREE.Euler();
+  const col = new THREE.Color();
+  const palette = [0x9e7d58, 0xb89468, 0x7d654c, 0xc7a476, 0x695848, 0xad8759];
+  let idx = 0;
+  const place = (x, y, z, rBase) => {
+    if (idx >= COUNT) return;
+    const r = rBase * (0.65 + rand() * 0.85);
+    pos.set(x, y + r * 0.28, z);
+    eul.set(rand() * 3.1, rand() * 6.28, rand() * 3.1);
+    q.setFromEuler(eul);
+    sc.set(r * (0.9 + rand() * 0.45), r * (0.42 + rand() * 0.28), r * (0.85 + rand() * 0.45));
+    m4.compose(pos, q, sc);
+    mesh.setMatrixAt(idx, m4);
+    col.setHex(palette[(rand() * palette.length) | 0]);
+    col.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.08);
+    mesh.setColorAt(idx, col);
+    idx++;
+  };
+  // Inside perimeter along the container wall plinth & corners (at y = 0.02,
+  // flush on the solid base so digging sand reveals natural wall-foot gravel)
+  for (let i = 0; i < 68; i++) {
+    const side = i % 4;
+    let x = 0, z = 0;
+    if (side === 0) { x = -YARD_WALL.x + 0.35 + rand() * 1.4; z = -26 + rand() * 48; }
+    else if (side === 1) { x = YARD_WALL.x - 0.35 - rand() * 1.4; z = -26 + rand() * 48; }
+    else if (side === 2) { x = -13.5 + rand() * 27; z = YARD_WALL.zSouth - 0.35 - rand() * 1.5; }
+    else {
+      x = (rand() < 0.5 ? -1 : 1) * (5.2 + rand() * 9.0);
+      z = YARD_WALL.zNorth + 0.35 + rand() * 1.4;
+    }
+    place(x, 0.018, z, 0.055 + rand() * 0.065);
+  }
+  // Clusters around the 4 lot rock formations
+  for (const [cx, cz] of [[-13.6, 4.6], [13.8, 8.2], [-13.4, 19.6], [-3.6, 3.4]]) {
+    for (let i = 0; i < 9; i++) {
+      const a = rand() * Math.PI * 2, d = 0.85 + rand() * 1.15;
+      const px = Math.max(-14.6, Math.min(14.6, cx + Math.cos(a) * d));
+      const pz = Math.max(-27.5, Math.min(23.5, cz + Math.sin(a) * d));
+      place(px, 0.018, pz, 0.06 + rand() * 0.08);
+    }
+  }
+  // Scatter on the near outer dune slopes behind the fence
+  while (idx < COUNT) {
+    const a = rand() * Math.PI * 2;
+    const dist = 3.5 + rand() * 26;
+    const x = Math.cos(a) * (YARD_WALL.x + dist);
+    const z = -2 + Math.sin(a) * (26 + dist);
+    if (backdropDist(x, z) < 2.5) continue;
+    place(x, backdropHeightAt(x, z) - 0.03, z, 0.11 + rand() * 0.16);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+}
+/* Natural desert world beyond the wall: scattered palms at multiple distances
+   and dune elevations, half-buried sandstone outcrops (1 merged mesh),
+   near & distant hoarding signs with barriers, and instanced pebbles. */
+function makeBackdropProps() {
+  // Iconic palm pair by the NE billboard + lone higher ridge palm (Image 1),
+  // plus naturally scattered palms across varied depths (18..85 m) all around.
+  makePalm(21.5, -20, 2.1); makePalm(24.5, -16, 1.7);
+  makePalm(9.5, -45, 1.85);
+  makePalm(-21, -38, 1.95); makePalm(-24.5, -34.5, 1.6);
+  makePalm(-8.5, -52, 1.65); makePalm(-38, -22, 1.75);
+  makePalm(38, -8, 1.8); makePalm(52, -26, 1.55);
+  makePalm(-21.5, 6, 1.9); makePalm(-34, 22, 1.65);
+  makePalm(22, 30, 1.85); makePalm(36, 18, 1.6);
+  makePalm(-46, -54, 1.5); makePalm(44, -58, 1.45);
+  buildMergedPalms();
+
+  // Half-buried wind-eroded sandstone outcrops across the near/mid dunes (1 draw call)
+  const outcropGeos = [];
+  const rockBase = new THREE.DodecahedronGeometry(1, 0);
+  const outcrops = [
+    [18.5, -31, 1.15], [32, -22, 1.4], [39, -35, 1.6], [15, -54, 1.5],
+    [-19, -33, 1.25], [-30, -28, 1.45], [-26, -48, 1.7], [-35, -8, 1.3],
+    [28, -3, 1.2], [35, 8, 1.5], [-25, 18, 1.35], [14, 34, 1.4],
+    [-16, 33, 1.3], [46, -16, 1.65]
+  ];
+  outcrops.forEach(([ox, oz, os], ci) => {
+    const oy = backdropHeightAt(ox, oz) - 0.22 * os;
+    outcropGeos.push(xformGeo(rockBase, ox, oy + 0.35 * os, oz,
+      ci * 0.5, ci * 1.1, 0.15, 1.25 * os, 0.58 * os, 0.95 * os));
+    outcropGeos.push(xformGeo(rockBase, ox + 0.85 * os, oy + 0.20 * os, oz + 0.42 * os,
+      ci * 0.9, ci * 0.6, -0.2, 0.72 * os, 0.42 * os, 0.68 * os));
+  });
+  const outcropMesh = new THREE.Mesh(mergeGeometries(outcropGeos),
+    std({ color: 0xb57c44, roughness: 0.96 }));
+  outcropMesh.castShadow = true;
+  outcropMesh.receiveShadow = true;
+  scene.add(outcropMesh);
+
+  const dark = std({ color: 0x374151, roughness: 0.6, metalness: 0.35 });
+  const hoardMap = hoardingTexture();
+  // Main billboard north-east, angled toward the yard
+  const bb = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.6, 0.18),
+    std({ color: 0x2a7d8c, roughness: 0.8 }));
+  board.position.y = 4.4; board.castShadow = true; bb.add(board);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(6.9, 2.35),
+    new THREE.MeshBasicMaterial({ map: hoardMap }));
+  face.position.set(0, 4.4, 0.11); bb.add(face);
+  [-2.6, 2.6].forEach(px => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 4.4, 0.24), dark);
+    post.position.set(px, 2.2, -0.1); post.castShadow = true; bb.add(post);
+  });
+  bb.position.set(26, backdropHeightAt(26, -40) - 0.4, -40);
+  bb.rotation.y = -0.5;
+  scene.add(bb);
+
+  // Second half-buried distant sign higher up the NE dune ridge (depth scale cue)
+  const farSign = new THREE.Group();
+  const farBoard = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.65, 0.16),
+    std({ color: 0x2a7d8c, roughness: 0.85 }));
+  farBoard.position.y = 1.35; farSign.add(farBoard);
+  const farFace = new THREE.Mesh(new THREE.PlaneGeometry(4.35, 1.45),
+    new THREE.MeshBasicMaterial({ map: hoardMap }));
+  farFace.position.set(0, 1.35, 0.10); farSign.add(farFace);
+  farSign.position.set(34, backdropHeightAt(34, -68) - 0.35, -68);
+  farSign.rotation.set(0.06, -0.46, -0.05);
+  scene.add(farSign);
+
+  // Red/white barriers under the billboard
+  const stripe = stripeTexture('#f3f4f6', '#dc2626');
+  [[24.5, -38.5, 0.4], [28.5, -37.5, 0.25]].forEach(([x, z, ry]) => {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.55, 0.18),
+      std({ map: stripe, roughness: 0.85 }));
+    bar.position.set(x, backdropHeightAt(x, z) + 0.75, z);
+    bar.rotation.y = ry;
+    bar.castShadow = true;
+    scene.add(bar);
+    [-1.05, 1.05].forEach(off => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.8, 0.14), dark);
+      leg.position.set(x + Math.cos(ry) * off,
+        backdropHeightAt(x, z) + 0.4, z - Math.sin(ry) * off);
+      scene.add(leg);
+    });
+  });
+  // One streetlight north, clear of the gate corridor
+  const lampG = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.2, 8), dark);
+  pole.position.y = 3.1; pole.castShadow = true; lampG.add(pole);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 0.1), dark);
+  arm.position.set(-0.7, 6.05, 0); lampG.add(arm);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.32),
+    std({ color: 0x1f2937, roughness: 0.5, emissive: 0xffe9a8, emissiveIntensity: 0.9 }));
+  head.position.set(-1.35, 5.98, 0); lampG.add(head);
+  lampG.position.set(19.5, backdropHeightAt(19.5, -37), -37);
+  scene.add(lampG);
+
+  makeDesertPebbles();
+}
+function makeDunes() {
+  makeSkyDome();
+  makeBackdropTerrain();
+  makeBackdropDust();
+  makeBackdropProps();
+  applyBackdropPalette(currentStage);
+}
+
 
 /* ---------------- Phase 4 storm wall (Hero, PHASE4-STORMS s.3.1 + s.8) ----
    29 billboard plumes on the north arc (bearing 300..060, radius 100..115,
@@ -3852,19 +5429,6 @@ function updateStormWall(dt, phase, t) {
   stormWallTex.offset.x = (st.clock * 0.02) % 1; // 0.02/s scroll (s.3.1)
 }
 
-function makeClouds() {
-  const mat = std({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.9 });
-  for (let i = 0; i < 7; i++) {
-    const cl = new THREE.Group();
-    for (let j = 0; j < 3; j++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(2.4 + Math.random() * 1.6, 10, 8), mat);
-      s.scale.y = 0.45; s.position.set(j * 3 - 3, Math.random(), 0);
-      cl.add(s);
-    }
-    cl.position.set((Math.random() - .5) * 140, 26 + Math.random() * 10, (Math.random() - .5) * 140);
-    scene.add(cl);
-  }
-}
 
 function initScene() {
   // Colour pipeline (r149): proper sRGB working space + physical lights,
@@ -3880,30 +5444,30 @@ function initScene() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(currentStage.palette.sky); // stage sky
-  scene.fog = new THREE.Fog(currentStage.palette.sky, 65, 190); // same colour as the sky
+  const initHaze = currentStage.palette.skyHaze || currentStage.palette.skyHorizon || currentStage.palette.sky;
+  scene.background = new THREE.Color(initHaze);
+  scene.fog = new THREE.Fog(initHaze, 70, 245); // horizon haze colour, synced with skyDome
   scene.environment = makeEnvironment();
 
-  camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 400);
+  camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 450);
   camera.rotation.order = 'YXZ';
   camera.position.set(0, 1.7, 14);
   scene.add(camera);
 
-  // B6 lighting: one strong low warm sun (long soft shadows) and a weak
-  // hemisphere with a warm-brown ground bounce so shadowed sand stays
-  // warm brown (not grey, not green). No cool fill: blue fill over the
-  // warm ground bounce turned the shadows olive/green (coordinator
-  // review), so the hemisphere alone carries the shadow side.
-  scene.add(new THREE.HemisphereLight(0xe8dcca, 0xa4703f, 0.65));
-  sun = new THREE.DirectionalLight(0xffe0b8, 3.2);
+  // Clear desert daylight: soft sky-to-warm-sand hemisphere fill so shadows
+  // stay warm and readable without washing out colours, plus one crisp warm
+  // directional sun with a wide fitted PCFSoft shadow frustum covering the
+  // whole fenced lot and nearby dunes/palms.
+  scene.add(new THREE.HemisphereLight(0xdcebff, 0xd49456, 1.05));
+  sun = new THREE.DirectionalLight(0xfff0d4, 2.75);
   sun.castShadow = true;
   const isMobile = (window.devicePixelRatio || 1) > 1.5 || (window.innerWidth < 820);
   sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
-  sun.shadow.camera.left = -11; sun.shadow.camera.right = 11;
-  sun.shadow.camera.top = 11; sun.shadow.camera.bottom = -11;
-  sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 120;
-  sun.shadow.bias = -0.0001; sun.shadow.normalBias = 0.03;
-  sun.shadow.radius = 2;
+  sun.shadow.camera.left = -36; sun.shadow.camera.right = 36;
+  sun.shadow.camera.top = 36; sun.shadow.camera.bottom = -36;
+  sun.shadow.camera.near = 1.0; sun.shadow.camera.far = 145;
+  sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.035;
+  sun.shadow.radius = 2.5;
   scene.add(sun);
   scene.add(sun.target);
 
@@ -3911,42 +5475,31 @@ function initScene() {
   sandView = new SandView(field);
   sandView.uniforms.uTintA.value.set(currentStage.palette.tintA);
   sandView.uniforms.uTintB.value.set(currentStage.palette.tintB);
+  if (sandView.setZones) sandView.setZones(currentStage);
   scene.add(sandView.mesh);
 
-  // Issue #18: the old plain grey curb slab on the lot's north edge read
-  // as a mysterious flat slab from the sand valley. It is now a wooden
-  // boardwalk threshold — segmented planks with a centre step down to
-  // the sand — so the lot/sand boundary is a readable element.
-  const plankMats = [0x9a6b3f, 0x8a5f36, 0xa87948].map(c =>
-    std({ color: c, roughness: 0.9 }));
-  for (let i = 0; i < 15; i++) {
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.14, 0.95),
-      plankMats[i % plankMats.length]);
-    plank.position.set(-14 + i * 2, 0.1, 1.75);
-    plank.receiveShadow = true; plank.castShadow = true;
-    scene.add(plank);
-  }
-  const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, 0.7),
-    std({ color: 0x6b4423, roughness: 0.9 }));
-  step.position.set(0, 0.05, 1.02); step.receiveShadow = true; scene.add(step);
-  // ART-DIRECTION 4.1: light concrete edge strip on the west, east and
-  // south sides of the lot (the north edge is the boardwalk). Flush
-  // enough to walk over, so it deliberately gets no collider.
-  const edgeMat = std({ color: 0xb7ab97, roughness: 0.95 });
-  for (const sx of [-14.94, 14.94]) {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 16), edgeMat);
-    strip.position.set(sx, 0.06, 10);
+  // Flush concrete perimeter edge strip along the west, east and south walls
+  // (no wooden plank barrier across the asphalt, so sand dunes roll naturally
+  // onto the clean paved lot).
+  const edgeMat = std({ color: 0xafa38f, roughness: 0.95 });
+  const lotMidZ = (YARD_WALL.zNorth + YARD_WALL.zSouth) / 2;
+  const lotLenZ = YARD_WALL.zSouth - YARD_WALL.zNorth;
+  for (const sx of [-YARD_WALL.x + 0.14, YARD_WALL.x - 0.14]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.016, lotLenZ), edgeMat);
+    strip.position.set(sx, 0.022, lotMidZ);
     strip.receiveShadow = true;
     scene.add(strip);
   }
-  const southStrip = new THREE.Mesh(new THREE.BoxGeometry(29.76, 0.02, 0.12), edgeMat);
-  southStrip.position.set(0, 0.06, 17.94);
+  const southStrip = new THREE.Mesh(new THREE.BoxGeometry(YARD_WALL.x * 2 - 0.32, 0.016, 0.16), edgeMat);
+  southStrip.position.set(0, 0.022, YARD_WALL.zSouth - 0.14);
   southStrip.receiveShadow = true;
   scene.add(southStrip);
 
   makeYardApron();
-  makeHopper(); makeTerminal(); makeHub(); makeGate(); makeFences(); makeLotProps();
-  makeDunes(); makeStormWall(); makeClouds();
+  makeHopper(); makeTerminal();
+  makeHub();
+  makeGate(); makeFences(); makeLotProps();
+  makeDunes(); makeStormWall();
   buildDecorations(currentStage);
   initParticles();
   buildHandTool();
@@ -4029,7 +5582,17 @@ function buildHandTool() {
     sandMound.position.set(built.moundPos[0], built.moundPos[1], built.moundPos[2]);
     sandMound.visible = false;
     pose.add(sandMound);
-    toolRig = { kind: 'dig', built };
+    /* The pour leaves from the blade's low rim, which is a different point
+       on every tool: the bowl rim of the spoon, the lip of the trowel, the
+       cutting edge of the shovel. Anchor it on each model's own geometry
+       (built.group is still at identity here) so the stream never starts
+       in mid-air beside the tool. */
+    const bb = new THREE.Box3().setFromObject(built.group);
+    const rim = new THREE.Vector3(
+      built.moundPos[0],
+      built.moundPos[1] - (bb.max.y - bb.min.y) * 0.04,
+      built.moundPos[2] + (bb.max.z - built.moundPos[2]) * 0.82);
+    toolRig = { kind: 'dig', built, pourEdge: rim };
   }
   handTool.add(pose);
   // Same B3 framing as animate() in core.js (which overwrites this every

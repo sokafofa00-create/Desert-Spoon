@@ -90,12 +90,16 @@ class SandField {
   /* Cells the bowl may take from: the plot, plus any cell inside the yard
      bounds that the plot mask skipped. The plot is depth > 0.05 at build, so
      the thin apron at the lot edge (2-5 cm, plainly sand on screen) was left
-     out and could not be dug. The decorative dunes outside the yard stay off
-     limits, so nothing outside the play area can be drained. */
+     out and could not be dug. The wall-centre line itself is included: its
+     0.5 m heightfield vertices are what draw the visible strip against the
+     container wall, so excluding them left sand that could never be
+     collected. Cells beyond that line stay off limits, so the decorative
+     dunes outside the yard cannot be drained through the fence. */
   canDig(i, j) {
-    if (this.plot[j * this.nx + i]) return true;
     const x = this.x0 + i * this.cell, z = this.z0 + j * this.cell;
-    return Math.abs(x) <= YARD_X && Math.abs(z) <= YARD_Z;
+    const inYard = Math.abs(x) <= YARD_WALL.x &&
+      z >= YARD_WALL.zNorth && z <= YARD_WALL.zSouth;
+    return inYard;
   }
   canDigAt(x, z) {
     const i = Math.round((x - this.x0) / this.cell), j = Math.round((z - this.z0) / this.cell);
@@ -273,16 +277,25 @@ class SandField {
    references FIELD at definition time). */
 
 
-function lotMask(x, z) {
-  // 1 inside the lot (with a soft ~2 m blend), 0 outside
-  const dx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
-  const dz = Math.max(LOT.z0 - z, 0, z - LOT.z1);
-  const d = Math.hypot(dx, dz);
-  return 1 - Math.min(1, Math.max(0, (d - 0.5) / 2.5));
+function lotEdgeAt(x) {
+  // Sweeping wavy sand-to-asphalt boundary: organic lobes spilling onto the
+  // parking bays (z ~ 1.0..6.2), keeping hopper (z=10) & shop (z=13) clear.
+  return LOT.z0 + 1.35
+    + 2.15 * Math.sin(x * 0.25 + 0.55)
+    + 1.05 * Math.cos(x * 0.56 - 0.85)
+    + 0.45 * Math.sin(x * 1.15 + 1.4);
 }
-const YARD_X = 33, YARD_Z = 30; // the fenced play area (STAGES bounds)
+function lotMask(x, z) {
+  // 1 inside the lot (with a soft ~2.2 m blend across the wavy sand edge), 0 outside
+  const z0 = lotEdgeAt(x);
+  const dx = Math.max(LOT.x0 - x, 0, x - LOT.x1);
+  const dz = Math.max(z0 - z, 0, z - LOT.z1);
+  const d = Math.hypot(dx, dz);
+  return 1 - Math.min(1, Math.max(0, (d - 0.35) / 2.2));
+}
+const YARD_X = 15, YARD_Z = 28; // the fenced play area (STAGES bounds)
 function yardMask(x, z) {
-  // B7a: 1 inside the fenced yard (|x| <= 33, |z| <= 30), 0 outside,
+  // B7a: 1 inside the fenced yard (|x| <= 17, |z| <= 28), 0 outside,
   // smoothstep over 1.5 m outside the fence line, so the base is flat
   // asphalt level everywhere inside and dunes only rise beyond it.
   const dx = Math.max(Math.abs(x) - YARD_X, 0);
@@ -291,12 +304,31 @@ function yardMask(x, z) {
   const t = Math.min(1, Math.max(0, d / 1.5));
   return 1 - t * t * (3 - 2 * t);
 }
+function smaxSand(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + h * h * k * 0.25;
+}
+function sandSmoothstep(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
 function buildField(stage) {
   const L = stage.layout, FD = stage.bounds.field;
   const f = new SandField(FD.nx, FD.nz, FD.cell, FD.x0, FD.z0, 34);
   const fbm = makeNoise2D(L.seed);
+  const fbm2 = makeNoise2D(L.seed ^ 0x5a7d3);
   const rand = mulberry32(L.moundSeed);
-  const moundH = L.mounds.map(() => L.moundHMin + rand() * L.moundHRange);
+  const moundDefs = L.mounds.map(([mx, mz]) => {
+    const hPeak = (L.moundHMin + rand() * L.moundHRange) * 1.12;
+    const ang = -0.34 + (rand() - 0.5) * 0.52;
+    return {
+      mx, mz, hPeak,
+      ca: Math.cos(ang), sa: Math.sin(ang),
+      sigMajor: L.sigma * (1.85 + rand() * 0.45),
+      sigMinor: L.sigma * (1.05 + rand() * 0.25),
+      curve: (rand() - 0.35) * 0.055
+    };
+  });
   // B7a save migration: per-cell baseNew - baseOld, so restoreField can
   // shift a pre-B7a save's tops by exactly the base change and keep
   // every cell's sand depth (no refill, no lost sand).
@@ -306,24 +338,40 @@ function buildField(stage) {
       const k = j * f.nx + i;
       const x = f.x0 + i * f.cell, z = f.z0 + j * f.cell;
       const m = lotMask(x, z);
-      // dune swells: large low-frequency octave, 10-30 m wavelength.
-      // Kept gentle (max slope below the 34 deg angle of repose) so the
-      // build-time settle finishes fast and dunes don't slump away.
       let dune = 0.55 * fbm(x * 0.045, z * 0.045) + 0.2 * fbm(x * 0.13 + 5, z * 0.13 + 9);
-      dune = Math.max(0, dune) * 0.9; // 0..~0.9 m swells
+      dune = Math.max(0, dune) * 0.9;
       const baseOld = 0.02 + dune * (1 - m);
-      f.base[k] = 0.02 + dune * (1 - yardMask(x, z));
+      f.base[k] = 0.02 + dune * (1 - yardMask(x, z)) * (1 - m);
       f.baseShift[k] = f.base[k] - baseOld;
-      // sand depth: mound bumps + thin cover over the dunes, none on the lot
-      let depth = 0;
-      for (let s = 0; s < L.mounds.length; s++) {
-        const dx = x - L.mounds[s][0], dz = z - L.mounds[s][1];
-        const d2 = dx * dx + dz * dz;
-        depth += moundH[s] * Math.exp(-d2 / (2 * L.sigma * L.sigma));
+      // Continuous connected dune ridges instead of isolated conical bumps:
+      // domain-warped wind-aligned elliptical ridges merged with smooth-max
+      // over a rolling desert bed, feathering into organic tongues at the lot edge.
+      const wx = x + 1.05 * fbm2(x * 0.08 + 1.4, z * 0.08 - 2.7);
+      const wz = z + 1.05 * fbm2(x * 0.08 - 3.9, z * 0.08 + 5.1);
+      let ridgeDepth = 0;
+      for (let s = 0; s < moundDefs.length; s++) {
+        const md = moundDefs[s];
+        const dx = wx - md.mx, dz = wz - md.mz;
+        const u = dx * md.ca + dz * md.sa;
+        const v = (-dx * md.sa + dz * md.ca) + md.curve * u * u;
+        const sv = v < 0 ? md.sigMinor * 1.22 : md.sigMinor * 0.86;
+        const mh = md.hPeak * Math.exp(-0.5 * ((u * u) / (md.sigMajor * md.sigMajor) + (v * v) / (sv * sv)));
+        ridgeDepth = smaxSand(ridgeDepth, mh, 0.82);
       }
-      depth += L.cover * (1 - m) * (0.7 + 0.3 * fbm(x * 0.3, z * 0.3));
+      const lotEdgeZ = lotEdgeAt(x) + 0.55 * fbm(x * 0.16 + 3.7, z * 0.16 - 1.9);
+      const sandSpan = 1 - sandSmoothstep(-4.2, 0.85, z - lotEdgeZ);
+      const bedWave = 0.5 + 0.5 * fbm(x * 0.055 + 2.3, z * 0.055 - 4.1);
+      const bedCrest = 1 - Math.abs(fbm2(x * 0.068 - 5.2, z * 0.068 + 1.8));
+      // Soft, flowing high dune peaks + gentle rolling valleys inside the yard
+      const highWave = Math.pow(Math.max(0, bedCrest), 1.45) * 1.15 * sandSmoothstep(-2.0, -11.0, z);
+      const bed = (L.cover * 1.2 + (0.18 + 0.32 * bedWave + highWave)) * sandSpan;
+      const wallDist = Math.min(Math.abs(YARD_WALL.x - Math.abs(x)), Math.abs(z - YARD_WALL.zNorth));
+      const gateClear = z < -22.5 ? sandSmoothstep(3.6, 7.2, Math.abs(x)) : 1;
+      const wallBank = (0.42 * Math.exp(-wallDist / 3.2) * (0.65 + 0.35 * bedWave)) * sandSpan * gateClear;
+      const depth = Math.max(0, (smaxSand(ridgeDepth * 1.18, bed, 0.95) + wallBank) * (1 - m));
       f.top[k] = f.base[k] + depth;
-      f.plot[k] = depth > 0.05 ? 1 : 0;
+      const inWall = Math.abs(x) <= YARD_WALL.x && z >= YARD_WALL.zNorth && z <= YARD_WALL.zSouth;
+      f.plot[k] = (depth > 0.05 && inWall) ? 1 : 0;
     }
   }
   f.settleAll(80); // mounds slump to the angle of repose, like real sand
@@ -376,51 +424,68 @@ function normalTextureFromHeight(size, heightFn, strength) {
    flipped dark->light at every repeat edge: sampled at wuv * 0.22 that
    is a straight seam line every 4.55 m across the terrain, most visible
    where a tile boundary crosses a mound face (e.g. z ~ -13.6). */
+let _rippleTex = null, _rippleNormTex = null;
 function rippleTexture() {
-  return canvasTexture(256, (g, s) => {
+  if (_rippleTex) return _rippleTex;
+  const rand = mulberry32(4191);
+  _rippleTex = canvasTexture(256, (g, s) => {
     const TAU = Math.PI * 2;
-    g.fillStyle = '#e6c07e'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#efc884'; g.fillRect(0, 0, s, s);
+    // Soft, subtle aeolian wind-ripple bands (gentle golden relief, never dark zebra stripes)
     for (let y = 0; y < s; y++) {
-      const wob = Math.sin(y * TAU * 4 / s) * 6 + Math.sin(y * TAU / s + 2) * 10;
-      for (let x = 0; x < s; x += 2) {
-        const v = Math.sin((x + wob) * TAU * 22 / s) * 0.5 + 0.5;
-        const a = 0.10 + v * 0.14;
-        g.fillStyle = v > 0.5 ? 'rgba(255,232,170,' + a + ')' : 'rgba(190,148,78,' + a + ')';
-        g.fillRect(x, y, 2, 1);
+      const wob = Math.sin(y * TAU * 2 / s) * 8 + Math.sin(y * TAU / s + 1.4) * 12;
+      for (let x = 0; x < s; x++) {
+        const ph = (x + wob) * TAU * 10 / s;
+        const asym = Math.sin(ph) + 0.22 * Math.sin(2 * ph);
+        const v = Math.max(0, Math.min(1, asym * 0.42 + 0.5));
+        if (v > 0.5) {
+          g.fillStyle = 'rgba(255,240,196,' + ((v - 0.5) * 0.16) + ')';
+        } else {
+          g.fillStyle = 'rgba(208,154,84,' + ((0.5 - v) * 0.14) + ')';
+        }
+        g.fillRect(x, y, 1, 1);
       }
     }
     const wrapped = (draw) => {
       for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) draw(ox, oy);
     };
-    for (let i = 0; i < 40; i++) {
-      const r = 12 + Math.random() * 30, x = Math.random() * s, y = Math.random() * s;
-      const col = Math.random() < .5 ? 'rgba(214,164,72,0.28)' : 'rgba(255,226,150,0.28)';
+    // Soft broad mineral warmth patches (subtle, never blotchy)
+    for (let i = 0; i < 24; i++) {
+      const r = 18 + rand() * 36, x = rand() * s, y = rand() * s;
+      const col = rand() < 0.5 ? 'rgba(208,150,68,0.14)' : 'rgba(255,234,172,0.16)';
       wrapped((ox, oy) => {
         const grad = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
         grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(255,226,150,0)');
         g.fillStyle = grad;
-        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, TAU); g.fill();
       });
     }
-    for (let i = 0; i < 260; i++) {
-      const x = Math.random() * s, y = Math.random() * s, r = Math.random() * 1.2 + 0.4;
-      g.fillStyle = 'rgba(255,255,255,' + (0.5 + Math.random() * 0.5) + ')';
+    // Fine quartz & dark mineral sand grains for crisp tactile surface texture
+    for (let i = 0; i < 1400; i++) {
+      const x = rand() * s, y = rand() * s, r = rand() * 0.85 + 0.3;
+      g.fillStyle = rand() < 0.64
+        ? 'rgba(255,248,220,' + (0.26 + rand() * 0.28) + ')'
+        : 'rgba(156,104,46,' + (0.22 + rand() * 0.24) + ')';
       wrapped((ox, oy) => {
-        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, TAU); g.fill();
       });
     }
   });
+  _rippleTex.anisotropy = 4;
+  return _rippleTex;
 }
 function rippleNormalTexture() {
-  // Whole periods per tile in both axes (was 5.49 u-periods, 3.09
-  // v-periods, wobble 1.10/0.30): the height function is now periodic
-  // with period 1, so the normal map repeats with no edge jump on the
-  // same 4.55 m tile boundary as the colour map.
-  return normalTextureFromHeight(256, (u, v) => {
+  if (_rippleNormTex) return _rippleNormTex;
+  _rippleNormTex = normalTextureFromHeight(256, (u, v) => {
     const TAU = Math.PI * 2;
-    const wob = Math.sin(v * TAU) * 0.12 + Math.sin(v * TAU + 2) * 0.2;
-    return Math.sin((u + wob) * TAU * 5) * 0.5 + Math.sin(v * TAU * 3) * 0.22;
-  }, 2.2);
+    const wob = Math.sin(v * TAU * 2) * 0.044 + Math.sin(v * TAU + 1.4) * 0.068;
+    const ph = (u + wob) * TAU * 5;
+    const primary = Math.sin(ph) + 0.22 * Math.sin(2 * ph);
+    const secondary = Math.sin((u * 10 + wob * 1.4) * TAU) * 0.14;
+    return primary * 0.38 + secondary + Math.sin(v * TAU * 2) * 0.05;
+  }, 1.45);
+  _rippleNormTex.anisotropy = 4;
+  return _rippleNormTex;
 }
 /* Loose dug sand: lumpier, damper, darker. */
 function looseTexture() {
@@ -476,75 +541,60 @@ function looseNormalTexture() {
   }, 3.0);
 }
 function asphaltTexture() {
-  // ART-DIRECTION 4.1: warm grey-brown slab, worn off-white bay lines.
-  // B7a: repeat 9 x 8 over the 66 x 60 yard apron, so one tile covers
-  // 7.33 x 7.5 m (same line density as the old lot). Bay rows sit in
-  // the middle band of each tile (canvas y 22%..78%); the same asphalt
-  // now runs under the whole yard, so digging anywhere inside the
-  // fence reaches it.
+  // Clean, cohesive warm-charcoal asphalt grain texture (seamless 512 tile).
+  // True-scale anti-aliased parking stall markings and warm edge dust are
+  // rendered in world space by makeYardApron() so bay lines are crisp and
+  // properly proportioned across the 30 x 52 m fenced lot.
+  const rand = mulberry32(7117);
   const tex = canvasTexture(512, (g, s) => {
-    g.fillStyle = '#7a6f64'; g.fillRect(0, 0, s, s);
-    // soft foreground variation toward the darker asphalt tone
-    for (let i = 0; i < 10; i++) {
-      const x = Math.random() * s, y = Math.random() * s, r = 60 + Math.random() * 110;
-      const grad = g.createRadialGradient(x, y, 0, x, y, r);
-      grad.addColorStop(0, 'rgba(102,90,78,0.38)'); grad.addColorStop(1, 'rgba(102,90,78,0)');
-      g.fillStyle = grad;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#736c63'; g.fillRect(0, 0, s, s);
+    const wrapped = (draw) => {
+      for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) draw(ox, oy);
+    };
+    // Subtle broad tonal variation (clean paved surface, never muddy stains)
+    for (let i = 0; i < 14; i++) {
+      const x = rand() * s, y = rand() * s, r = 55 + rand() * 95;
+      const col = i % 2 === 0 ? 'rgba(92,84,75,0.16)' : 'rgba(134,125,113,0.14)';
+      wrapped((ox, oy) => {
+        const grad = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        grad.addColorStop(0, col); grad.addColorStop(1, 'rgba(115,108,99,0)');
+        g.fillStyle = grad;
+        g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
+      });
     }
-    for (let i = 0; i < 3200; i++) {
-      g.fillStyle = Math.random() < .5 ? 'rgba(0,0,0,.25)' : 'rgba(255,240,214,.08)';
-      g.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+    // Fine mineral aggregate stones (crisp pavement grain up close)
+    for (let i = 0; i < 4200; i++) {
+      const x = rand() * s, y = rand() * s;
+      const sz = rand() < 0.75 ? 1.5 : 2.2;
+      const pick = rand();
+      g.fillStyle = pick < 0.45 ? 'rgba(42,38,34,0.22)'
+        : pick < 0.82 ? 'rgba(156,147,135,0.18)'
+        : 'rgba(218,202,174,0.12)';
+      g.fillRect(x, y, sz, sz);
     }
-    for (let i = 0; i < 8; i++) {
-      const x = Math.random() * s, y = Math.random() * s, r = 14 + Math.random() * 26;
-      const grad = g.createRadialGradient(x, y, 0, x, y, r);
-      grad.addColorStop(0, 'rgba(32,26,20,0.32)'); grad.addColorStop(1, 'rgba(32,26,20,0)');
-      g.fillStyle = grad;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-    }
-    // bay lines: three bays per tile (7.33 / 3 = 2.44 m bays), worn
-    // off-white, 0.12 m wide (0.12 / 7.33 * 512 = 8 px), butt caps.
-    // The bay dividers are dashed: 1.8 m dash + 1.2 m gap along z is
-    // 1.8 / 7.5 * 512 = 123 px on, 1.2 / 7.5 * 512 = 82 px off. The
-    // back-of-bay and aisle-edge lines closing each row stay solid.
-    const bayTop = s * 0.22, bayBot = s * 0.78;
-    g.strokeStyle = '#f2ecdc'; g.lineWidth = 8; g.lineCap = 'butt';
-    g.setLineDash([123, 82]);
-    for (const x of [0, s / 3, 2 * s / 3, s]) {
-      g.beginPath(); g.moveTo(x, bayTop); g.lineTo(x, bayBot); g.stroke();
-    }
-    g.setLineDash([]);
-    for (const y of [bayTop, bayBot]) {
-      g.beginPath(); g.moveTo(0, y); g.lineTo(s, y); g.stroke();
-    }
-    // hairline cracks: five seeded jagged walks, 1-2 px, dark and faint
-    const crackRand = mulberry32(7117);
-    g.strokeStyle = 'rgba(28,22,16,0.45)';
-    for (let c = 0; c < 5; c++) {
-      let cx = crackRand() * s, cy = crackRand() * s;
-      let ang = crackRand() * Math.PI * 2;
-      g.lineWidth = 1 + crackRand();
-      g.beginPath(); g.moveTo(cx, cy);
-      const segs = 6 + Math.floor(crackRand() * 6);
+    // Faint, realistic hairline tar cracks (wrapped seamlessly)
+    g.strokeStyle = 'rgba(36,31,27,0.26)';
+    for (let c = 0; c < 3; c++) {
+      let cx = rand() * s, cy = rand() * s;
+      let ang = rand() * Math.PI * 2;
+      const pts = [[cx, cy]];
+      const segs = 5 + Math.floor(rand() * 5);
       for (let i = 0; i < segs; i++) {
-        ang += (crackRand() - 0.5) * 1.1;
-        const len = 14 + crackRand() * 30;
+        ang += (rand() - 0.5) * 0.85;
+        const len = 14 + rand() * 24;
         cx += Math.cos(ang) * len; cy += Math.sin(ang) * len;
-        g.lineTo(cx, cy);
+        pts.push([cx, cy]);
       }
-      g.stroke();
-    }
-    // wear: knock the paint back and scuff it with asphalt-coloured flecks
-    g.fillStyle = 'rgba(38,32,26,0.12)'; g.fillRect(0, 0, s, s);
-    g.fillStyle = 'rgba(122,111,100,0.55)';
-    for (let i = 0; i < 260; i++) {
-      g.fillRect(Math.random() * s, bayTop + Math.random() * (bayBot - bayTop),
-        2 + Math.random() * 5, 2);
+      g.lineWidth = 1.1;
+      wrapped((ox, oy) => {
+        g.beginPath();
+        pts.forEach((p, idx) => idx ? g.lineTo(p[0] + ox, p[1] + oy) : g.moveTo(p[0] + ox, p[1] + oy));
+        g.stroke();
+      });
     }
   });
-  tex.repeat.set(9, 8);
-  tex.anisotropy = 8; // bay lines converge without shimmer at a distance
+  tex.repeat.set(7, 12);
+  tex.anisotropy = 8;
   return tex;
 }
 function fenceTexture(colorA, colorB) {
@@ -594,6 +644,81 @@ function stripeTexture(colorA, colorB) {
    instead of per-stage). Both are opaque and repeat; every mark is
    drawn at all 9 wrap offsets, like ripple/loose, so the tile repeats
    with no seam. Seeded, so every boot draws the same crust/glass. */
+const _zoneTexCache = {};
+function hexToRgb01(hex) {
+  const c = new THREE.Color(hex);
+  return [c.r, c.g, c.b];
+}
+function stageZoneTexture(stage, field) {
+  const id = (stage && stage.id) || 'default';
+  if (_zoneTexCache[id]) return _zoneTexCache[id];
+  if (!stage || typeof zonesForStage !== 'function' || typeof SAND_TYPES === 'undefined') {
+    return white1x1();
+  }
+  const S = 64;
+  const fbm = makeNoise2D((stage.layout && stage.layout.seed) || 1337);
+  const baseRgb = hexToRgb01(stage.palette.tintA);
+  const buf = new Float32Array(S * S * 3);
+  const tmp = new Float32Array(S * S * 3);
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const x = field.x0 + (i / (S - 1)) * field.width;
+      const z = field.z0 + (j / (S - 1)) * field.depth;
+      const wx = x + fbm(x * 0.11 + 4.1, z * 0.11 - 2.3) * 3.8;
+      const wz = z + fbm(x * 0.11 - 5.4, z * 0.11 + 1.9) * 3.8;
+      const zone = typeof zoneAt === 'function' ? zoneAt(wx, wz, stage) : null;
+      const st = zone && SAND_TYPES[zone.sandType];
+      const zRgb = st ? hexToRgb01(st.tint) : baseRgb;
+      const o = (j * S + i) * 3;
+      for (let c = 0; c < 3; c++) {
+        const ratio = zRgb[c] / Math.max(0.06, baseRgb[c]);
+        buf[o + c] = Math.max(0.55, Math.min(1.38, 1 + (ratio - 1) * 0.72));
+      }
+    }
+  }
+  // 3 passes of 3x3 smooth box blur so zone borders blend naturally over ~5 m
+  for (let pass = 0; pass < 3; pass++) {
+    for (let j = 0; j < S; j++) {
+      for (let i = 0; i < S; i++) {
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let dj = -1; dj <= 1; dj++) {
+          const jj = Math.max(0, Math.min(S - 1, j + dj));
+          for (let di = -1; di <= 1; di++) {
+            const ii = Math.max(0, Math.min(S - 1, i + di));
+            const k = (jj * S + ii) * 3;
+            r += buf[k]; g += buf[k + 1]; b += buf[k + 2]; n++;
+          }
+        }
+        const o = (j * S + i) * 3;
+        tmp[o] = r / n; tmp[o + 1] = g / n; tmp[o + 2] = b / n;
+      }
+    }
+    buf.set(tmp);
+  }
+  const data = new Uint8Array(S * S * 4);
+  for (let k = 0; k < S * S; k++) {
+    // Store around 0.5 (= neutral 1.0x multiplier, range 0.0..2.0x)
+    data[k * 4] = Math.max(0, Math.min(255, Math.round(buf[k * 3] * 127.5)));
+    data[k * 4 + 1] = Math.max(0, Math.min(255, Math.round(buf[k * 3 + 1] * 127.5)));
+    data[k * 4 + 2] = Math.max(0, Math.min(255, Math.round(buf[k * 3 + 2] * 127.5)));
+    data[k * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  _zoneTexCache[id] = tex;
+  return tex;
+}
+let _neutralZoneTex = null;
+function neutralZoneTex() {
+  if (!_neutralZoneTex) {
+    _neutralZoneTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat);
+    _neutralZoneTex.needsUpdate = true;
+  }
+  return _neutralZoneTex;
+}
 let _white1x1 = null, _crustTex = null, _glassTex = null;
 function white1x1() {
   if (!_white1x1) _white1x1 = canvasTexture(1, (g) => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1, 1); });
@@ -855,6 +980,9 @@ uniform sampler2D uRipple;
 uniform sampler2D uRippleN;
 uniform sampler2D uLoose;
 uniform sampler2D uLooseN;
+uniform sampler2D uZoneMap;
+uniform vec4 uGrid;
+uniform vec2 uFieldSpan;
 uniform vec3 uTintA;
 uniform vec3 uTintB;
 uniform vec3 uSunDir;
@@ -878,107 +1006,163 @@ float sandNoise(vec2 p) {
   float c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
+// Sparse procedural desert pebbles: returns vec3(mask, shadeBias, toneSeed)
+vec3 sandPebbles(vec2 p, float scale, float density) {
+  vec2 sp = p * scale;
+  vec2 cell = floor(sp);
+  vec2 f = fract(sp) - 0.5;
+  float seed = h21(cell);
+  if (seed < density) return vec3(0.0);
+  vec2 off = vec2(h21(cell + 7.3), h21(cell + 19.1)) - 0.5;
+  vec2 d = f - off * 0.52;
+  // Slightly elliptical pebble orientation
+  float ang = seed * 6.28318;
+  float ca = cos(ang), sa = sin(ang);
+  vec2 dr = vec2(d.x * ca - d.y * sa, (d.x * sa + d.y * ca) * 1.32);
+  float rad = 0.14 + 0.15 * h21(cell + 31.7);
+  float dist = length(dr);
+  float m = 1.0 - smoothstep(rad * 0.55, rad, dist);
+  float hi = clamp(dot(normalize(vec2(-d.x, -d.y) + 1e-4), normalize(uSunDir.xz)), -1.0, 1.0);
+  return vec3(m, hi, h21(cell + 53.9));
+}
 `;
 const SAND_FRAG_DISCARD = `
+// Outside the container wall, backdropTerrain owns the desert right up to
+// the outer wall face (keeping only the 3.2 m north gate threshold here),
+// eliminating any flat-skirt seam behind the fence and cutting fragment cost.
+if (abs(vW.x) > uYardHalf.x + 0.11 || vW.z > 24.11 ||
+    vW.z < -31.2 || (vW.z < -28.11 && abs(vW.x) > 5.4)) {
+  discard;
+}
 if (vCliff > 0.001) {
   vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
   if (abs(fn.y) < 0.5) discard;
 }
-// Organic edge feather (#17, retuned B7a): thin sand does not end on
-// the rectangular plot contour or on a fixed depth line where it meets
-// the asphalt. The effective depth is perturbed by two scales of
-// world-space noise, so spilled sand thins out in irregular tongues,
-// and the yard boundary itself is noise-warped by about +-1.3 m.
-// Inside the yard the sand ends on a solid noise contour (below);
-// outside the yard nothing is discarded (the mesh is the
-// ground there), thin/scraped areas shade as packed earth instead of
-// see-through holes. B7a scale: the static cover is 8-12 cm, so the
-// old 0.09 feather would sieve the whole yard over the asphalt; the
-// 0.025 feather with gentler noise keeps level sand solid and the
-// sand/asphalt edge a soft irregular lip, not a cut line.
+float nMacro = sandNoise(vW.xz * 0.12 + 3.4);
+float nMacro2 = sandNoise(vW.xz * 0.12 + vec2(11.7, 5.9));
 float nBig = sandNoise(vW.xz * 0.42 + 1.3);
 float nMid = sandNoise(vW.xz * 1.9 + 7.1);
 float nGx = sandNoise(vW.xz * 1.9 + vec2(0.45, 0.0) + 7.1) - nMid;
 float nGz = sandNoise(vW.xz * 1.9 + vec2(0.0, 0.45) + 7.1) - nMid;
-float featherDepth = vDepth + (nBig - 0.5) * 0.03 + (nMid - 0.5) * 0.012;
-float thinK = smoothstep(0.0, 0.025, featherDepth);
+float featherDepth = vDepth + (nBig - 0.5) * 0.032 + (nMid - 0.5) * 0.012;
+float thinK = smoothstep(0.0, 0.065, featherDepth);
 vec2 yardQ = abs(vW.xz) - uYardHalf;
 float yardD = length(max(yardQ, vec2(0.0))) + min(max(yardQ.x, yardQ.y), 0.0)
-           + (nBig - 0.5) * 2.6;
-// Name kept as inLotK for SAND_FRAG_ALBEDO's groundK (untouched, B7a);
-// it now means "inside the yard", where the asphalt apron is below.
-float inLotK = 1.0 - smoothstep(-0.5, 1.8, yardD);
-// Solid edge, no screen-door: the old per-pixel IGN discard left a
-// dotted strip on the asphalt wherever thinK was between 0 and 1
-// (a wide band at B7a depths), readable as a dot pattern from 3-4 m.
-// Instead the sand ends where a noise-perturbed depth crosses a
-// threshold: three world-space scales (nBig ~2.4 m tongues, nMid
-// ~0.5 m, nFine ~0.15 m nibbles) make the lip irregular at every
-// distance, with no per-pixel pattern. The -0.009 bias puts the
-// median contour at ~1.7 cm of depth, so dug-to-zero asphalt stays
-// clean (no leftover sand islands) while 3 cm and up is solid sand;
-// level cover (8-12 cm) is far above the threshold everywhere.
-float nFine = sandNoise(vW.xz * 6.5 + 11.3);
-float edgeDepth = vDepth - 0.009 + (nBig - 0.5) * 0.018
-                + (nMid - 0.5) * 0.008 + (nFine - 0.5) * 0.014;
-float edgeK = smoothstep(0.0, 0.016, edgeDepth);
+           + (nBig - 0.5) * 2.2;
+float inLotK = 1.0 - smoothstep(-0.4, 1.4, yardD);
+float nFine = sandNoise(vW.xz * 7.5 + 11.3);
+float edgeDepth = vDepth - 0.008 + (nBig - 0.5) * 0.022
+                + (nMid - 0.5) * 0.009 + (nFine - 0.5) * 0.013;
+float edgeK = smoothstep(0.0, 0.018, edgeDepth);
 if (mix(1.0, edgeK, inLotK) < 0.5) discard;
+// Soft blown-sand transition factor over the asphalt apron (0 right at the
+// outer sand dust lip, 1 once sand is >9 cm deep).
+float powderK = smoothstep(0.005, 0.095, vDepth + (nBig - 0.5) * 0.024 + (nFine - 0.5) * 0.01);
 `;
 const SAND_FRAG_ALBEDO = `
-vec2 suv = vec2(vW.x, -vW.z) + (vec2(nBig, nMid) - 0.5) * 0.55;
-// Phase 4 swept ground (PHASE4-STORMS s.3.4): uWindOffset shifts ONLY the
-// ripple/loose texture coordinates (max 0.7 m, set from stormState in
-// updateStormSand). Heightfield, dig state and save are untouched.
+// Smooth, long-wavelength contour warp (no high-frequency UV scramble),
+// so ripples run in coherent, sleek wind-sculpted desert waves.
+vec2 suv = vec2(vW.x, -vW.z) + (vec2(nMacro, nMacro2) - 0.5) * 1.35;
 vec2 wuv = suv + uWindOffset;
-vec3 rip = texture2D(uRipple, wuv * 0.22).rgb;
-vec3 rip2 = texture2D(uRipple, wuv * 0.053 + 0.37).rgb;
+vec3 rip = texture2D(uRipple, wuv * 0.24).rgb;
+vec3 rip2 = texture2D(uRipple, wuv * 0.062 + 0.37).rgb;
 vec3 loo = texture2D(uLoose, wuv * 0.45).rgb;
 float lum = dot(rip, vec3(0.333));
-vec3 dune = uTintA * (0.42 + 0.42 * lum) * (0.88 + 0.24 * dot(rip2, vec3(0.333)));
-vec3 dug = uTintB * (0.5 + 0.7 * dot(loo, vec3(0.333))) * 0.85;
+
+// Regional zone color variation (smoothly blurred across zone borders)
+vec2 zoneUv = clamp((vW.xz - uGrid.xy) / max(uFieldSpan, vec2(1.0)), 0.0, 1.0);
+vec3 zoneMult = texture2D(uZoneMap, zoneUv).rgb * 2.0;
+
+// Smooth light-to-dark dune gradation: warm sunlit crests -> rich golden
+// mid-slopes -> deep burnt-amber troughs & leeward slip-faces.
+vec3 Nw0 = normalize(vNW);
+float crestK = smoothstep(0.10, 1.55, vDepth);
+float sunFacing = clamp(dot(Nw0, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+vec3 crestTone = mix(uTintA, vec3(1.0, 0.90, 0.68), 0.16);
+vec3 troughTone = mix(uTintA * 0.88, uTintB * 1.10, 0.32);
+vec3 baseGrad = mix(troughTone, crestTone, clamp(crestK * 0.48 + sunFacing * 0.56 - 0.06, 0.0, 1.0));
+baseGrad *= mix(vec3(1.0), zoneMult, 0.62);
+
+vec3 dune = baseGrad * (0.84 + 0.24 * lum) * (0.94 + 0.12 * dot(rip2, vec3(0.333)));
+vec3 dug = (uTintB * mix(vec3(1.0), zoneMult, 0.45)) * (0.58 + 0.58 * dot(loo, vec3(0.333))) * 0.92;
 float dugK = smoothstep(0.0, 1.0, vDug);
 vec3 sandCol = mix(dune, dug, dugK);
-sandCol *= 1.0 - 0.12 * dugK * smoothstep(0.1, 1.2, vDepth);
-sandCol *= (0.93 + 0.14 * nBig) * (0.96 + 0.08 * nMid);
-vec3 earth = uTintB * 0.52 * (0.75 + 0.5 * nMid);
-float groundK = mix(thinK, mix(0.6, 1.0, smoothstep(0.5, 1.0, edgeK)), inLotK);
-sandCol = mix(earth, sandCol, groundK);
-// B2 wind-ripple lines: warped crest/trough bands across the surface
-// (~0.45 m wavelength), strongest on untouched sand, fading with
-// distance so they never shimmer or cost anything far away. Reuses
-// nBig/nMid, so this is a handful of ALU ops, no extra texture fetch.
-float rippleFade = (1.0 - smoothstep(14.0, 34.0, length(cameraPosition - vW)))
-                 * groundK * (1.0 - dugK * 0.55);
-float ripplePhase = (wuv.x * 0.82 + wuv.y * 0.57) * 14.0
-                  + (nBig - 0.5) * 6.0 + (nMid - 0.5) * 1.8;
-float rippleSin = sin(ripplePhase);
-float rippleCos = cos(ripplePhase);
-float crest = smoothstep(0.45, 0.95, rippleSin);
-float trough = 1.0 - smoothstep(-0.95, -0.45, rippleSin);
-sandCol *= 1.0 + (crest * 0.11 - trough * 0.09) * rippleFade;
-// Stages 3-4 ground overlay (STAGES-3-4 s.1.3): at uCrustK = 0 (yard,
-// wadi, and every stage until loadStage opts in) this mix is a no-op,
-// so those grounds stay pixel-identical. Salt pan sets 0.85, glass 0.75.
+sandCol *= 1.0 - 0.13 * dugK * smoothstep(0.1, 1.2, vDepth);
+sandCol *= (0.95 + 0.10 * nMacro) * (0.97 + 0.06 * nBig);
+
+float camDist = length(cameraPosition - vW);
+
+// Tactile fine sand grain & mineral grit (distance-faded to prevent shimmer)
+float grainFade = 1.0 - smoothstep(4.0, 13.5, camDist);
+float grainA = h21(floor(vW.xz * 48.0));
+float grainB = h21(floor(vW.xz * 19.0 + 7.3));
+float grainMod = (grainA - 0.5) * 0.13 + (grainB - 0.5) * 0.07;
+sandCol *= 1.0 + grainMod * grainFade * (0.35 + 0.65 * powderK);
+
+// Soft, natural aeolian wind ripples (warm golden crests, gentle amber troughs)
+float rippleFade = (1.0 - smoothstep(14.0, 36.0, camDist))
+                 * smoothstep(0.02, 0.12, vDepth) * (1.0 - dugK * 0.65);
+float slopeBend = (Nw0.x * 0.55 - Nw0.z * 0.82) * 1.15;
+float ripplePhase = (wuv.x * 0.80 + wuv.y * 0.60) * 10.5
+                  + (nMacro - 0.5) * 4.2 + (nBig - 0.5) * 1.15 + slopeBend;
+float rippleWave = sin(ripplePhase) + 0.22 * sin(2.0 * ripplePhase);
+float rippleDeriv = cos(ripplePhase) + 0.44 * cos(2.0 * ripplePhase);
+float crest = smoothstep(0.25, 1.12, rippleWave);
+float trough = 1.0 - smoothstep(-1.15, -0.25, rippleWave);
+sandCol = mix(sandCol, sandCol * 1.055 + vec3(0.015, 0.010, 0.002), crest * 0.55 * rippleFade);
+sandCol = mix(sandCol, sandCol * vec3(0.955, 0.935, 0.905), trough * 0.45 * rippleFade);
+
+// Fine wind-drift streaks (anisotropic blown-sand lines across crests & slopes)
+float streakFade = (1.0 - smoothstep(12.0, 32.0, camDist)) * (1.0 - dugK * 0.7) * smoothstep(0.03, 0.18, vDepth);
+vec2 windAlong = vec2(0.60, -0.80);
+vec2 windAcross = vec2(0.80, 0.60);
+vec2 streakUv = vec2(dot(wuv, windAlong) * 0.34, dot(wuv, windAcross) * 3.8 + (nBig - 0.5) * 1.6);
+float streak = smoothstep(0.56, 0.88, sandNoise(streakUv));
+sandCol *= 1.0 + streak * 0.085 * streakFade * (0.45 + 0.55 * crestK);
+
+// Small scattered desert pebbles & coarse mineral gravel in troughs / thin margins
+float pebDistFade = 1.0 - smoothstep(6.0, 15.0, camDist);
+float pebZone = (1.0 - crestK * 0.68) * (0.55 + 0.45 * (1.0 - powderK));
+vec3 pebA = vec3(0.0);
+vec3 pebB = vec3(0.0);
+if (pebDistFade > 0.01) {
+  pebA = sandPebbles(vW.xz, 13.0, 0.958);
+  pebB = sandPebbles(vW.xz + vec2(3.7, 8.1), 26.0, 0.945);
+}
+float pebMask = clamp((pebA.x + pebB.x * 0.75) * pebZone * pebDistFade, 0.0, 1.0);
+float pebTone = pebA.x > pebB.x ? pebA.z : pebB.z;
+float pebHi = pebA.x > pebB.x ? pebA.y : pebB.y;
+vec3 pebCol = mix(vec3(0.28, 0.22, 0.17), vec3(0.62, 0.53, 0.42), pebTone);
+pebCol *= 0.86 + 0.28 * pebHi;
+sandCol = mix(sandCol, pebCol, pebMask * 0.78);
+
+// Stages 3-4 ground overlay (STAGES-3-4 s.1.3)
 vec3 crust = texture2D(uCrust, suv * 0.30).rgb;
-sandCol = mix(sandCol, sandCol * crust * 1.25, uCrustK * groundK);
+sandCol = mix(sandCol, sandCol * crust * 1.25, uCrustK * thinK);
+
+// Keep the very bottom margin in a natural warm sand tone (no grey/dark rim)
+vec3 marginSand = mix(sandCol * 0.94, sandCol, smoothstep(0.0, 0.65, powderK));
+sandCol = mix(sandCol, marginSand, inLotK);
 diffuseColor.rgb = sandCol;
 `;
 const SAND_FRAG_NORMAL = `
 {
-  vec3 Nw = normalize(vNW);
+  // Flatten thin spilled sand smoothly onto the asphalt so 1 cm lips never cast a dark step
+  vec3 Nw = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(vNW), mix(1.0, smoothstep(0.0, 0.11, vDepth), inLotK)));
   vec3 T = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x);
   vec3 B = normalize(cross(Nw, T));
-  // Mid-scale organic normal perturbation, stronger on mound faces:
-  // breaks any straight cell-aligned shading lines left by the grid.
   float slopeK = clamp(1.0 - Nw.y, 0.0, 1.0);
-  Nw = normalize(Nw + (T * nGx + B * nGz) * (0.55 + 1.15 * slopeK)
-                     * (0.35 + 0.65 * groundK));
-  // B2: ripple crests catch the light, troughs shade (same phase as
-  // the albedo bands; B points along -Z, hence the +0.57 component).
-  Nw = normalize(Nw + (T * 0.82 + B * 0.57) * rippleCos * 0.16 * rippleFade);
-  vec3 nR = texture2D(uRippleN, wuv * 0.22).xyz * 2.0 - 1.0;
+  Nw = normalize(Nw + (T * nGx + B * nGz) * (0.42 + 0.95 * slopeK)
+                     * (0.25 + 0.75 * powderK));
+  // Subtle asymmetric ripple normal tilt + tactile sand micro-grain + pebble bump
+  vec2 gBump = vec2(h21(floor(vW.xz * 46.0)) - 0.5, h21(floor(vW.xz * 46.0 + 13.7)) - 0.5);
+  Nw = normalize(Nw + (T * 0.80 + B * 0.60) * rippleDeriv * 0.095 * rippleFade
+                    + (T * gBump.x + B * gBump.y) * 0.18 * grainFade * powderK
+                    + (T * pebHi + B * pebHi) * pebMask * 0.22);
+  vec3 nR = texture2D(uRippleN, wuv * 0.24).xyz * 2.0 - 1.0;
   vec3 nL = texture2D(uLooseN, wuv * 0.45).xyz * 2.0 - 1.0;
-  vec3 nt = normalize(mix(nR * vec3(1.15, 1.15, 1.0), nL * vec3(0.9, 0.9, 1.0), dugK));
+  float texFade = mix(0.22, 0.85, powderK);
+  vec3 nt = normalize(mix(nR * vec3(1.12 * texFade, 1.12 * texFade, 1.0), nL * vec3(0.9, 0.9, 1.0), dugK));
   vec3 nW = normalize(T * nt.x + B * nt.y + Nw * nt.z);
   normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
 }
@@ -1007,7 +1191,7 @@ const SAND_FRAG_EMISSIVE = `
     vec3 Nv = normalize(vNW);
     float sheen = pow(1.0 - max(dot(Nv, Vv), 0.0), 3.0)
                 * pow(max(dot(Nv, normalize(Vv + uSunDir)), 0.0), 20.0);
-    totalEmissiveRadiance += vec3(1.0, 0.9, 0.7) * sheen * 0.30 * uSparkle * rippleFade;
+    totalEmissiveRadiance += vec3(1.0, 0.9, 0.7) * sheen * 0.22 * uSparkle * rippleFade;
   }
 }
 `;
@@ -1034,9 +1218,11 @@ class SandView {
       uRippleN: { value: rippleNormalTexture() },
       uLoose: { value: looseTexture() },
       uLooseN: { value: looseNormalTexture() },
-      uTintA: { value: new THREE.Color('#e8b977') },
-      uTintB: { value: new THREE.Color('#c99a5e') },
-      uSunDir: { value: new THREE.Vector3(34, 22, 12).normalize() }, // B6 sun direction
+      uZoneMap: { value: typeof currentStage !== 'undefined' && currentStage ? stageZoneTexture(currentStage, field) : neutralZoneTex() },
+      uFieldSpan: { value: new THREE.Vector2(field.width, field.depth) },
+      uTintA: { value: new THREE.Color('#f2be68') },
+      uTintB: { value: new THREE.Color('#c48342') },
+      uSunDir: { value: new THREE.Vector3(32, 26, 14).normalize() },
       uTime: { value: 0 },
       uSparkle: { value: 1 },
       uWindOffset: { value: new THREE.Vector2(0, 0) },
@@ -1084,16 +1270,16 @@ class SandView {
         .replace('#include <normal_fragment_maps>', SAND_FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', SAND_FRAG_EMISSIVE);
     };
-    this.material.customProgramCacheKey = () => 'sand-v10'; // B7a edge: solid noise contour, no screen-door (was sand-v9)
+    this.material.customProgramCacheKey = () => 'sand-v11';
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid });
+      Object.assign(s.uniforms, { uH: u.uH, uGrid: u.uGrid, uYardHalf: u.uYardHalf });
       s.vertexShader = SAND_VERT_HEAD_DEPTH + s.vertexShader.replace('#include <begin_vertex>', SAND_VERT_BEGIN_DEPTH);
-      s.fragmentShader = 'varying float vDepth;\n' + s.fragmentShader.replace(
+      s.fragmentShader = 'uniform vec2 uYardHalf;\nvarying float vDepth;\nvarying vec3 vW;\n' + s.fragmentShader.replace(
         '#include <clipping_planes_fragment>',
-        '#include <clipping_planes_fragment>\nif (vDepth < 0.01) discard;');
+        '#include <clipping_planes_fragment>\nif (vDepth < 0.04 || abs(vW.x) > uYardHalf.x + 0.11 || vW.z > 24.11 || vW.z < -31.2 || (vW.z < -28.11 && abs(vW.x) > 5.4)) discard;');
     };
-    depthMat.customProgramCacheKey = () => 'sand-depth-v4';
+    depthMat.customProgramCacheKey = () => 'sand-depth-v5';
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.customDepthMaterial = depthMat;
     this.mesh.receiveShadow = true;
@@ -1187,6 +1373,9 @@ class SandView {
     this.uniforms.uCrust.value = tex;
     this.uniforms.uCrustK.value = Math.max(0, Math.min(1, k || 0));
   }
+  setZones(stage) {
+    this.uniforms.uZoneMap.value = stageZoneTexture(stage, this.field);
+  }
   /* mode 'dig': thin orange line at the dig point. mode 'ground':
      dimmer line on non-diggable ground (asphalt, feather edge,
      clamped horizon point), exactly under the crosshair, so the
@@ -1248,10 +1437,13 @@ function grainSpriteTexture() {
   rg.addColorStop(0.92, 'rgba(196,150,88,1)');
   rg.addColorStop(1, 'rgba(176,132,74,0)');
   g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 26; i++) { // speckle so big grains are not plain discs
-    g.fillStyle = Math.random() < 0.5 ? 'rgba(160,115,55,0.35)' : 'rgba(255,255,255,0.4)';
+  for (let i = 0; i < 48; i++) { // rich sand grain speckle on every flying particle
+    const col = i % 3 === 0 ? 'rgba(138,94,40,0.48)'
+      : i % 3 === 1 ? 'rgba(255,252,235,0.52)'
+      : 'rgba(196,142,72,0.42)';
+    g.fillStyle = col;
     g.beginPath();
-    g.arc(14 + Math.random() * 36, 14 + Math.random() * 36, 1 + Math.random() * 2.4, 0, Math.PI * 2);
+    g.arc(10 + Math.random() * 44, 10 + Math.random() * 44, 0.9 + Math.random() * 2.3, 0, Math.PI * 2);
     g.fill();
   }
   _grainTex = new THREE.CanvasTexture(c);
@@ -1502,40 +1694,72 @@ function grainCeiling() {
 function spawnParticles(point, n, radius) {
   if (!sandParticles) return;
   const sys = sandParticles;
-  const total = n * 2; // denser puff, still one capped pool
+  const total = n * 2;
   const tx = player.pos.x - point.x, tz = player.pos.z - point.z;
   const tl = Math.hypot(tx, tz) || 1;
-  const ceilY = grainCeiling(); // the vacuum's head: nothing may be drawn above it
-  // upward speed that still peaks at the ceiling, so a kick off a tall pile
-  // face cannot throw grains up over the tool
+  const ceilY = grainCeiling();
   const rise = (from) => ceilY === Infinity ? Infinity
     : Math.sqrt(Math.max(0, 2 * 9.8 * Math.max(0, ceilY - from)));
   for (let k = 0; k < total; k++) {
     const i = allocParticle(sys);
     if (i < 0) return;
     const a = Math.random() * Math.PI * 2;
-    const rr = Math.sqrt(Math.random()) * (radius || 0.2); // B11: anywhere on the dig disc
+    const rr = Math.sqrt(Math.random()) * (radius || 0.2);
     const x = point.x + Math.cos(a) * rr;
     const z = point.z + Math.sin(a) * rr;
     const y = Math.min(ceilY,
       (typeof field !== 'undefined' && field ? field.height(x, z) : point.y) + 0.03 + Math.random() * 0.08);
-    if (k % 7 === 6) { // dust: small share, faint, slow, slight growth
+    if (k % 4 === 3) { // rich billowing golden dust clouds
+      setParticle(sys, i, x, y + 0.04, z,
+        Math.cos(a) * (0.28 + Math.random() * 0.55) + (tx / tl) * 0.15,
+        Math.min(0.65 + Math.random() * 0.85, rise(y)),
+        Math.sin(a) * (0.28 + Math.random() * 0.55) + (tz / tl) * 0.15,
+        0.72 + Math.random() * 0.42,
+        0.24 + Math.random() * 0.20, 0.28 + Math.random() * 0.12, 1, point.y - 0.04);
+      sys.data[i].grow = 0.42;
+      sys.data[i].spin = (Math.random() - 0.5) * 2.2;
+    } else { // energetic grains kicked up and toward the player
+      const out = 0.45 + Math.random() * 1.15;
       setParticle(sys, i, x, y, z,
-        Math.cos(a) * (0.12 + Math.random() * 0.25),
-        Math.min(0.4 + Math.random() * 0.7, rise(y)),
-        Math.sin(a) * (0.12 + Math.random() * 0.25),
-        0.6 + Math.random() * 0.35,
-        0.18 + Math.random() * 0.14, 0.2 + Math.random() * 0.08, 1, point.y - 0.04);
-      sys.data[i].grow = 0.25;
-    } else { // grains: mostly fine, a few coarse, kicked up and outward
-      const out = 0.35 + Math.random() * 0.9;
-      setParticle(sys, i, x, y, z,
-        Math.cos(a) * out + (tx / tl) * 0.25,
-        Math.min(1.0 + Math.random() * 1.5, rise(y)),
-        Math.sin(a) * out + (tz / tl) * 0.25,
+        Math.cos(a) * out + (tx / tl) * 0.45,
+        Math.min(1.25 + Math.random() * 1.75, rise(y)),
+        Math.sin(a) * out + (tz / tl) * 0.45,
         0.45 + Math.random() * 0.35,
-        0.035 + Math.pow(Math.random(), 2) * 0.11, 0.98, 0, point.y - 0.04);
+        0.038 + Math.pow(Math.random(), 2) * 0.11, 0.98, 0, point.y - 0.04);
     }
+  }
+}
+/* Dense, textured sand-grain stream: many fine speckled sand grains &
+   small textured clumps lift from the dig disc and stream briskly into the
+   sand mound inside the held tool (kind 4 Bezier). */
+function spawnDigToTool(point, target, n, radius) {
+  if (!sandParticles || !target) return;
+  const total = Math.max(2, n * 2);
+  for (let s = 0; s < total; s++) {
+    const isClump = clumpParticles && Math.random() < 0.22;
+    const sys = isClump ? clumpParticles : sandParticles;
+    const i = allocParticle(sys);
+    if (i < 0) continue;
+    const a = Math.random() * Math.PI * 2;
+    const rr = Math.sqrt(Math.random()) * (radius || 0.35);
+    const sx = point.x + Math.cos(a) * rr;
+    const sz = point.z + Math.sin(a) * rr;
+    const sy = ((typeof field !== 'undefined' && field) ? field.height(sx, sz) : point.y) + 0.02 + Math.random() * 0.06;
+    const dur = 0.22 + Math.random() * 0.14;
+    const size = isClump ? 0.042 + Math.random() * 0.036 : 0.022 + Math.random() * 0.030;
+    setParticle(sys, i, sx, sy, sz, 0, 0, 0, dur, size, 0.98, 4, point.y - 0.04);
+    const d = sys.data[i];
+    const mx = (sx + target.x) * 0.5 + (Math.random() - 0.5) * 0.14;
+    const mz = (sz + target.z) * 0.5 + (Math.random() - 0.5) * 0.14;
+    const arcPeak = Math.max(sy, target.y) + 0.12 + Math.random() * 0.18;
+    d.sx = sx; d.sy = sy; d.sz = sz;
+    d.bx = sx + (mx - sx) * 0.45; d.by = sy + (arcPeak - sy) * 0.85; d.bz = sz + (mz - sz) * 0.45;
+    d.nx = mx + (target.x - mx) * 0.45; d.ny = arcPeak; d.nz = mz + (target.z - mz) * 0.45;
+    d.tx = target.x + (Math.random() - 0.5) * 0.035;
+    d.ty = target.y + (Math.random() - 0.5) * 0.030;
+    d.tz = target.z + (Math.random() - 0.5) * 0.035;
+    d.t = 0; d.dur = dur;
+    d.spin = (Math.random() - 0.5) * 11;
   }
 }
 /* Ballistic stream (sell animation): grains leave `from` with exactly the

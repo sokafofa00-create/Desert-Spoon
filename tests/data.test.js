@@ -90,20 +90,53 @@ test('stages are sane and unlock in order', () => {
   }
 });
 
-test('skills belong to real branches with real prerequisites', () => {
+test('the 48-skill radial tree is complete and connected', () => {
   const branchIds = new Set(BRANCHES.map(b => b.id));
-  assert.ok(branchIds.size >= 1);
-  for (const [id, s] of Object.entries(SKILLS)) {
+  const entries = Object.entries(SKILLS);
+  assert.equal(entries.length, 48);
+  assert.deepEqual(
+    Object.fromEntries(BRANCHES.map(b => [b.id,
+      entries.filter(([, s]) => s.branch === b.id).length])),
+    { vacuum: 10, logistics: 12, economy: 11, endurance: 8, exploration: 7 });
+
+  let totalCost = 0;
+  const positions = new Set();
+  for (const [id, s] of entries) {
     assert.ok(branchIds.has(s.branch), id + ' has unknown branch ' + s.branch);
-    assert.ok(s.max >= 1 && s.cost >= 1, id + ' max/cost must be positive');
-    assert.ok(s.name && s.desc, id + ' needs a name and description');
-    for (const req of Object.keys(s.requires || {})) {
+    assert.ok([0, 1, 3].includes(s.cost), id + ' cost must be 0, 1 or 3');
+    assert.ok(s.name && s.desc && s.stat && s.icon, id + ' needs display data');
+    assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y), id + ' needs a position');
+    const pos = s.x + ':' + s.y;
+    assert.ok(!positions.has(pos), id + ' overlaps another skill at ' + pos);
+    positions.add(pos);
+    totalCost += s.cost;
+    for (const req of s.requiresAny || []) {
       assert.ok(SKILLS[req], id + ' requires unknown skill ' + req);
       assert.notEqual(req, id, id + ' cannot require itself');
     }
   }
-  for (const b of BRANCHES) {
-    assert.ok(Object.values(SKILLS).some(s => s.branch === b.id),
-      'branch ' + b.id + ' has no skills');
+  assert.equal(totalCost, 57, 'complete tree must cost 57 SP after the free skill');
+  assert.equal(SKILLS['treasure-sense'].cost, 0);
+  assert.equal(SKILLS['treasure-sense'].type, 'free');
+  assert.deepEqual(
+    entries.filter(([, s]) => s.type === 'keystone').map(([id]) => id).sort(),
+    ['auto-compression', 'master-explorer', 'sand-baron', 'sandstorm', 'tireless']);
+  for (const [id, s] of entries) {
+    if (s.type === 'keystone') assert.equal(s.cost, 3, id + ' keystone must cost 3 SP');
   }
+
+  const reached = new Set(['treasure-sense']);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [id, s] of entries) {
+      if (reached.has(id)) continue;
+      if ((s.requiresAny || []).length === 0 ||
+          s.requiresAny.some(req => reached.has(req))) {
+        reached.add(id);
+        changed = true;
+      }
+    }
+  }
+  assert.equal(reached.size, 48, 'every skill must be reachable from the hub/free skill');
 });

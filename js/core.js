@@ -22,14 +22,14 @@ const stormState = {
     ? (parseInt(stormParams.get('stormseed'), 10) >>> 0)
     : ((Math.random() * 4294967296) >>> 0),
   windBase: 0.22,
-  fogFrom: { near: 65, far: 190 }, fogTo: { near: 65, far: 190 },
+  fogFrom: { near: 70, far: 245 }, fogTo: { near: 70, far: 245 },
   durations: { watch: 20, wall: 25, pass: 20, clear: 15 },
   sales: 0, storms: 0, lastStartAt: null, suppressLeft: 0,
   thudWatch: false, thudWall: false, hemi: null, debugEl: null, debugSecond: -1,
-  baseColor: new THREE.Color('#7fb6e8'), dustColor: new THREE.Color('#c9a071'),
-  fromDust: new THREE.Color('#c9a071'), toDust: new THREE.Color('#c9a071'),
-  skyColor: new THREE.Color('#7fb6e8'),
-  cur: { near: 65, far: 190, mix: 0, sun: 3.2, hemi: 0.65, windVol: 0.22, windRate: 1 }
+  baseColor: new THREE.Color('#c4d3df'), dustColor: new THREE.Color('#c99b68'),
+  fromDust: new THREE.Color('#c99b68'), toDust: new THREE.Color('#c99b68'),
+  skyColor: new THREE.Color('#c4d3df'),
+  cur: { near: 70, far: 245, mix: 0, sun: 2.75, hemi: 1.05, windVol: 0.22, windRate: 1 }
 };
 /* Seeded RNG (mulberry32) so ?stormseed=N reproduces the same schedule. */
 let stormRngState = stormState.seed >>> 0;
@@ -43,10 +43,10 @@ function stormRand() {
 function stormRange(lo, hi) { return stormDur(lo + stormRand() * (hi - lo)); }
 /* Phase endpoints (s.3.2 + s.4). Each phase lerps from the previous key. */
 const STORM_KEYS = {
-  calm:  { near: 65, far: 190, mix: 0,    dust: '#c9a071', sun: 3.2,  hemi: 0.65, windVol: 0.22, windRate: 1 },
-  watch: { near: 65, far: 190, mix: 0.12, dust: '#c9a071', sun: 3.0,  hemi: 0.65, windVol: 0.34, windRate: 0.92 },
-  wall:  { near: 40, far: 110, mix: 0.45, dust: '#c39a6a', sun: 1.9,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 },
-  pass:  { near: 30, far: 85,  mix: 0.7,  dust: '#b98f60', sun: 1.4,  hemi: 0.52, windVol: 0.5,  windRate: 0.86 }
+  calm:  { near: 70, far: 245, mix: 0,    dust: '#c99b68', sun: 2.75, hemi: 1.05, windVol: 0.22, windRate: 1 },
+  watch: { near: 65, far: 210, mix: 0.14, dust: '#c99b68', sun: 2.55, hemi: 0.98, windVol: 0.34, windRate: 0.92 },
+  wall:  { near: 40, far: 115, mix: 0.48, dust: '#c39664', sun: 1.75, hemi: 0.72, windVol: 0.5,  windRate: 0.86 },
+  pass:  { near: 30, far: 85,  mix: 0.72, dust: '#b98c5c', sun: 1.30, hemi: 0.65, windVol: 0.5,  windRate: 0.86 }
 };
 const STORM_FROM = { watch: 'calm', wall: 'watch', pass: 'wall', clear: 'pass' };
 const STORM_TO = { watch: 'watch', wall: 'wall', pass: 'pass', clear: 'calm' };
@@ -57,8 +57,9 @@ function stormScheduleNext() {
   stormState.nextAt = stormState.clock + Math.max(stormDur(300), stormRange(480, 720));
 }
 function stormCaptureBase() {
-  stormState.baseColor.set(currentStage ? currentStage.palette.sky : '#7fb6e8');
-  stormState.fogFrom.near = 65; stormState.fogFrom.far = 190;
+  const pal = currentStage ? currentStage.palette : null;
+  stormState.baseColor.set(pal ? (pal.skyHaze || pal.skyHorizon || pal.sky) : '#c4d3df');
+  stormState.fogFrom.near = 70; stormState.fogFrom.far = 245;
   stormState.windBase = 0.22;
 }
 function stormStart() {
@@ -73,13 +74,13 @@ function stormStart() {
   stormThud(0.25, 0.9); stormState.thudWatch = true; /* distant gust (s.4) */
 }
 function stormThud(vol, rate) {
-  if (typeof AudioSys === 'undefined' || state.muted) return;
+  if (typeof AudioSys === 'undefined' || state.muted || AudioSys.masterVolume <= 0) return;
   const list = AudioSys.useHowler && AudioSys.howls.thud;
   if (list && list[0]) {
     try {
       const id = list[0].play();
       list[0].rate(rate, id);
-      list[0].volume(Math.min(0.3, vol), id); /* clamped: never clips (s.4) */
+      list[0].volume(Math.min(0.3, vol) * AudioSys._sfxGain(), id); /* clamped: never clips (s.4) */
       return;
     } catch (e) { /* fall through to the synth blip */ }
   }
@@ -379,7 +380,13 @@ const crosshair = $('crosshair');
    startup crash after the step-zero split; FIELD fix merged via PR #47,
    LOT rides with the Phase 2 sell hub). */
 const FIELD = { nx: 140, nz: 128, cell: 0.5, x0: -35, z0: -32 };
-const LOT = { x0: -15, x1: 15, z0: 2, z1: 18 }; // the paved hub lot (shared by all stages)
+/* The walled yard is the container enclosure (see YARD_WALL below): sand in
+   the yard, the paved hub lot inside it at the south end, and the field
+   beyond the wall left as scenery the player cannot reach or dig. */
+const LOT = { x0: -15, x1: 15, z0: 2, z1: 24 }; // the paved hub lot (shared by all stages)
+/* The container wall line: the yard is x -17..17 and z -28..18, the gate
+   sits on the north run at z -28. Everything outside is scenery. */
+const YARD_WALL = { x: 15, zNorth: -28, zSouth: 24 };
 
 /* ---------------- Economy pacing (Phase 3 wave 2, Dave) ----------------
    Model: one sell cycle = fill the bag (capacity / tool rate) + ~12 s
@@ -418,10 +425,10 @@ const STAGES = [
   {
     id: 'yard',
     name: 'SAND YARD',
-    fieldGen: 5, // bumped: lot-edge piles moved north (field layout changed)
+    fieldGen: 8, // bumped: wavy sand-asphalt boundary + tactile grain
     sellPrice: 1.00, // $ per kg
     totalSandKg: 13200, // finite sand (game kg)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 1337, moundSeed: 4242,
@@ -430,9 +437,9 @@ const STAGES = [
         [18, -5.5], [-22, -12], [22, -12], [0, -20],
         [-6, -6.5], [7, -6.5] // nearest the lot edge; no skirt reaches the boardwalk
       ],
-      moundHMin: 2.4, moundHRange: 0.9, sigma: 2.2, cover: 0.12
+      moundHMin: 2.4, moundHRange: 0.9, sigma: 2.2, cover: 0.14
     },
-    palette: { tintA: '#e8b977', tintB: '#c99a5e', sky: '#7fb6e8', dune: '#d9b380' },
+    palette: { tintA: '#f4c167', tintB: '#c27e3c', sky: '#5287cc', skyTop: '#23539e', skyHorizon: '#6fa2dc', skyHaze: '#c4d3df', dune: '#eb9e48' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 200, bonusXp: 200 },
     unlock: null, // first stage: always available
@@ -450,10 +457,10 @@ const STAGES = [
   {
     id: 'wadi',
     name: 'DARK WADI',
-    fieldGen: 4,
+    fieldGen: 5,
     sellPrice: 1.50, // darker wadi sand sells for more (wave-2 pacing, see ECONOMY)
     totalSandKg: 24300, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 90210, moundSeed: 777,
@@ -462,9 +469,9 @@ const STAGES = [
         [-20, -6], [-14, -16], [-6, -8], [0, -18], [6, -8], [14, -16],
         [20, -6], [-24, -18], [24, -18], [0, -24], [-10, -24], [10, -24]
       ],
-      moundHMin: 3.0, moundHRange: 1.3, sigma: 2.6, cover: 0.16
+      moundHMin: 3.0, moundHRange: 1.3, sigma: 2.6, cover: 0.18
     },
-    palette: { tintA: '#c98d54', tintB: '#9c6a38', sky: '#a8c8dc', dune: '#b98a5e' },
+    palette: { tintA: '#d19255', tintB: '#9a6230', sky: '#7ea8cc', skyTop: '#2e6296', skyHorizon: '#bdd4e3', skyHaze: '#d8cbb8', dune: '#c7874b' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 350, bonusXp: 300 },
     unlock: { requiresStage: 'yard' }, // completing the yard opens the wadi
@@ -490,11 +497,11 @@ const STAGES = [
     // merged into this entry by ensurePhase3Treasures() in buildDecorations.
     id: 'saltpan',
     name: 'SALT PAN',
-    fieldGen: 7, // bumped: lot-edge piles moved north (field layout changed)
+    fieldGen: 8, // bumped: connected crust ridges
     sellPrice: 2.20,
     totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 24601, moundSeed: 515,
@@ -504,7 +511,7 @@ const STAGES = [
       ],
       moundHMin: 1.4, moundHRange: 0.5, sigma: 3.8, cover: 0.10
     },
-    palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#cfe3e8', dune: '#e6dcc6',
+    palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#b8d4e0', skyTop: '#568eb5', skyHorizon: '#dfecee', skyHaze: '#eae8df', dune: '#e6dcc6',
                crust: 'salt', crustK: 0.85, sparkle: 0.8 },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 900, bonusXp: 700 },
@@ -521,11 +528,11 @@ const STAGES = [
     // Treasures live in world.js STAGE_TREASURES.glassflat (12), merged as above.
     id: 'glassflat',
     name: 'GLASS FLATS',
-    fieldGen: 8, // bumped: lot-edge piles moved north (field layout changed)
+    fieldGen: 9, // bumped: connected fused ridges
     sellPrice: 3.00,
     totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
     entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
-    bounds: { field: FIELD, worldBoundX: 33, worldBoundZ: 30 },
+    bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
       seed: 31415, moundSeed: 2718,
@@ -535,7 +542,7 @@ const STAGES = [
       ],
       moundHMin: 3.4, moundHRange: 1.3, sigma: 2.4, cover: 0.14
     },
-    palette: { tintA: '#8a6a4a', tintB: '#4a3a2e', sky: '#8fa6c4', dune: '#7a5a42',
+    palette: { tintA: '#94714e', tintB: '#4e3c2e', sky: '#7894b8', skyTop: '#2d4b7a', skyHorizon: '#b5c6da', skyHaze: '#c9c3ba', dune: '#8c6749',
                crust: 'glass', crustK: 0.75, sparkle: 1.6 },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 95, bonusMoney: 1600, bonusXp: 1200 },
@@ -548,6 +555,38 @@ const STAGES = [
     }
   }
 ];
+/* The walled yard is 30 x 30 (x -15..15, z -28..2) where these layouts were
+   authored for a 66 x 60 yard, so every authored coordinate is fitted into
+   the walled sand once, here. Mound height and footprint scale with it, so
+   the piles keep their shape and stay under the 2.6 m wall line instead of
+   towering over it. Treasures and decorations follow the same fit; a palm
+   never ends up out on the asphalt lot. */
+function yardFitX(x) { return x * 0.45; }
+function yardFitZ(z) { return -27.5 + (z + 30) * 0.906; }
+function fitLayoutToYard(stage) {
+  const L = stage.layout;
+  L.mounds = L.mounds.map(([x, z]) => [yardFitX(x), yardFitZ(z)]);
+  L.moundHMin *= 0.56;
+  L.moundHRange *= 0.55;
+  L.sigma *= 0.92;
+  stage.treasures = stage.treasures.map(t =>
+    Object.assign({}, t, { x: yardFitX(t.x), z: yardFitZ(t.z) }));
+  const dec = stage.decorations || {};
+  if (dec.palms && dec.palms.length) {
+    // Palms live on the surrounding desert dunes outside the wall, never
+    // sprouting out of the asphalt lot or inside the diggable yard.
+    dec.palms = [
+      [-23, -18, 1.85], [27, -28, 1.75], [-31, -8, 1.65], [33, -6, 1.8],
+      [-15, -44, 1.7], [14, -48, 1.6], [-38, -32, 1.55], [40, -24, 1.5],
+      [-28, 16, 1.75], [30, 14, 1.7]
+    ];
+  }
+  // lamps stand at the four lot corners: mid-lot they cut the sight line to
+  // the shop and its display table
+  if (dec.lamps) dec.lamps = [[-13.6, 3.2], [13.6, 3.2], [-13.6, 22.4], [13.6, 22.4]];
+}
+STAGES.forEach(fitLayoutToYard);
+
 function stageById(id) { return STAGES.find(s => s.id === id) || STAGES[0]; }
 function nextStageOf(stage) {
   const i = STAGES.indexOf(stage);
@@ -634,7 +673,45 @@ function detectTouch() {
     (('ontouchstart' in window) && navigator.maxTouchPoints > 0));
 }
 let isTouch = detectTouch();
-let swing = 1; // tool swing progress 0..1 (1 = at rest)
+let swing = 1; // vacuum swing progress 0..1 (1 = at rest)
+/* Dig scoop cycle (Ahmed's approved digging plan). One 0.70 s loop in four
+   phases - aim, push in, pull back, lift - keyed at their midpoints and
+   smoothstepped between, so the blade travels into the sand instead of
+   buzzing in place. Pitch is the only rotation it touches; roll never
+   moves. scoopBlend eases the whole cycle in and out over ~0.15 s so
+   releasing the dig returns to the hold pose without a snap. */
+let scoopPhase = 0, scoopBlend = 0;
+/* Pour roll (Ahmed's approved plan): the blade turns about the tool's own
+   length by 0.70 rad so its face looks at the hopper funnel instead of the
+   camera. In this Euler setup that is the y term. The negative sign is the
+   one where the bowl turns its opening away from the player and toward the
+   funnel: with +0.70 the bowl faced the eye and the sand climbed up past
+   the tool on the player's side, which is the look Ahmed rejected. */
+let POUR_ROLL_Y = -0.70;
+const SCOOP_PERIOD = 0.50;
+const SCOOP_KEYS = [
+  { t: 0.06, pitch:  0.16, fwd: -0.025, up:  0.025, roll:  0.06 },  // wind-up
+  { t: 0.20, pitch: -0.82, fwd:  0.085, up: -0.055, roll: -0.10 },  // snappy plunge into sand
+  { t: 0.35, pitch: -0.14, fwd: -0.025, up: -0.015, roll:  0.08 },  // energetic scoop back
+  { t: 0.46, pitch:  0.12, fwd: -0.010, up:  0.032, roll:  0.02 },  // crisp lift
+];
+const _scoopOut = { pitch: 0, fwd: 0, up: 0, roll: 0 };
+function scoopPose(phase, out) {
+  let p = ((phase % SCOOP_PERIOD) + SCOOP_PERIOD) % SCOOP_PERIOD;
+  if (p < SCOOP_KEYS[0].t) p += SCOOP_PERIOD;
+  let a = SCOOP_KEYS[0], b = SCOOP_KEYS[0], f = 0;
+  for (let i = 0; i < SCOOP_KEYS.length; i++) {
+    const k0 = SCOOP_KEYS[i], k1 = SCOOP_KEYS[(i + 1) % SCOOP_KEYS.length];
+    const t0 = k0.t, t1 = i + 1 < SCOOP_KEYS.length ? k1.t : k1.t + SCOOP_PERIOD;
+    if (p >= t0 && p < t1) { a = k0; b = k1; f = (p - t0) / (t1 - t0); break; }
+  }
+  const e = f * f * (3 - 2 * f);
+  out.pitch = a.pitch + (b.pitch - a.pitch) * e;
+  out.fwd = a.fwd + (b.fwd - a.fwd) * e;
+  out.up = a.up + (b.up - a.up) * e;
+  out.roll = a.roll + (b.roll - a.roll) * e;
+  return out;
+}
 let shakeT = 0;
 let stepAcc = 0;
 let displayedMoney = 0;
@@ -642,6 +719,15 @@ let scoopAcc = 0;
 
 function groundY(x, z) { return field ? field.height(x, z) : 0; }
 function eyeY() { return groundY(player.pos.x, player.pos.z) + 1.7 + player.jumpY; }
+/* Walkable ground is the walled yard: x -17..17, and z from the gate line
+   (-28) to the south wall (18). The wall's own colliders are what stop the
+   player at the panels; this clamp is the backstop, and it still lets the
+   player step through the open gate to the next stage (the gate load fires
+   at z < GATE.z - 0.5). */
+function clampWalkBounds() {
+  player.pos.x = Math.max(-YARD_WALL.x, Math.min(YARD_WALL.x, player.pos.x));
+  player.pos.z = Math.max(YARD_WALL.zNorth - 2, Math.min(YARD_WALL.zSouth, player.pos.z));
+}
 function applyLook(dx, dy) {
   // Look sensitivity from the settings panel (js/settings.js, loaded
   // last, so read it at call time; 1 = the original fixed rate).
@@ -799,16 +885,28 @@ function moveStick(t, zone, knob) {
 
 /* ---------------- Interaction helpers ---------------- */
 function dist2d(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
-function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < 3.4; }
-function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z) < 3.2; }
+/* Selling works from a distance the way the shop does: 6 m from the
+   hopper, one constant for nearHopper() and hubTarget() so the prompt
+   pill and E agree. The hopper and the shop are ~14 m apart, so the two
+   radii cannot overlap; the nearest-building rule still decides if they
+   ever do. */
+const HOPPER_RADIUS = 6.0;
+function nearHopper() { return dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z) < HOPPER_RADIUS; }
+/* The shop is 3.9 x 3.5 m with a collider on all sides, so a tight radius
+   forced the player up against the counter and made the back of the shop
+   unreachable (the display table's run stands between). Six metres from
+   the shop's centre reaches every face with room to spare, and the prompt
+   below reads the same hubTarget(), so the pill and E agree. */
+const TERMINAL_RADIUS = 6.0;
+function nearTerminal() { return dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z) < TERMINAL_RADIUS; }
 /* Phase 2 hub: the two fronts are close, so E / tap / prompt all resolve
    to whichever building the player is actually nearest to. */
 function hubTarget() {
   const dh = dist2d(player.pos.x, player.pos.z, hopperPos.x, hopperPos.z);
   const dt2 = dist2d(player.pos.x, player.pos.z, terminalPos.x, terminalPos.z);
-  if (dh < 3.4 && dh <= dt2) return 'hopper';
-  if (dt2 < 3.2) return 'terminal';
-  if (dh < 3.4) return 'hopper';
+  if (dh < HOPPER_RADIUS && dh <= dt2) return 'hopper';
+  if (dt2 < TERMINAL_RADIUS) return 'terminal';
+  if (dh < HOPPER_RADIUS) return 'hopper';
   return null;
 }
 function onLot(x, z) { return lotMask(x, z) > 0.5; }
@@ -831,7 +929,7 @@ function aimGround() {
    the old 0.12 / 0.06 depth gates refused spots the player could plainly
    see sand on. Any sand at all is diggable; dig() credits the weight it
    actually moved. */
-const DIG_MIN_DEPTH = 0.005;
+const DIG_MIN_DEPTH = 0.001;
 /* Is there any sand left under a dig disc of radius r centred on this aim? */
 function discHasSand(hit, r) {
   const c = field.cell, r2 = r * r;
@@ -939,7 +1037,15 @@ function segmentHitsBox(x0, z0, dx, dz, b) {
 const GATE_BOX = { x: 0, z: -28, hx: 4.5, hz: 0.15 }; // synced from GATE in segmentBlocked
 function segmentBlocked(x0, z0, x1, z1) {
   const dx = x1 - x0, dz = z1 - z0;
-  for (const b of boxColliders) if (segmentHitsBox(x0, z0, dx, dz, b)) return true;
+  // Wall panels are skipped: the last diggable heightfield line sits under
+  // the wall centre, so treating the panel as a sight blocker made the
+  // visible strip against its inner face impossible to aim at. Cells past
+  // the wall line are still rejected by SandField.canDig, and buildings,
+  // decor and the closed gate still block digging through them.
+  for (const b of boxColliders) {
+    if (b.kind === 'wall') continue;
+    if (segmentHitsBox(x0, z0, dx, dz, b)) return true;
+  }
   if (!gateOpen) {
     GATE_BOX.x = GATE.x; GATE_BOX.z = GATE.z; GATE_BOX.hx = GATE.half;
     if (segmentHitsBox(x0, z0, dx, dz, GATE_BOX)) return true;
@@ -948,12 +1054,9 @@ function segmentBlocked(x0, z0, x1, z1) {
 }
 
 let lastDigVariantAt = -10000;
+let moundFillShown = 0, moundBounce = 0, fullPopT = 0, wasBagFull = false;
 function scoopEvent(hit) {
   sfx.dig();
-  // Sand-type layer over the normal dig (Phase 3 wave 2): dark wadi sand
-  // is compact/wet, the hard mineral sands (copper, magnetite — hardness
-  // >= 1.20 in world.js SAND_TYPES) crunch like gravel. Throttled to the
-  // same 140 ms as AudioSys.digSound() so a fast tool cannot stack them.
   const sandType = (typeof sandTypeAt === 'function') ? sandTypeAt(hit.x, hit.z) : null;
   const nowMs = performance.now();
   if (sandType && nowMs - lastDigVariantAt >= 140) {
@@ -961,37 +1064,56 @@ function scoopEvent(hit) {
     else if (sandType.hardness >= 1.2) { lastDigVariantAt = nowMs; sfx.digRocky(); }
   }
   const toolDef = TOOLS[state.tool];
-  // vacuums gulp instead of kicking a big dust puff every half kilo
-  spawnParticles(hit, toolDef.kind === 'vacuum' ? 4 : 12, toolDef.radius); // B11 disc
+  spawnParticles(hit, toolDef.kind === 'vacuum' ? 6 : 14, toolDef.radius);
+  moundBounce = 1.0; // lively settle bounce in the bowl on every scoop
   spawnPickupFloater(0.5);
   swing = 0; // tool swing arc starts
 }
-/* Vacuum presentation (per-frame, called from dig()): while a vacuum pulls
-   sand, grains leave the dig disc, curve into the nozzle and run on through
-   the body into the tank window — one stream (spawnSuction), so it reads as
-   a single continuous pull. Dig tools keep the classic scoop puff. */
-let suctionAcc = 0;
+/* Continuous dig presentation (per-frame, called from dig()):
+   - Vacuums pull sand into the nozzle & tank (spawnSuction).
+   - Dig tools kick lively grains & clumps directly into the spoon/shovel
+     bowl (spawnDigToTool) plus continuous soft dust puffs. */
+let suctionAcc = 0, dustAcc = 0;
 const _suctionTarget = new THREE.Vector3(), _catchTarget = new THREE.Vector3();
 function toolCatchFx(hit, gained, dt) {
-  if (!toolRig || toolRig.kind !== 'vacuum' || !toolRig.built) return;
+  if (!toolRig || !toolRig.built) return;
   const b = toolRig.built;
-  if (b.nozzle) b.nozzle.getWorldPosition(_suctionTarget);
-  else toolNozzleWorld(_suctionTarget);
-  if (b.tank) b.tank.getWorldPosition(_catchTarget);
-  else _catchTarget.copy(_suctionTarget);
-  const power = Math.min(2, Math.max(0.6, TOOLS[state.tool].rate / 7.5));
-  suctionAcc += dt * 26 * power;
-  const ns = Math.floor(suctionAcc);
-  if (ns > 0) {
-    suctionAcc -= ns;
-    if (typeof spawnSuction === 'function') {
-      spawnSuction(hit, _suctionTarget, _catchTarget, ns, TOOLS[state.tool].radius);
+  const power = Math.min(2.2, Math.max(0.75, TOOLS[state.tool].rate / 5.5));
+  if (toolRig.kind === 'vacuum') {
+    if (b.nozzle) b.nozzle.getWorldPosition(_suctionTarget);
+    else toolNozzleWorld(_suctionTarget);
+    if (b.tank) b.tank.getWorldPosition(_catchTarget);
+    else _catchTarget.copy(_suctionTarget);
+    suctionAcc += dt * 28 * power;
+    const ns = Math.floor(suctionAcc);
+    if (ns > 0) {
+      suctionAcc -= ns;
+      if (typeof spawnSuction === 'function') {
+        spawnSuction(hit, _suctionTarget, _catchTarget, ns, TOOLS[state.tool].radius);
+      }
+    }
+  } else {
+    if (typeof toolCatchWorld === 'function') toolCatchWorld(_catchTarget);
+    else toolNozzleWorld(_catchTarget);
+    suctionAcc += dt * 42 * Math.max(0.95, power);
+    const ns = Math.floor(suctionAcc);
+    if (ns > 0) {
+      suctionAcc -= ns;
+      if (typeof spawnDigToTool === 'function') {
+        spawnDigToTool(hit, _catchTarget, ns, TOOLS[state.tool].radius);
+      }
+    }
+    dustAcc += dt * 6.5;
+    if (dustAcc >= 1) {
+      dustAcc -= 1;
+      if (typeof spawnParticles === 'function') spawnParticles(hit, 2, TOOLS[state.tool].radius);
     }
   }
 }
 const digBlockers = []; // box colliders near the current dig hit (reused)
 function digCellBlocked(cx, cz) {
   for (const b of digBlockers) {
+    if (b.kind === 'wall') continue; // clear right up to the fence line
     if (Math.abs(cx - b.x) <= b.hx + 0.05 && Math.abs(cz - b.z) <= b.hz + 0.05) return true;
   }
   return false;
@@ -1009,9 +1131,12 @@ function dig(dt, hitOpt) {
   if (!hit) return;
   const tool = TOOLS[state.tool];
   const roomKg = bagCapacity() - state.loadKg;
-  const vol = Math.min(tool.rate * dt, roomKg) / kgPerM3;
-  // the dig bowl must not eat sand out from under a building or fence panel,
-  // even when its centre is on the player's side of the line
+  const digMult = typeof skillDigRateMultiplier === 'function' ? skillDigRateMultiplier(hit) : 1;
+  const vol = Math.min(tool.rate * digMult * dt, roomKg) / kgPerM3;
+  // The dig bowl must not eat sand out from under a building/decor solid,
+  // even when its centre is on the player's side of the line. Fence panels
+  // are exempt (see digCellBlocked): canDig bounds the bowl to the yard, so
+  // the strip against the wall can be cleared without touching outside sand.
   digBlockers.length = 0;
   for (const b of boxColliders) {
     if (Math.abs(hit.x - b.x) < b.hx + tool.radius && Math.abs(hit.z - b.z) < b.hz + tool.radius) digBlockers.push(b);
@@ -1028,6 +1153,7 @@ function dig(dt, hitOpt) {
   state.loadKg += gained;
   if (state.loadKg >= bagCapacity()) { // the scoop that fills the bag
     lastBagFullAt = performance.now();
+    fullPopT = 1.0;
     sfx.bagFull();
     toast('Bag full! Sell at the SAND HUB hopper.');
   }
@@ -1049,11 +1175,12 @@ function checkTreasures(hit) {
     if (dist2d(hit.x, hit.z, t.x, t.z) > TOOLS[state.tool].radius + 1.2) continue;
     if (field.depthAt(t.x, t.z) > t.revealDepth) continue;
     state.treasuresFound.push(t.id);
-    state.money += t.value;
+    const treasureValue = typeof skillTreasureValue === 'function' ? skillTreasureValue(t.value) : t.value;
+    state.money += treasureValue;
     addXp(t.xp);
-    sfx.treasure(t.value >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
+    sfx.treasure(treasureValue >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
     spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
-    toast('Treasure found: ' + t.label + '! +$' + t.value + ' +' + t.xp + ' XP', 3400);
+    toast('Treasure found: ' + t.label + '! +$' + treasureValue + ' +' + t.xp + ' XP', 3400);
     saveSoon();
   }
 }
@@ -1077,14 +1204,15 @@ function sellLoad() {
   if (sellAnim) return; // a sale is already pouring — never sell twice
   if (state.loadKg <= 0) { toast('Bag is empty — go dig first!'); sfx.denied(); return; }
   const kg = state.loadKg;
-  const cash = kg * sellPrice();
+  const cash = kg * sellPrice() * (typeof skillSellCashMultiplier === 'function' ? skillSellCashMultiplier(kg) : 1);
   const startMoney = state.money;
   state.money += cash;
   stormState.sales++; /* first-storm gate: one sale done (Phase 4) */
   state.loadKg = 0;
   addXp(kg * XP_PER_KG);
   const fillFrac = Math.min(1, kg / bagCapacity());
-  sellAnim = { kg, cash, startMoney, t: 0, dur: 0.8 + 1.2 * fillFrac, spawnAcc: 0 };
+  const baseSellDur = 0.8 + 1.2 * fillFrac;
+  sellAnim = { kg, cash, startMoney, t: 0, dur: typeof skillUnloadDuration === 'function' ? skillUnloadDuration(baseSellDur) : baseSellDur, spawnAcc: 0 };
   displayedMoney = startMoney; // counter counts up from here in updateSellAnim
   if (kg >= BIG_SALE_KG) sfx.bigSell(); else sfx.sell();
   if (typeof hubFx !== 'undefined' && hubFx.onSell) hubFx.onSell(kg, cash);
@@ -1106,6 +1234,8 @@ function updateSellAnim(dt) {
     const from = _sellFrom;
     if (toolRig && toolRig.kind === 'vacuum' && toolRig.built && toolRig.built.nozzle) {
       toolNozzleWorld(from);
+    } else if (typeof toolPourEdgeWorld === 'function' && toolPourEdgeWorld(from)) {
+      // dig tools pour off their own blade rim, not from a point in mid-air
     } else {
       from.set(player.pos.x + fx * 0.45, eyeY() - 0.55, player.pos.z + fz * 0.45);
     }
@@ -1194,10 +1324,11 @@ function loadStage(stage, opts) {
   if (sandView.setCrust) sandView.setCrust(stage.palette.crust || null, stage.palette.crustK || 0);
   if (sandView.uniforms.uSparkle)
     sandView.uniforms.uSparkle.value = stage.palette.sparkle != null ? stage.palette.sparkle : 1;
+  if (sandView.setZones) sandView.setZones(stage);
   scene.add(sandView.mesh);
-  scene.background.set(stage.palette.sky);
-  if (scene.fog) scene.fog.color.set(stage.palette.sky);
-  if (duneMat) duneMat.color.set(stage.palette.dune);
+  scene.background.set(stage.palette.skyHaze || stage.palette.skyHorizon || stage.palette.sky);
+  if (scene.fog) scene.fog.color.set(stage.palette.skyHaze || stage.palette.skyHorizon || stage.palette.sky);
+  if (typeof applyBackdropPalette === 'function') applyBackdropPalette(stage);
   if (gateGroup) gateGroup.position.set(GATE.x, 0, GATE.z);
   updateGateSign();
   buildDecorations(stage);
@@ -1290,6 +1421,8 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
+  if (typeof updateSkillRuntime === 'function') updateSkillRuntime(dt);
+  if (typeof updateAlertMarkers === 'function') updateAlertMarkers(performance.now() * 0.001);
   if (!started || paused || shopOpen) {
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer
@@ -1307,7 +1440,7 @@ function animate() {
     else if (fpsAvg > 55 && !postFX.bloomOn && !isTouch &&
              !(window.GameSettings && window.GameSettings.quality === 'low')) {
       // auto-recovery must not override a Low quality choice (settings.js)
-      postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.95;
+      postFX.bloomOn = true; postFX.compMat.uniforms.uBloomStrength.value = 0.38;
     }
   }
 
@@ -1322,8 +1455,11 @@ function animate() {
   player.moving = len > 0.01;
   if (player.moving) {
     fwd /= Math.max(1, len); str /= Math.max(1, len);
-    const sprint = keys['shift'] ? 1.7 : 1;
-    const speed = 4.4 * sprint;
+    const move = typeof skillMovementSpeed === 'function'
+      ? skillMovementSpeed(dt, !!keys['shift'], true)
+      : { speed: 4.4 * (keys['shift'] ? 1.7 : 1), sprinting: !!keys['shift'] };
+    const sprint = move.sprinting ? 1.7 : 1;
+    const speed = move.speed;
     const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
     const mx = (-sin * fwd + cos * str) * speed * dt;
     const mz = (-cos * fwd - sin * str) * speed * dt;
@@ -1336,9 +1472,11 @@ function animate() {
       if (onLot(player.pos.x, player.pos.z)) sfx.stepHard(); else sfx.stepSand();
     }
   }
+  if (!player.moving && typeof skillMovementSpeed === 'function') {
+    skillMovementSpeed(dt, false, false);
+  }
   // bounds + colliders
-  player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
-  player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
+  clampWalkBounds();
   for (const c of colliders) {
     if (c.r <= 0) continue;
     const d = dist2d(player.pos.x, player.pos.z, c.x, c.z);
@@ -1352,8 +1490,7 @@ function animate() {
   // B1: resolved at every jump height, so a hop can never clear the
   // fence or a building — jumping is vertical only, on sand and asphalt.
   resolveBoxColliders();
-  player.pos.x = Math.max(-WORLD_BOUND_X, Math.min(WORLD_BOUND_X, player.pos.x));
-  player.pos.z = Math.max(-WORLD_BOUND_Z, Math.min(WORLD_BOUND_Z, player.pos.z));
+  clampWalkBounds();
   // B1 jump (Space / touch JUMP): simple ballistic hop over groundY.
   // Landing sets no shakeT and bob is grounded-only: no camera shake.
   // Edge-triggered: holding Space (or touch JUMP) never re-jumps on
@@ -1375,7 +1512,7 @@ function animate() {
   camera.rotation.set(player.pitch + shY, player.yaw + shX, 0);
   // sun follows the player so the shadow frustum stays fitted
   if (sun) {
-    sun.position.set(player.pos.x + 34, 22, player.pos.z + 12);
+    sun.position.set(player.pos.x + 32, 26, player.pos.z + 14);
     sun.target.position.set(player.pos.x, 0, player.pos.z);
     sun.target.updateMatrixWorld();
   }
@@ -1403,45 +1540,57 @@ function animate() {
   // floating tool: walk bob + digging dip + swing arc; bowl fills with load
   if (handTool) {
     if (swing < 1) swing = Math.min(1, swing + dt / 0.45);
-    const swingDip = Math.sin(swing * Math.PI);
     const digging = digHeld && hit;
     const vac = !!(toolRig && toolRig.kind === 'vacuum');
-    const dip = digging ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
-    // vacuums hum and rattle while pulling: a fast small vibration on top
-    // of a gentler dip, instead of the dig tools' heavy scooping swing
+    // dig tools run the scoop cycle; vacuums keep their hum and rattle
+    const scoopWant = (!vac && digging) ? 1 : 0;
+    scoopBlend = Math.max(0, Math.min(1, scoopBlend + (scoopWant ? dt : -dt) / 0.15));
+    if (scoopWant) scoopPhase = (scoopPhase + dt) % SCOOP_PERIOD;
+    const sc = scoopBlend * scoopBlend * (3 - 2 * scoopBlend);
+    const sp = scoopPose(scoopPhase, _scoopOut);
+    const swingDip = vac ? Math.sin(swing * Math.PI) : 0; // the dig swing is the scoop now
+    const dip = (vac && digging) ? (0.5 + 0.5 * Math.sin(performance.now() * 0.02)) : 0;
     const vib = (vac && digging) ? Math.sin(performance.now() * 0.055) : 0;
     const dive = vac ? 0.35 : 1;
     const walkBob = player.moving ? Math.sin(player.walkTime) * 0.012 : 0;
     const idle = Math.sin(performance.now() * 0.0016) * 0.004;
     const pourP = sellProgress();
     const pour = sellAnim ? Math.max(0, Math.min(1, pourP / 0.15, (1 - pourP) / 0.15)) : 0;
-    const squash = 1 - 0.1 * swingDip;
-    // B3: the catalog scale per tool (was pinned to the spoon's 0.78, so
-    // every later tool rendered spoon-sized); squash rides on top of it
+    // the squash rides the push phase on dig tools, the swing arc on vacuums
+    const pushAmt = Math.max(0, Math.min(1, -sp.pitch / 0.82));
+    const vibDig = (!vac && digging) ? Math.sin(performance.now() * 0.048) * pushAmt : 0;
+    const squash = 1 - 0.1 * swingDip - 0.09 * sc * pushAmt;
     const toolScale = (TOOLS[state.tool] && TOOLS[state.tool].modelScale) || 0.78;
-    // B3 framing: at the old fixed spot the bigger tools ran off the
-    // right edge and the spoon's handle end fell below the frame. As
-    // modelScale grows past the spoon's 0.78, pull the tool back, lift
-    // it, ease it left and straighten the sideways tilt, so the whole
-    // tool — blade head to handle end — stays inside a 16:9 frame even
-    // for the largest tool (1.4), while still reading bigger on screen
-    // than the spoon. The pour also shifts left so its extra tilt does
-    // not push the blade out of the right edge.
     const over = Math.max(0, toolScale - 0.78);
-    handTool.position.set(0.34 - over * 0.14 - pour * 0.05 + vib * 0.004,
-      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive + pour * 0.1 + vib * 0.003,
-      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05 - pour * 0.08);
-    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4 + pour * 0.85 + vib * 0.012,
-      vib * 0.01, -0.28 + over * 0.18 - pour * 0.3 + vib * 0.008);
+    if (fullPopT > 0) fullPopT = Math.max(0, fullPopT - dt * 2.2);
+    const fullPop = Math.sin(fullPopT * Math.PI) * 0.04;
+    handTool.position.set(0.34 - over * 0.14 - pour * 0.02 + vib * 0.004 + vibDig * 0.005,
+      -0.27 + over * 0.14 + walkBob + idle - (dip * 0.05 + swingDip * 0.06) * dive
+        + sp.up * sc - pour * 0.15 + vib * 0.003 + fullPop,
+      -0.72 - over * 0.85 - dip * 0.04 * dive - swingDip * 0.05
+        - sp.fwd * sc - pour * 0.05);
+    handTool.rotation.set(0.40 - over * 0.10 + dip * 0.3 * dive + swingDip * 0.4
+      + sp.pitch * sc + vib * 0.012 + vibDig * 0.03,
+      vib * 0.01 + pour * POUR_ROLL_Y,
+      -0.28 + over * 0.18 + sp.roll * sc + vib * 0.008);
     handTool.scale.set(toolScale, toolScale * squash, toolScale);
+    const rawFill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
+    const isFullNow = rawFill >= 0.99;
+    if (isFullNow && !wasBagFull) fullPopT = 1.0;
+    wasBagFull = isFullNow;
     if (sandMound) {
-      const fill = Math.max(0, Math.min(1, displayLoadKg() / bagCapacity()));
-      sandMound.visible = fill > 0.02;
-      const ms = 0.4 + fill * 0.75;
-      // heap shape is per model (spoon bowl vs trowel/shovel blade);
-      // it grows with the load and drains with the pour via displayLoadKg
+      moundFillShown += (rawFill - moundFillShown) * Math.min(1, dt * 11);
+      if (moundBounce > 0) moundBounce = Math.max(0, moundBounce - dt * 4.5);
+      const bounceK = Math.sin(moundBounce * Math.PI) * 0.14;
+      const fullPulse = isFullNow ? (0.5 + 0.5 * Math.sin(performance.now() * 0.007)) : 0;
+      sandMound.visible = moundFillShown > 0.015;
+      const ms = 0.38 + moundFillShown * 0.82 + bounceK + fullPop * 1.4 + fullPulse * 0.04;
       const b = sandMound.userData.baseScale || [1, 0.45, 1.25];
-      sandMound.scale.set(b[0] * ms, b[1] * (0.55 + fill * 0.65), b[2] * ms);
+      sandMound.scale.set(b[0] * ms, b[1] * (0.52 + moundFillShown * 0.78 + bounceK * 1.3 + fullPulse * 0.06), b[2] * ms);
+      if (sandMound.userData.mats) {
+        const glow = isFullNow ? (0.14 + fullPulse * 0.24) : (moundBounce * 0.12);
+        for (const m of sandMound.userData.mats) m.emissiveIntensity = glow;
+      }
     }
     if (vac && toolRig) {
       // vacuum life: tank fills with the load, rotors spin faster while
