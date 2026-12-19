@@ -224,7 +224,7 @@ function buildSettingsUI() {
     '<output id="settings-music-volume-val" style="min-width:38px;text-align:right;font:700 12px system-ui,sans-serif;"></output>' +
     '</span></div>' +
     '<div style="' + row + '">' +
-    '<label for="settings-music-enabled" style="' + label + '">MUSIC</label>' +
+    '<label id="settings-music-label" for="settings-music-enabled" style="' + label + '">MUSIC</label>' +
     '<input id="settings-music-enabled" type="checkbox" style="width:20px;height:20px;accent-color:#f59e0b;cursor:pointer;" aria-label="Music on or off">' +
     '</div>' +
     '<div style="' + row + '">' +
@@ -256,7 +256,7 @@ function buildSettingsUI() {
     AudioSys.setVolume(Number(vol.value) / 100);
     volVal.textContent = Math.round(AudioSys.masterVolume * 100) + '%';
     // Dragging up from mute un-mutes.
-    if (state.muted && AudioSys.masterVolume > 0) { toggleMute(); mute.checked = false; }
+    if (state.muted && AudioSys.masterVolume > 0) { toggleMute(); syncSettingsUI(); }
   });
   musicVol.addEventListener('input', () => {
     // Music level only: dragging it never un-mutes (mute is master)
@@ -265,11 +265,13 @@ function buildSettingsUI() {
     musicVolVal.textContent = Math.round(AudioSys.musicVolume * 100) + '%';
   });
   musicEnabled.addEventListener('change', () => {
+    if (state.muted) { syncSettingsUI(); return; }
     setMusicEnabledSetting(musicEnabled.checked);
     syncMusicVolumeUI();
   });
   mute.addEventListener('change', () => {
     if (!!state.muted !== mute.checked) toggleMute();
+    syncSettingsUI();
   });
   quality.addEventListener('change', () => setQuality(quality.value));
   // Game keys (WASD/M/K) must not fire while a control has focus.
@@ -300,11 +302,22 @@ function syncMusicVolumeUI() {
   const musicVol = $('settings-music-volume');
   const musicVolVal = $('settings-music-volume-val');
   if (!musicVol || !musicVolVal) return;
+  /* Master mute wins in the presentation too: MUSIC never shows as
+     checked at the same time as MUTE. The stored music preference is
+     preserved and reappears when the player unmutes. */
+  const audible = AudioSys.musicEnabled && !state.muted;
   musicVol.value = String(Math.round(AudioSys.musicVolume * 100));
-  musicVol.disabled = !AudioSys.musicEnabled;
-  musicVolVal.textContent = AudioSys.musicEnabled
+  musicVol.disabled = !audible;
+  musicVolVal.textContent = audible
     ? Math.round(AudioSys.musicVolume * 100) + '%' : '--';
-  musicVolVal.style.color = AudioSys.musicEnabled ? '' : '#64748b';
+  musicVolVal.style.color = audible ? '' : '#64748b';
+  const musicEnabled = $('settings-music-enabled');
+  if (musicEnabled) {
+    musicEnabled.checked = audible;
+    musicEnabled.disabled = !!state.muted;
+  }
+  const musicLabel = $('settings-music-label');
+  if (musicLabel) musicLabel.textContent = state.muted ? 'MUSIC (MUTED)' : 'MUSIC';
 }
 
 function syncSettingsUI() {
@@ -315,10 +328,8 @@ function syncSettingsUI() {
   const vol = $('settings-volume');
   vol.value = String(Math.round(AudioSys.masterVolume * 100));
   $('settings-volume-val').textContent = Math.round(AudioSys.masterVolume * 100) + '%';
-  syncMusicVolumeUI();
-  const musicEnabled = $('settings-music-enabled');
-  if (musicEnabled) musicEnabled.checked = !!AudioSys.musicEnabled;
   $('settings-mute').checked = !!state.muted;
+  syncMusicVolumeUI();
   $('settings-quality').value = GameSettings.quality;
 }
 

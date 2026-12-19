@@ -326,7 +326,7 @@ const DEFAULT_STATE = {
   loadKg: 0, totalRemoved: 0,
   muted: false,
   playSeconds: 0,
-  stageComplete: false, // current stage's 95% completion (gate open)
+  stageComplete: false, // current stage's 85% completion (gate open)
   stageId: 'yard',      // active stage (see STAGES)
   stagesCleared: [],    // stage ids completed at least once
   treasuresFound: []    // treasure ids collected (persist across stages)
@@ -393,12 +393,12 @@ const YARD_WALL = { x: 15, zNorth: -28, zSouth: 24 };
    walking to the hopper, selling and walking back (a new player is
    slower; a skilled one faster). Income/min = capacity * sellPrice /
    cycle * 60. Yard price $1.00/kg, catalog prices in shop.js:
-     spoon+spoonful  0.5 kg,  1 s dig -> ~$1.8-3/min  => Small Bag $2
-       lands at ~4 spoonful trips, inside the first 1-2 minutes.
-     spoon+smallBag  5 kg, 10 s dig   -> ~$13.6/min   => Trowel $10 <1 min
-     trowel+smallBag 5 kg,  5 s dig   -> ~$17.6/min   => Medium Bag $20 ~1 min
-     trowel+medBag  15 kg, 15 s dig   -> ~$33/min     => Shovel $45 ~1.5 min
-     shovel+medBag  15 kg, 7.5 s dig  -> ~$46/min     => Large Sack $70 ~1.5 min
+     spoon+starter   5 kg, 10 s dig   -> first full sale is $5, so the
+       Small Bag ($2) is affordable after one trip, inside minute one.
+     spoon+smallBag 10 kg, 20 s dig   -> Trowel ($6) after one more sale
+     trowel+smallBag 10 kg, 10 s dig  -> Medium Bag ($12) within ~2 min
+     trowel+medBag  20 kg, 20 s dig   -> Shovel ($30) shortly after
+     shovel+medBag  20 kg, 10 s dig   -> Large Sack $70 ~1.5 min
      shovel+large   35 kg, 17.5 s dig -> ~$71/min     => Wide Scoop $110 ~1.5 min
      wide+large     35 kg, 13.5 s dig -> ~$82/min     => Expedition Pack $200 ~2.5 min
      wide+pack      70 kg, 27 s dig   -> ~$108/min    => Deep Spade $240 ~2 min
@@ -441,7 +441,7 @@ const STAGES = [
     },
     palette: { tintA: '#f4c167', tintB: '#c27e3c', sky: '#5287cc', skyTop: '#23539e', skyHorizon: '#6fa2dc', skyHaze: '#c4d3df', dune: '#eb9e48' },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 200, bonusXp: 200 },
+    completion: { pct: 85, bonusMoney: 200, bonusXp: 200 },
     unlock: null, // first stage: always available
     treasures: [
       { id: 'yard-coin-cache', x: -4, z: -14, revealDepth: 0.3, value: 25, xp: 20, label: 'Coin cache' },
@@ -473,7 +473,7 @@ const STAGES = [
     },
     palette: { tintA: '#d19255', tintB: '#9a6230', sky: '#7ea8cc', skyTop: '#2e6296', skyHorizon: '#bdd4e3', skyHaze: '#d8cbb8', dune: '#c7874b' },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 350, bonusXp: 300 },
+    completion: { pct: 85, bonusMoney: 350, bonusXp: 300 },
     unlock: { requiresStage: 'yard' }, // completing the yard opens the wadi
     treasures: [
       { id: 'wadi-coin-hoard', x: -14, z: -16, revealDepth: 0.3, value: 60, xp: 40, label: 'Coin hoard' },
@@ -500,7 +500,7 @@ const STAGES = [
     fieldGen: 8, // bumped: connected crust ridges
     sellPrice: 2.20,
     totalSandKg: 22900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
-    entryFee: 4000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
+    entryFee: 3000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
     bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
@@ -514,7 +514,7 @@ const STAGES = [
     palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#b8d4e0', skyTop: '#568eb5', skyHorizon: '#dfecee', skyHaze: '#eae8df', dune: '#e6dcc6',
                crust: 'salt', crustK: 0.85, sparkle: 0.8 },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 900, bonusXp: 700 },
+    completion: { pct: 85, bonusMoney: 900, bonusXp: 700 },
     unlock: { requiresStage: 'wadi' },
     treasures: [],
     decorations: {
@@ -531,7 +531,7 @@ const STAGES = [
     fieldGen: 9, // bumped: connected fused ridges
     sellPrice: 3.00,
     totalSandKg: 28900, // shop-ladder sand dial (docs/SHOP-LADDER.md 4.3)
-    entryFee: 7000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
+    entryFee: 5000, // toll, not sink (docs/SHOP-LADDER.md 3.2)
     bounds: { field: FIELD, worldBoundX: 15, worldBoundZ: 28 },
     spawn: { x: 0, z: 14 },
     layout: {
@@ -545,7 +545,7 @@ const STAGES = [
     palette: { tintA: '#94714e', tintB: '#4e3c2e', sky: '#7894b8', skyTop: '#2d4b7a', skyHorizon: '#b5c6da', skyHaze: '#c9c3ba', dune: '#8c6749',
                crust: 'glass', crustK: 0.75, sparkle: 1.6 },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 1600, bonusXp: 1200 },
+    completion: { pct: 85, bonusMoney: 1600, bonusXp: 1200 },
     unlock: { requiresStage: 'saltpan' },
     treasures: [],
     decorations: {
@@ -822,7 +822,7 @@ function initTouch() {
     '<div><span class="k">LOOK</span> <b>Drag</b> on the screen to look around</div>' +
     '<div><span class="k">JUMP</span> Tap <b>JUMP</b> to hop</div>';
   if (note) note.innerHTML =
-    'Touch controls ready &middot; Progress saves automatically &middot; v0.6 &mdash; Phase 2';
+    'Touch controls ready &middot; Progress saves automatically';
   const zone = $('stick-zone'), knob = $('stick-knob');
   zone.addEventListener('touchstart', e => {
     e.preventDefault();
@@ -1180,7 +1180,7 @@ function checkTreasures(hit) {
     addXp(t.xp);
     sfx.treasure(treasureValue >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
     spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
-    toast('Treasure found: ' + t.label + '! +$' + treasureValue + ' +' + t.xp + ' XP', 3400);
+    toast('Treasure found: ' + t.label + '! +$' + formatMoneyWhole(treasureValue) + ' +' + t.xp.toLocaleString('en-US') + ' XP', 3400);
     saveSoon();
   }
 }
@@ -1279,11 +1279,19 @@ function fmtTime(sec) {
   return m + ':' + String(s).padStart(2, '0');
 }
 
-/* ---------------- Stage completion (95% of removable sand) ---------------- */
+/* ---------------- Stage completion (85% of removable sand) ----------------
+   Balance note: moving completion from 95% to 85% removes the slowest
+   tail of every stage. The two site fees drop by $3,000 total and
+   contracts now renew, offsetting the sand income a player skips by
+   moving on at 85%; the remaining sand stays diggable for anyone
+   chasing the full catalog. */
 /* The arrow points at a completed stage's gate whether it stands open
    or still needs its site fee paid (STAGES-3-4 2.6.4). */
 function syncGateArrow() {
-  if (gateArrow) gateArrow.visible = !!state.stageComplete;
+  /* The final stage has no next gate to point at: never show the arrow
+     there, even for an old save that completed it before this fix. */
+  if (gateArrow) gateArrow.visible = !!state.stageComplete &&
+    !!currentStage && !!nextStageOf(currentStage);
 }
 function openGate(instant) {
   gateOpen = true;
@@ -1334,7 +1342,7 @@ function loadStage(stage, opts) {
   buildDecorations(stage);
   if (opts.restoreData) restoreField(opts.restoreData);
   sandView.syncAll();
-  if (state.stageComplete && !feeGatePending()) openGate(true); else closeGate();
+  if (state.stageComplete && nextStageOf(stage) && !feeGatePending()) openGate(true); else closeGate();
   finalShown = false;
   player.pos.set(stage.spawn.x, 0, stage.spawn.z);
   player.yaw = 0; player.pitch = 0;
@@ -1347,7 +1355,7 @@ function updateGateSign() {
   if (!currentStage) return;
   const next = nextStageOf(currentStage);
   if (gateSign) {
-    const label = next ? next.name : 'COMING SOON';
+    const label = next ? next.name : 'FINAL STAGE';
     gateSign.material.map = signTexture(label, '#111827', '#facc15');
     gateSign.material.needsUpdate = true;
   }
@@ -1370,13 +1378,14 @@ function showStageIntro(stage) {
   $('stage2-tagline').textContent = 'New sand, new price: $' + stage.sellPrice.toFixed(2) + ' per kg.';
   $('stage2-line1').innerHTML = '<b>' + left + ' treasures</b> are buried in these mounds — dig deep to find them.';
   $('stage2-line2').innerHTML = 'Your money, tools, bags and skills came with you. Clear <b>' +
-    stage.completion.pct + '%</b> to open the next gate.';
+    stage.completion.pct + '%</b> ' +
+    (nextStageOf(stage) ? 'to open the next gate.' : 'to finish the desert.');
   $('stage2-continue-btn').textContent = 'START DIGGING';
   paused = true;
   $('stage2-screen').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
 }
-/* Panel shown at the gate when the last defined stage is already cleared. */
+/* Legacy final panel, kept for any caller that still asks for it. */
 function showFinalPanel() {
   $('stage2-title-a').textContent = 'ALL STAGES';
   $('stage2-title-b').textContent = 'CLEARED';
@@ -1395,18 +1404,21 @@ function completeStage() {
   const bonusMoney = currentStage.completion.bonusMoney, bonusXp = currentStage.completion.bonusXp;
   state.money += bonusMoney;
   addXp(bonusXp);
-  if (feeGatePending()) closeGate(); else openGate(false);
+  const next = nextStageOf(currentStage);
+  if (!next || feeGatePending()) closeGate(); else openGate(false);
   sfx.goalComplete(); sfx.areaUnlock();
   $('stage-tagline').textContent = 'You cleared ' + currentStage.completion.pct + '% of the ' + currentStage.name + '.';
   $('stage-time').textContent = fmtTime(state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0));
   $('stage-sand').textContent = cachedProgress.removedKg.toFixed(0) + ' kg';
-  $('stage-reward').textContent = '$' + bonusMoney + ' + ' + bonusXp + ' XP';
-  const next = nextStageOf(currentStage);
+  $('stage-reward').textContent = '$' + formatMoneyWhole(bonusMoney) + ' + ' + bonusXp.toLocaleString('en-US') + ' XP';
+  $('stage-title').innerHTML = next ? 'STAGE<br><span>COMPLETE!</span>'
+    : 'DESERT<br><span>CLEARED!</span>';
+  $('stage-continue-btn').textContent = next ? 'CONTINUE' : 'KEEP DIGGING';
   $('stage-next-hint').innerHTML = next
     ? (stageEntryFee(next) > 0
       ? 'The gate to the north needs a <b>' + fmtMoney(stageEntryFee(next)) + ' site fee</b>. Pay it at the gate.'
       : 'The gate to the north is open — <b>' + next.name + '</b> awaits. Follow the <b>golden arrow</b>.')
-    : 'The gate to the north is open — follow the <b>golden arrow</b>.';
+    : 'That was the final stage. Your progress is saved — keep digging for treasure, contracts and the last of the sand.';
   paused = true;
   $('stage-screen').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1423,10 +1435,10 @@ function animate() {
   try { updateStorm(dt); } catch (e) { forceCalm(); } /* self-healing (s.1.6) */
   if (typeof updateSkillRuntime === 'function') updateSkillRuntime(dt);
   if (typeof updateAlertMarkers === 'function') updateAlertMarkers(performance.now() * 0.001);
+  if (typeof tickContractsLive === 'function') tickContractsLive(dt);
   if (!started || paused || shopOpen) {
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer
-    if (typeof tickContractsLive === 'function') tickContractsLive(dt);
     if (postFX) postFX.render(scene, camera);
     else renderer.render(scene, camera);
     return;
@@ -1521,20 +1533,13 @@ function animate() {
   const ground = aimGround();
   const hit = aimField(ground);
   const full = state.loadKg >= bagCapacity();
-  /* B5: the ring never disappears. On diggable sand (including a
-     snapped edge dig) it is the bright terrain ring at the dig point;
-     on asphalt or any other non-diggable ground it stays as a dimmer
-     ground ring under the crosshair; looking at the horizon it clamps
-     to max reach in the facing direction instead of switching off. */
-  if (hit) {
+  /* The orange ring is a promise: it appears only where digging will
+     actually work right now. Non-diggable ground, the horizon, and a
+     full bag all hide it instead of showing a misleading dim ring. */
+  if (hit && !full) {
     sandView.setRing(hit.x, hit.z, hit.y, TOOLS[state.tool].radius, 1, 'dig');
-  } else if (ground) {
-    sandView.setRing(ground.x, ground.z, ground.y, TOOLS[state.tool].radius, 0.55, 'ground');
   } else {
-    const r = TOOLS[state.tool].reach * 0.92;
-    const rx = player.pos.x - Math.sin(player.yaw) * r;
-    const rz = player.pos.z - Math.cos(player.yaw) * r;
-    sandView.setRing(rx, rz, field.height(rx, rz), TOOLS[state.tool].radius, 0.4, 'ground');
+    sandView.setRing(0, 0, 0, 0, 0, 'ground');
   }
 
   // floating tool: walk bob + digging dip + swing arc; bowl fills with load
@@ -1649,10 +1654,6 @@ function animate() {
       loadStage(next);
       showStageIntro(next);
       saveGame();
-    } else if (!next && !finalShown) {
-      finalShown = true;
-      showFinalPanel();
-      saveGame();
     }
   }
 
@@ -1662,13 +1663,22 @@ function animate() {
   const contractsPrompt = typeof contractsPromptHtml === 'function'
     ? contractsPromptHtml() : '';
   const feePrompt = gateFeePromptHtml();
+  const cannotDigPrompt = digHeld && (!hit || full)
+    ? (full
+      ? 'Cannot dig — bag full. Sell at the <b>SAND HUB</b> hopper.'
+      : 'Cannot dig here — aim at a sand pile within reach.')
+    : '';
   if (sellAnim) {
     setPrompt('Selling ' + sellAnim.kg.toFixed(2) + ' kg…');
+  } else if (cannotDigPrompt) {
+    /* While the player is actively trying to dig, the reason it is not
+       working outranks sell/shop/fee/contracts prompts. */
+    setPrompt(cannotDigPrompt);
   } else if (feePrompt) {
     setPrompt(feePrompt); // before the full-bag branch: a full bag never hides the fee
   } else if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
-      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
+      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + formatMoneyValue(state.loadKg * sellPrice()) + '</b>'
       : 'Bag is empty — go dig some sand!');
   } else if (hubT === 'terminal') {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
@@ -1680,8 +1690,7 @@ function animate() {
   } else if (hit) {
     setPrompt(isTouch ? 'Hold <b>DIG</b> to dig' : 'Hold <b>mouse</b> to dig');
   } else if (ground) {
-    // dim ring under the crosshair, no diggable sand within the snap step
-    setPrompt('Not diggable here — aim at a sand pile to dig');
+    setPrompt('Cannot dig here — aim at a sand pile within reach.');
   } else if (onLot(player.pos.x, player.pos.z)) {
     setPrompt('Walk to the sand piles at the lot edge to dig');
   } else {
@@ -1831,7 +1840,7 @@ async function boot() {
       buildHandTool();
       if (saveHasProgress()) {
         $('continue-btn').style.display = 'inline-block';
-        $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
+        $('continue-info').textContent = 'Level ' + state.level + ' · $' + formatMoneyValue(state.money);
       }
     }
     if (state.stageComplete && !feeGatePending()) openGate(true); else if (feeGatePending()) closeGate();

@@ -532,7 +532,11 @@ function makePalm(x, z, scale) {
   // socketed so trunks never float on steep slopes and never bury underground).
   const outside = typeof backdropDist === 'function' && backdropDist(x, z) > 0.4;
   const baseY = outside && typeof backdropHeightAt === 'function'
-    ? backdropHeightAt(x, z) - 0.18 * s : 0;
+    ? Math.min(
+        backdropHeightAt(x, z),
+        backdropHeightAt(x - 0.45 * s, z), backdropHeightAt(x + 0.45 * s, z),
+        backdropHeightAt(x, z - 0.45 * s), backdropHeightAt(x, z + 0.45 * s)
+      ) - 0.22 * s : -0.04;
   const palmM = new THREE.Matrix4().compose(
     new THREE.Vector3(x, baseY, z), new THREE.Quaternion(),
     new THREE.Vector3(s, s, s));
@@ -2158,7 +2162,7 @@ function priceBoardTexture() {
       g.fillStyle = 'rgba(241,245,249,0.06)';
       g.fillRect(16, rowTop + 2, W - 32, rowH - 4);
     }
-    const price = '$' + it.price;
+    const price = '$' + formatMoneyWhole(it.price);
     g.font = '700 ' + baseFont + 'px Trebuchet MS, sans-serif';
     const nameMaxW = right - left - g.measureText(price).width - gap;
     let nameFont = baseFont;
@@ -3655,7 +3659,7 @@ function makeRockCluster(x, z, s) {
     rock.castShadow = true; rock.receiveShadow = true;
     g.add(rock);
   });
-  g.position.set(x, 0.03, z);
+  g.position.set(x, -0.05, z);
   g.scale.setScalar(s || 1);
   scene.add(g);
   colliders.push({ x, z, r: 1.05 * (s || 1) });
@@ -3910,17 +3914,76 @@ const STAGE_CONTRACTS = {
     { id: 'glass-kiln',  name: 'Kiln Order', goalKg: 3600, reward: 7600, rewardXp: 5000, anyOrder: true }
   ]
 };
+function contractBaseList(key) {
+  return key === 'legacy' ? CONTRACTS : STAGE_CONTRACTS[key];
+}
+function contractCycle(key) {
+  const cycles = (typeof contractState !== 'undefined' && contractState.cycles) || {};
+  const n = cycles[key || contractKey()];
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+const contractListCache = {};
+function contractListForKey(key) {
+  const cycle = contractCycle(key);
+  const cacheKey = key + ':' + cycle;
+  if (contractListCache[cacheKey]) return contractListCache[cacheKey];
+  /* Renewal: each finished group is replaced by a harder one. Goals
+     grow faster than rewards (+60% vs +35% per cycle), so repeat
+     contracts stay useful without becoming an inflation fountain. */
+  const list = contractBaseList(key).map(base => Object.assign({}, base, {
+    id: cycle ? base.id + '-r' + cycle : base.id,
+    baseId: base.id,
+    cycle,
+    name: cycle ? base.name + ' ' + (cycle + 1) : base.name,
+    goalKg: Math.round(base.goalKg * (1 + 0.6 * cycle)),
+    reward: Math.round(base.reward * (1 + 0.35 * cycle)),
+    rewardXp: base.rewardXp ? Math.round(base.rewardXp * (1 + 0.35 * cycle)) : base.rewardXp
+  }));
+  contractListCache[cacheKey] = list;
+  return list;
+}
 function contractList() {
-  return (currentStage && STAGE_CONTRACTS[currentStage.id]) || CONTRACTS;
+  return contractListForKey(contractKey());
 }
 function contractKey() {
   return (currentStage && STAGE_CONTRACTS[currentStage.id]) ? currentStage.id : 'legacy';
 }
+function contractBaseId(id) {
+  return typeof id === 'string' ? id.replace(/-r\d+$/, '') : id;
+}
 function contractKeyOf(id) {
+  const baseId = contractBaseId(id);
   for (const key of Object.keys(STAGE_CONTRACTS)) {
-    if (STAGE_CONTRACTS[key].some(c => c.id === id)) return key;
+    if (STAGE_CONTRACTS[key].some(c => c.id === baseId)) return key;
   }
-  return CONTRACTS.some(c => c.id === id) ? 'legacy' : null;
+  return CONTRACTS.some(c => c.id === baseId) ? 'legacy' : null;
+}
+function contractGroupComplete(key) {
+  const list = contractListForKey(key);
+  if (list.some(c => contractIsActive(c))) return false;
+  if (key === 'legacy') {
+    return ((contractState.completed && contractState.completed.legacy) || 0) >= list.length;
+  }
+  const done = (contractState.completed && contractState.completed[key]) || [];
+  return list.every(c => done.includes(c.id));
+}
+function advanceContractCycle(key) {
+  if (!contractState.cycles) contractState.cycles = { legacy: 0, saltpan: 0, glassflat: 0 };
+  contractState.cycles[key] = contractCycle(key) + 1;
+  if (key === 'legacy') contractState.completed.legacy = 0;
+  else contractState.completed[key] = [];
+  contractRowCache = {};
+  return contractState.cycles[key];
+}
+function renewFinishedContractGroups() {
+  let renewed = false;
+  for (const key of ['legacy', ...Object.keys(STAGE_CONTRACTS)]) {
+    if (contractGroupComplete(key)) {
+      advanceContractCycle(key);
+      renewed = true;
+    }
+  }
+  return renewed;
 }
 /* completed is keyed by contractKey(): legacy keeps its sequential count,
    any-order lists keep the finished ids (a count cannot say which). */
@@ -3930,7 +3993,7 @@ function emptyContractState() {
      legacy list stays sequential (one at a time). activeId/baseline
      mirror the first active entry so older saves and readers that only
      know the single-active shape keep working. */
-  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 } };
+  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 }, cycles: { legacy: 0, saltpan: 0, glassflat: 0 } };
 }
 function contractIsActive(c) {
   return !!c && !!contractState.actives &&
@@ -3950,7 +4013,7 @@ function contractDone(c) {
     const list = done[contractKeyOf(c.id)];
     return Array.isArray(list) && list.includes(c.id);
   }
-  const i = CONTRACTS.indexOf(c);
+  const i = contractListForKey('legacy').findIndex(x => x.id === c.id);
   return i >= 0 && i < (done.legacy || 0);
 }
 function contractRewardText(c) {
@@ -3964,12 +4027,13 @@ let contractClaiming = false;
 let contractPanel = null;
 let contractRefreshAcc = 0;
 let contractRowCache = {}; // last values refreshContractsLive wrote, by contract id
+const contractReadyNotified = new Set();
+let contractRenewalNoticePending = false;
 
 function contractById(id) {
   const key = contractKeyOf(id);
   if (!key) return null;
-  const list = key === 'legacy' ? CONTRACTS : STAGE_CONTRACTS[key];
-  return list.find(c => c.id === id) || null;
+  return contractListForKey(key).find(c => c.id === id) || null;
 }
 function contractActives() {
   return Object.keys(contractState.actives || {})
@@ -3990,7 +4054,7 @@ function contractNext() {
     return list.find(c => !contractDone(c) && !contractIsActive(c)) || null;
   }
   const n = (contractState.completed && contractState.completed.legacy) || 0;
-  return n < CONTRACTS.length ? CONTRACTS[n] : null;
+  return n < list.length ? list[n] : null;
 }
 function contractAvailable(c) {
   if (!c || contractDone(c) || contractIsActive(c)) return false;
@@ -3998,7 +4062,7 @@ function contractAvailable(c) {
      three can be held at once. The legacy list stays one-at-a-time and
      strictly in order. */
   if (c.anyOrder) return contractList().includes(c);
-  if (CONTRACTS.some(x => contractIsActive(x))) return false;
+  if (contractListForKey('legacy').some(x => contractIsActive(x))) return false;
   const next = contractNext();
   return !!next && next.id === c.id;
 }
@@ -4016,7 +4080,9 @@ function contractReadyOne() {
     contractActives().find(c => contractReady(c)) || null;
 }
 function hasContractsAlert() {
-  return contractsLoaded && (contractReady() || contractList().some(c => contractAvailable(c)));
+  /* Renewed contracts are always available, so the board marker now
+     means the actionable thing: a reward is ready to claim. */
+  return contractsLoaded && contractReady();
 }
 const alertMarkers = [];
 function alertGlowTexture(hex) {
@@ -4121,6 +4187,21 @@ function saveContracts() {
 function sanitizeContracts(raw) {
   const out = emptyContractState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  if (raw.cycles && typeof raw.cycles === 'object' && !Array.isArray(raw.cycles)) {
+    for (const key of Object.keys(out.cycles)) {
+      const n = Number(raw.cycles[key]);
+      if (Number.isFinite(n)) out.cycles[key] = Math.min(999, Math.max(0, Math.floor(n)));
+    }
+  }
+  const previousContractState = contractState;
+  contractState = out;
+  try {
+    return sanitizeContractsWithState(raw, out);
+  } finally {
+    contractState = previousContractState;
+  }
+}
+function sanitizeContractsWithState(raw, out) {
   /* Old shape: numeric completed becomes { legacy: n } (spec 3.4). New
      shape: legacy count plus finished-id arrays filtered to known ids. */
   if (typeof raw.completed === 'number' && Number.isFinite(raw.completed)) {
@@ -4136,13 +4217,14 @@ function sanitizeContracts(raw) {
     for (const key of Object.keys(STAGE_CONTRACTS)) {
       const list = raw.completed[key];
       if (Array.isArray(list)) {
-        out.completed[key] = STAGE_CONTRACTS[key]
+        out.completed[key] = contractListForKey(key)
           .filter(c => list.includes(c.id)).map(c => c.id);
       }
     }
   }
-  const legacyNext = out.completed.legacy < CONTRACTS.length
-    ? CONTRACTS[out.completed.legacy] : null;
+  const legacyList = contractListForKey('legacy');
+  const legacyNext = out.completed.legacy < legacyList.length
+    ? legacyList[out.completed.legacy] : null;
   /* Candidates: the actives map (any-order lists hold several at once)
      plus the old single activeId/baseline pair, which older saves carry
      and the mirror still writes. Each entry must be a known, unfinished
@@ -4181,6 +4263,13 @@ async function loadContracts() {
     contractState = emptyContractState();
   }
   contractsLoaded = true;
+  contractReadyNotified.clear();
+  /* Old saves that had finished a whole group renew on first load
+     instead of leaving an empty board forever. */
+  if (renewFinishedContractGroups()) {
+    contractRenewalNoticePending = true;
+    saveContracts();
+  }
   if (contractsOpen) renderContracts();
 }
 function acceptContract(id) {
@@ -4189,6 +4278,7 @@ function acceptContract(id) {
   if (!c || !contractAvailable(c)) return false;
   if (!contractState.actives) contractState.actives = {};
   contractState.actives[c.id] = state.totalRemoved || 0;
+  contractReadyNotified.delete(c.id);
   syncContractMirror();
   saveContracts();
   sfx.click();
@@ -4225,6 +4315,10 @@ function claimContract(id) {
     }
     state.money += c.reward;
     if (c.rewardXp && typeof addXp === 'function') addXp(c.rewardXp);
+    contractReadyNotified.delete(c.id);
+    const claimedKey = contractKeyOf(c.id);
+    const groupRenewed = contractGroupComplete(claimedKey);
+    if (groupRenewed) advanceContractCycle(claimedKey);
     saveContracts();
     /* Persist the reward in the main save immediately, not via the
        400 ms saveSoon debounce: closing the tab in that window would
@@ -4232,7 +4326,10 @@ function claimContract(id) {
     if (typeof saveGame === 'function') saveGame();
     if (typeof updateHUD === 'function') updateHUD();
     sfx.buy();
-    toast('Contract complete: +' + contractRewardText(c));
+    toast('Contract complete: +' + contractRewardText(c), 3400);
+    if (groupRenewed) {
+      toast('Contract group complete — new contracts are posted on the board.', 5200);
+    }
   } finally {
     contractClaiming = false; // never leave the guard stuck on a throw
   }
@@ -4246,6 +4343,8 @@ const contractsBaseWipe = wipeSaveAndReset;
 wipeSaveAndReset = async function () {
   await contractsBaseWipe();
   contractState = emptyContractState();
+  contractReadyNotified.clear();
+  contractRenewalNoticePending = false;
   try { await SaveStore.remove('contracts.v1'); } catch (e) {}
   if (contractsOpen) renderContracts();
 };
@@ -4273,7 +4372,9 @@ function buildContractsUI() {
     'font:800 15px system-ui,sans-serif;cursor:pointer;">×</button></div>' +
     '<div style="font-size:12px;color:#93a4bd;margin:4px 0 14px;">' +
     'Accept a contract, remove the sand, then claim the reward here. ' +
-    'Progress counts sand removed after you accept.</div>' +
+    'Progress counts sand removed after you accept. ' +
+    'Finished groups renew with larger goals.</div>' +
+    '<div id="ds-contracts-cycle" style="font-size:12px;color:#facc15;font-weight:800;margin:-6px 0 12px;"></div>' +
     '<div id="ds-contracts-list"></div>' +
     '<div style="font-size:11px;color:#93a4bd;margin-top:12px;text-align:center;">' +
     (isTouch ? 'Tap × or outside the board to close' : 'E or Esc closes the contracts board') +
@@ -4290,7 +4391,7 @@ function contractStatusText(c, done, active, available, progress) {
     : active ? 'Progress: ' + progress.toFixed(1) + ' / ' +
         c.goalKg.toLocaleString('en-US') + ' kg'
     : available ? 'Available'
-    : CONTRACTS.some(x => contractIsActive(x))
+    : contractListForKey('legacy').some(x => contractIsActive(x))
       ? 'Finish the active contract first'
       : 'Complete the previous contract first';
 }
@@ -4313,6 +4414,8 @@ function renderContracts() {
     wrap.innerHTML = '<div style="font-size:13px;color:#93a4bd;">Loading contracts…</div>';
     return;
   }
+  const cycleEl = document.getElementById('ds-contracts-cycle');
+  if (cycleEl) cycleEl.textContent = 'Contract group ' + (contractCycle() + 1);
   contractList().forEach(c => {
     const done = contractDone(c);
     const active = contractIsActive(c);
@@ -4362,11 +4465,6 @@ function renderContracts() {
     row.appendChild(btn);
     wrap.appendChild(row);
   });
-  alertMarkers.push(makeFloatingAlertMarker({
-    x: terminalPos.x, y: 4.35, z: terminalPos.z,
-    coreColor: 0xfde047, emissive: 0xf59e0b, ringColor: 0x38bdf8, glowHex: '#fbbf24',
-    check: () => typeof shopAffordableTabs === 'function' && shopAffordableTabs().any
-  }));
 }
 /* The board freezes the world (paused), but progress can still move
    under it (a claim-ready total reached as it opened, debug/test hooks,
@@ -4377,11 +4475,26 @@ function renderContracts() {
    Driven from core's animate() loop (ART-DIRECTION: no interval timer
    for moving/updating things), throttled here to ~10 refreshes a second. */
 function tickContractsLive(dt) {
-  if (!contractsOpen) { contractRefreshAcc = 0; return; }
   contractRefreshAcc += dt;
   if (contractRefreshAcc < 0.1) return;
   contractRefreshAcc = 0;
-  refreshContractsLive();
+  if (contractsLoaded && typeof started !== 'undefined' && started && !paused) {
+    if (contractRenewalNoticePending) {
+      contractRenewalNoticePending = false;
+      toast('New contracts are posted on the contracts board.', 5200);
+    }
+    for (const c of contractActives()) {
+      if (contractReady(c) && !contractReadyNotified.has(c.id)) {
+        contractReadyNotified.add(c.id);
+        toast('Contract ready to claim: ' + c.name + ' — ' +
+          contractRewardText(c) + ' at the contracts board.', 5600);
+        if (typeof sfx !== 'undefined' && sfx.goalComplete) sfx.goalComplete();
+      } else if (!contractReady(c)) {
+        contractReadyNotified.delete(c.id);
+      }
+    }
+  }
+  if (contractsOpen) refreshContractsLive();
 }
 function refreshContractsLive() {
   if (!contractsOpen || !contractPanel) return;
@@ -4448,11 +4561,6 @@ function refreshContractsLive() {
     }
     contractRowCache[c.id] = next;
   });
-  alertMarkers.push(makeFloatingAlertMarker({
-    x: terminalPos.x, y: 4.35, z: terminalPos.z,
-    coreColor: 0xfde047, emissive: 0xf59e0b, ringColor: 0x38bdf8, glowHex: '#fbbf24',
-    check: () => typeof shopAffordableTabs === 'function' && shopAffordableTabs().any
-  }));
 }
 function openContracts() {
   if (!started || paused || shopOpen || contractsOpen) return;
@@ -4522,7 +4630,7 @@ function contractsPromptHtml() {
       contractNext().goalKg.toLocaleString('en-US') + ' kg for <b>' +
       contractRewardText(contractNext()) + '</b>';
   }
-  return open + ' — <b>CONTRACTS</b> board: all contracts done';
+  return open + ' — <b>CONTRACTS</b> board: new contracts posted';
 }
 /* SaveStore is defined in save.js, which loads after world.js, so the
    first load waits until every script has run. */
@@ -4536,6 +4644,7 @@ window.Contracts = {
   defs: CONTRACTS,
   stageDefs: STAGE_CONTRACTS,
   list: contractList,
+  cycle: () => contractCycle(),
   key: contractKey,
   state: () => Object.assign({}, contractState,
     { actives: Object.assign({}, contractState.actives) }),
@@ -5135,7 +5244,10 @@ function makeBackdropProps() {
     [-16, 33, 1.3], [46, -16, 1.65]
   ];
   outcrops.forEach(([ox, oz, os], ci) => {
-    const oy = backdropHeightAt(ox, oz) - 0.22 * os;
+    const oy = Math.min(
+      backdropHeightAt(ox, oz), backdropHeightAt(ox + 0.85 * os, oz + 0.42 * os),
+      backdropHeightAt(ox - 0.8 * os, oz), backdropHeightAt(ox, oz - 0.8 * os)
+    ) - 0.30 * os;
     outcropGeos.push(xformGeo(rockBase, ox, oy + 0.35 * os, oz,
       ci * 0.5, ci * 1.1, 0.15, 1.25 * os, 0.58 * os, 0.95 * os));
     outcropGeos.push(xformGeo(rockBase, ox + 0.85 * os, oy + 0.20 * os, oz + 0.42 * os,

@@ -46,7 +46,39 @@ function spawnPickupFloater(kg) {
 
 
 /* ---------------- HUD ---------------- */
+function formatMoneyValue(n) {
+  return Number(n || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2
+  });
+}
+function formatMoneyWhole(n) {
+  return Math.round(Number(n || 0)).toLocaleString('en-US');
+}
 function nextGoalText() {
+  /* First-session objective: one concrete action at a time until the
+     first two upgrades are owned. Derived from saved state only, so a
+     returning player resumes at the right step with no save change. */
+  const firstBag = BAGS.smallBag, firstTool = TOOLS.trowel;
+  if (!state.ownedBags.includes(firstBag.id)) {
+    if (state.money >= firstBag.price) {
+      return 'Goal: buy the Small Bag ($' + firstBag.price + ') at the Supply Terminal';
+    }
+    if (state.loadKg >= bagCapacity() * 0.995) {
+      return 'Goal: sell your full sack at the yellow hopper';
+    }
+    return 'Goal: dig sand and fill your ' + bagCapacity() + ' kg sack (' +
+      state.loadKg.toFixed(1) + ' / ' + bagCapacity() + ' kg)';
+  }
+  if (!state.ownedTools.includes(firstTool.id)) {
+    if (state.money >= firstTool.price) {
+      return 'Goal: buy the Garden Trowel ($' + firstTool.price + ') at the Supply Terminal';
+    }
+    if (state.loadKg > 0 && state.money + state.loadKg * sellPrice() >= firstTool.price) {
+      return 'Goal: sell at the hopper, then buy the Garden Trowel';
+    }
+    return 'Goal: dig and sell sand to earn $' + firstTool.price +
+      ' for the Garden Trowel';
+  }
   /* Shop ladder (docs/SHOP-LADDER.md 5.1): never name a tier from an
      area the player has not reached — the HUD goal must be buyable.
      areaReached() (js/shop.js) is the same derived gate lockReason()
@@ -61,10 +93,10 @@ function nextGoalText() {
   if (!items.length) return (unowned.length ? 'Clear the ' : 'All gear owned — clear the ') +
     (currentStage ? currentStage.name.toLowerCase() : 'yard') + '!';
   const it = items[0];
-  return 'Next: ' + it.name + ' — $' + it.price + (state.money >= it.price ? ' (you can buy it!)' : '');
+  return 'Next: ' + it.name + ' — $' + formatMoneyWhole(it.price) + (state.money >= it.price ? ' (you can buy it!)' : '');
 }
 function updateHUD() {
-  $('money-val').textContent = displayedMoney.toFixed(2);
+  $('money-val').textContent = formatMoneyValue(displayedMoney);
   $('level-badge').textContent = state.level;
   const need = xpForLevel(state.level);
   $('xp-fill').style.width = Math.min(100, state.xp / need * 100) + '%';
@@ -100,7 +132,7 @@ function updateHUD() {
   const load = Math.max(0, Math.min(displayLoadKg(), bag.capacity)); // drains during sell animation
   $('bag-name').textContent = bag.name.toUpperCase();
   $('bag-kg').textContent = load.toFixed(1) + ' / ' + bag.capacity + ' kg';
-  $('bag-value').textContent = '$' + (load * sellPrice()).toFixed(2);
+  $('bag-value').textContent = '$' + formatMoneyValue(load * sellPrice());
   const frac = load / bag.capacity;
   const bagFill = $('bag-fill');
   bagFill.style.width = (frac * 100) + '%';

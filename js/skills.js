@@ -84,6 +84,7 @@ SKILL_EDGES.push(['bigger-bag-3', 'bigger-bag-4']);
 let learnedSkills = new Set(['treasure-sense']);
 let skillStamina = 100;
 let sandstormUntil = 0, sandstormCooldownUntil = 0;
+let appliedSandstormState = null; // last buff state written into tool/HUD values
 let skillRuntimeAcc = 0, treasureTickAcc = 0;
 let explorationMarkers = [];
 
@@ -100,7 +101,11 @@ function skillPointsSpent() {
   return n;
 }
 function skillPointsAvailable() {
-  return Math.max(0, skillPointsEarned() - skillPointsSpent());
+  const spent = skillPointsSpent();
+  const totalCost = SKILL_IDS.reduce((sum, id) => sum + SKILLS[id].cost, 0);
+  /* Points beyond the cost of the whole tree are not spendable, so a
+     completed 48/48 tree reads 0 instead of a misleading leftover. */
+  return Math.max(0, Math.min(skillPointsEarned() - spent, totalCost - spent));
 }
 function skillPrereqsMet(id) {
   const req = SKILLS[id].requiresAny || [];
@@ -164,6 +169,7 @@ for (const t of Object.values(TOOLS)) TOOL_BASE[t.id] = { rate: t.rate, radius: 
 for (const b of Object.values(BAGS)) BAG_BASE[b.id] = { capacity: b.capacity };
 function applySkillEffects() {
   const fx = skillEffects();
+  appliedSandstormState = fx.sandstormActive;
   for (const t of Object.values(TOOLS)) {
     const base = TOOL_BASE[t.id];
     if (!base) continue;
@@ -393,9 +399,12 @@ function updateExploration(dt) {
   }
 }
 function updateSkillRuntime(dt) {
-  const wasStorm = sandstormActive(Date.now() - Math.max(1, dt * 1000));
+  /* Compare against the state actually applied to tools/HUD, not the
+     previous frame. The old dt-based edge check missed expiry after a
+     hidden tab, a long frame, or a pause, leaving triple suction and
+     the storm HUD rate stuck on through the whole cooldown. */
   const isStorm = sandstormActive();
-  if (wasStorm !== isStorm) applySkillEffects();
+  if (appliedSandstormState !== isStorm) applySkillEffects();
   skillRuntimeAcc += dt;
   if (skillRuntimeAcc >= 0.12) {
     const step = skillRuntimeAcc;
