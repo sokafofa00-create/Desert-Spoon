@@ -4080,7 +4080,28 @@ function buildTreasureModel(t) {
     add(new THREE.CylinderGeometry(0.105, 0.105, 0.07, 18), m.brass, 0.24, 0.14, 0, 0, 0, Math.PI / 2);
     add(new THREE.TorusGeometry(0.095, 0.018, 8, 20), m.gold, 0, 0.14, 0, 0, Math.PI / 2);
     add(new THREE.SphereGeometry(0.045, 12, 10), m.gem, 0, 0.26, 0);
-  } else { // gem, amulet, brooch, pendant, locket, wrench, anything else
+  } else if (l.includes('pearl')) {
+    add(new THREE.SphereGeometry(0.16, 24, 18), m.gem, 0, 0.2, 0);
+    add(new THREE.TorusGeometry(0.17, 0.028, 10, 28), m.gold, 0, 0.08, 0, Math.PI / 2);
+  } else if (l.includes('amber')) {
+    add(new THREE.SphereGeometry(0.16, 20, 14), m.gem, 0, 0.22, 0).scale.set(0.85, 1.25, 0.85);
+    add(new THREE.CylinderGeometry(0.05, 0.07, 0.08, 12), m.gold, 0, 0.44, 0);
+  } else if (l.includes('brooch')) {
+    add(new THREE.CylinderGeometry(0.19, 0.19, 0.05, 28), m.gold, 0, 0.14, 0, Math.PI / 2.4);
+    add(new THREE.OctahedronGeometry(0.1, 0), m.gem, 0, 0.2, 0.06);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2;
+      add(new THREE.SphereGeometry(0.032, 10, 8), m.gold, Math.cos(a) * 0.17, 0.14 + Math.sin(a) * 0.15, 0.03); }
+  } else if (l.includes('locket') || l.includes('pendant') || l.includes('amulet')) {
+    add(new THREE.SphereGeometry(0.15, 20, 14), m.gold, 0, 0.2, 0).scale.set(0.9, 1.15, 0.55);
+    add(new THREE.OctahedronGeometry(0.07, 0), m.gem, 0, 0.22, 0.09);
+    add(new THREE.TorusGeometry(0.06, 0.018, 8, 18), m.gold, 0, 0.42, 0);
+  } else if (l.includes('wrench')) {
+    add(new THREE.CylinderGeometry(0.035, 0.045, 0.44, 10), m.silver, 0, 0.14, 0, 0, 0, 0.7);
+    add(new THREE.TorusGeometry(0.09, 0.035, 8, 18, Math.PI * 1.5), m.silver, 0.16, 0.32, 0, 0, 0, 2.2);
+  } else if (l.includes('shard')) {
+    add(new THREE.ConeGeometry(0.13, 0.44, 5), m.gem, 0, 0.26, 0, 0.25, 0, 0.15);
+    add(new THREE.ConeGeometry(0.08, 0.3, 5), m.gold, 0.14, 0.18, 0.05, -0.3, 0, -0.4);
+  } else { // gem and anything else
     add(new THREE.OctahedronGeometry(0.17, 0), m.gem, 0, 0.24, 0).scale.set(1, 1.35, 1);
     add(new THREE.TorusGeometry(0.15, 0.025, 8, 24), m.gold, 0, 0.24, 0, Math.PI / 2.4);
   }
@@ -4165,7 +4186,11 @@ const STAGE_CONTRACTS = {
     { id: 'wadi-fortune', name: 'Copper Fortune', type: 'wealth', goal: 1500, reward: 900, anyOrder: true,
       desc: 'Hold $1,500 at once. Copper sand pays well.' },
     { id: 'wadi-clear', name: 'Open the Wadi', type: 'clear', goal: 35, reward: 1600, anyOrder: true,
-      desc: 'Clear 35% of the Dark Wadi.' }
+      desc: 'Clear 35% of the Dark Wadi.' },
+    { id: 'wadi-deep', name: 'Black Heart', type: 'remove', goal: 600, reward: 2200, anyOrder: true,
+      desc: 'Remove 600 kg from the magnetite heart of the wadi.' },
+    { id: 'wadi-royal', name: 'Royal Relics', type: 'finds', goal: 4, reward: 3000, anyOrder: true,
+      desc: 'Find 4 buried treasures. The royal seal is out there.' }
   ],
   saltpan: [
     { id: 'pan-crust', name: 'Crust Run', type: 'remove', goal: 600, reward: 2100, anyOrder: true,
@@ -4175,7 +4200,11 @@ const STAGE_CONTRACTS = {
     { id: 'pan-weigh', name: 'Weighbridge Ticket', type: 'wealth', goal: 6000, reward: 4200, anyOrder: true,
       desc: 'Hold $6,000 at once for the weighbridge deposit.' },
     { id: 'pan-clear', name: 'Open the Pan', type: 'clear', goal: 40, reward: 6000, anyOrder: true,
-      desc: 'Clear 40% of the Salt Pan.' }
+      desc: 'Clear 40% of the Salt Pan.' },
+    { id: 'pan-brine', name: 'Brine Haul', type: 'remove', goal: 1600, reward: 8200, anyOrder: true,
+      desc: 'Haul 1,600 kg of brine sand for the salt works.' },
+    { id: 'pan-seals', name: 'Pan Treasures', type: 'finds', goal: 4, reward: 10500, anyOrder: true,
+      desc: 'Find 4 buried treasures in the crust.' }
   ],
   glassflat: [
     { id: 'glass-fused', name: 'Fused Run', type: 'remove', goal: 800, reward: 1900, rewardXp: 900, anyOrder: true,
@@ -4185,7 +4214,11 @@ const STAGE_CONTRACTS = {
     { id: 'glass-level', name: 'Kiln Master', type: 'level', goal: 12, reward: 3800, rewardXp: 2200, anyOrder: true,
       desc: 'Reach level 12. The kiln crew respects experience.' },
     { id: 'glass-clear', name: 'Mirror Pan', type: 'clear', goal: 40, reward: 6500, rewardXp: 3600, anyOrder: true,
-      desc: 'Clear 40% of the Glass Flats.' }
+      desc: 'Clear 40% of the Glass Flats.' },
+    { id: 'glass-kiln', name: 'Kiln Order', type: 'remove', goal: 2400, reward: 9800, rewardXp: 5200, anyOrder: true,
+      desc: 'Remove 2,400 kg of fused sand for the kiln order.' },
+    { id: 'glass-fortune', name: 'Glass Fortune', type: 'wealth', goal: 20000, reward: 13000, rewardXp: 7000, anyOrder: true,
+      desc: 'Hold $20,000 at once. Glass money, real money.' }
   ]
 };
 function contractBaseList(key) {
@@ -4684,6 +4717,14 @@ function buildContractsUI() {
     '<div style="font-size:11px;color:#93a4bd;margin-top:12px;text-align:center;">' +
     (isTouch ? 'Tap × or outside the board to close' : 'E or Esc closes the contracts board') +
     '</div></div>';
+  const scrollStyle = document.createElement('style');
+  scrollStyle.textContent =
+    '#ds-contracts-panel > div{scrollbar-width:thin;scrollbar-color:#eab308 rgba(15,23,42,.6);}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar{width:10px;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-track{background:rgba(15,23,42,.6);border-radius:999px;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#facc15,#ca8a04);border-radius:999px;border:2px solid #18263d;}' +
+    '#ds-contracts-panel > div::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#fde047,#eab308);}';
+  document.head.appendChild(scrollStyle);
   contractPanel.addEventListener('click', e => {
     if (e.target === contractPanel) closeContracts();
   });
