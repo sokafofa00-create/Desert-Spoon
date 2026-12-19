@@ -1531,20 +1531,15 @@ function animate() {
   const ground = aimGround();
   const hit = aimField(ground);
   const full = state.loadKg >= bagCapacity();
-  /* B5: the ring never disappears. On diggable sand (including a
-     snapped edge dig) it is the bright terrain ring at the dig point;
-     on asphalt or any other non-diggable ground it stays as a dimmer
-     ground ring under the crosshair; looking at the horizon it clamps
-     to max reach in the facing direction instead of switching off. */
-  if (hit) {
+  /* Item 5: the orange ring marks a dig the player can actually take.
+     It shows only on diggable sand with room in the bag; on asphalt, off
+     the lot, at the horizon or with a full bag it is hidden, and the
+     prompt says why (B5's dim ground ring was read as "you can dig here"
+     when the sand was out of reach). */
+  if (hit && !full) {
     sandView.setRing(hit.x, hit.z, hit.y, TOOLS[state.tool].radius, 1, 'dig');
-  } else if (ground) {
-    sandView.setRing(ground.x, ground.z, ground.y, TOOLS[state.tool].radius, 0.55, 'ground');
   } else {
-    const r = TOOLS[state.tool].reach * 0.92;
-    const rx = player.pos.x - Math.sin(player.yaw) * r;
-    const rz = player.pos.z - Math.cos(player.yaw) * r;
-    sandView.setRing(rx, rz, field.height(rx, rz), TOOLS[state.tool].radius, 0.4, 'ground');
+    sandView.setRing(0, 0, 0, 0, 0, 'ground'); // strength 0 hides the ring
   }
 
   // floating tool: walk bob + digging dip + swing arc; bowl fills with load
@@ -1674,6 +1669,11 @@ function animate() {
   const feePrompt = gateFeePromptHtml();
   if (sellAnim) {
     setPrompt('Selling ' + sellAnim.kg.toFixed(2) + ' kg…');
+  } else if (digHeld && !hit && !full) {
+    /* Item 5: while the player is actually holding dig, "can't dig here"
+       outranks the sell/shop prompts - it is the answer to what they are
+       doing, and the hub prompt is still there the moment they let go. */
+    setPrompt('Not diggable here — aim at a sand pile to dig');
   } else if (feePrompt) {
     setPrompt(feePrompt); // before the full-bag branch: a full bag never hides the fee
   } else if (hubT === 'hopper') {
