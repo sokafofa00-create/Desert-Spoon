@@ -275,6 +275,7 @@ const MenuIntro = (() => {
       document.getElementById('continue-btn').style.display = 'none';
       if (document.pointerLockElement) document.exitPointerLock();
       updateHUD();
+      ensureMenuMusic();
     });
   }
   const quitBtn = document.getElementById('quit-btn');
@@ -286,6 +287,18 @@ const MenuIntro = (() => {
   const pauseSettings = document.getElementById('settings-btn-pause');
   const restartBtn = document.getElementById('restart-btn');
   if (pauseSettings && restartBtn) restartBtn.before(pauseSettings);
+  function ensureMenuMusic() {
+    if (typeof AudioSys === 'undefined') return;
+    AudioSys.init(); AudioSys.initMusic();
+    AudioSys.loadMusic('menu'); AudioSys.setMusicMode('menu');
+  }
+  const menuMusicGesture = () => {
+    const start = document.getElementById('start-screen');
+    if (start && !start.classList.contains('hidden') && !intro) ensureMenuMusic();
+  };
+  document.addEventListener('pointerdown', menuMusicGesture);
+  document.addEventListener('keydown', menuMusicGesture);
+  ensureMenuMusic();
   wireMenuButtons();
   startLogoParticles();
   // Warm the seen-flag so the first PLAY click is instant.
@@ -296,6 +309,8 @@ const MenuIntro = (() => {
 
   return {
     updateCamera, playIntro, maybeFirstIntro,
+    resetSeen() { seenIntro = false; },
+    ensureMenuMusic,
     forceEnd() { if (intro) endIntro(true); const l = document.getElementById('intro-layer'); if (l) l.classList.remove('on', 'fade-out'); },
     get playing() { return !!intro; }
   };

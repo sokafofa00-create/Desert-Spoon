@@ -1839,6 +1839,8 @@ async function wipeSaveAndReset() {
   await SaveStore.remove('save.v2');
   await SaveStore.remove('save.v2.bak');
   await SaveStore.remove('save.v1');
+  await SaveStore.remove('intro.v1'); // fresh start replays the story intro
+  if (window.MenuIntro && MenuIntro.resetSeen) MenuIntro.resetSeen();
   rawSaveExists = false;
   state = JSON.parse(JSON.stringify(DEFAULT_STATE));
   loadStage(STAGES[0]); // fresh first stage: field, gate, spawn, HUD
