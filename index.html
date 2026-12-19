@@ -298,9 +298,10 @@
   .intro-bar { position:absolute; left:0; right:0; height:11vh; background:#000; }
   .intro-bar-top { top:0; } .intro-bar-bottom { bottom:0; }
   #intro-caption { position:absolute; left:50%; bottom:13.5vh; transform:translateX(-50%) translateY(8px);
-    width:min(820px,92vw); text-align:center; color:#fff; font-size:clamp(18px,3.2vw,30px);
-    font-weight:800; line-height:1.35; text-shadow:0 2px 0 rgba(0,0,0,.8), 0 4px 18px rgba(0,0,0,.8);
-    opacity:0; }
+    width:min(860px,94vw); text-align:center; color:#fff; font-size:clamp(20px,3.4vw,34px);
+    font-weight:800; line-height:1.45; text-shadow:0 2px 0 rgba(0,0,0,.85), 0 4px 18px rgba(0,0,0,.85);
+    background:rgba(10,14,24,.55); border-radius:18px; padding:14px 26px;
+    box-shadow:0 10px 34px rgba(0,0,0,.35); opacity:0; }
   #intro-caption.show { opacity:1; transform:translateX(-50%) translateY(0); }
   @keyframes captionIn { from { opacity:0; transform:translateX(-50%) translateY(14px); }
     to { opacity:1; transform:translateX(-50%) translateY(0); } }
@@ -373,7 +374,15 @@
   #pause-howto .howto-sub { color:#a8bdd6; margin-bottom:16px; font-size:15px; }
   .howto-cards { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
   @media (max-width:720px) { .howto-cards { grid-template-columns:repeat(2,1fr); } }
-  @media (max-width:460px) { .howto-cards { grid-template-columns:1fr; } }
+  @media (max-width:460px) {
+    .howto-cards { grid-template-columns:1fr 1fr; gap:8px; }
+    .howto-card { padding:10px 11px; font-size:12px; line-height:1.45; }
+    .howto-card h3 { font-size:12px; margin:5px 0 4px; }
+    #pause-howto { padding:16px 14px; max-height:92vh; overflow-y:auto; }
+    #pause-howto h2 { font-size:20px; }
+    #pause-howto .howto-sub { font-size:13px; margin-bottom:10px; }
+    #howto-back-btn { position:sticky; bottom:0; padding:11px 52px; }
+  }
   .howto-card { background:linear-gradient(180deg,#3f5f92,#334e7a); border-radius:14px;
     padding:14px 16px; color:#eaf2ff; line-height:1.55; font-size:14px; }
   .howto-card h3 { margin:8px 0 6px; font-size:15px; letter-spacing:.6px; color:#fff; }
