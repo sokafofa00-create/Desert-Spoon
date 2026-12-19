@@ -789,8 +789,11 @@ document.addEventListener('keydown', e => {
   if (e.repeat) return; // holding E must never repeat an interaction
   // B1: P pauses and resumes. Handled before the paused guard so the
   // same key resumes; never over the shop or a stage/confirm overlay.
-  if ((e.key === 'p' || e.key === 'P') && started && !shopOpen && !overlayOpen()) {
-    if (pauseScreenUp) resumeGame();
+  if (((e.key === 'p' || e.key === 'P') || e.key === 'Escape') && started && !shopOpen && !overlayOpen() &&
+      !document.querySelector('#settings-panel[style*="flex"]')) {
+    if (e.key === 'Escape' && pauseScreenUp && window.__pauseHowtoOpen && window.__pauseHowtoOpen()) {
+      window.__closePauseHowto();
+    } else if (pauseScreenUp) resumeGame();
     else if (!paused) showPause();
     return;
   }
@@ -1742,7 +1745,10 @@ function animate() {
 /* ---------------- Flow: start / pause ---------------- */
 function startGame() {
   if (!bootDone) return; // never start on DEFAULT_STATE before boot() loads the save
-  started = true; paused = false;
+  started = true;
+  document.body.classList.add('in-game');
+  if (window.MenuIntro) MenuIntro.forceEnd();
+  document.body.classList.remove('paused'); paused = false;
   pauseScreenUp = false; pausedAt = 0;
   player.jumpY = 0; player.vy = 0; player.grounded = true; player.jumpHeld = false;
   playStartTs = Date.now();
@@ -1767,6 +1773,9 @@ function startGame() {
 function showPause() {
   if (!started || overlayOpen() || pauseScreenUp) return;
   paused = true;
+  document.body.classList.add('paused');
+  if (window.__disarmReset) window.__disarmReset();
+  if (document.pointerLockElement) document.exitPointerLock();
   pauseScreenUp = true;
   if (typeof AudioSys !== 'undefined') AudioSys.duckMusic(true, 'pause'); // B10
   pausedAt = Date.now();
@@ -1775,6 +1784,7 @@ function showPause() {
 }
 function resumeGame() {
   paused = false;
+  document.body.classList.remove('paused');
   pauseScreenUp = false;
   // B1: shift the play clock by the paused span so playSeconds (and the
   // stage timer) resume from the paused moment; position, jump state
@@ -1786,6 +1796,27 @@ function resumeGame() {
   AudioSys.startWind();
   lockPointer();
   clock.getDelta();
+}
+/* Quit to the living main menu: progress is saved first, the yard
+   keeps its state, CONTINUE appears if there is progress to resume. */
+function quitToMenu() {
+  saveGame();
+  started = false; paused = false; pauseScreenUp = false; digHeld = false;
+  document.body.classList.remove('in-game', 'paused');
+  $('pause-screen').classList.add('hidden');
+  const howto = $('pause-howto'); if (howto) howto.classList.remove('on');
+  hud.classList.remove('on');
+  $('start-screen').classList.remove('hidden');
+  if (rawSaveExists && saveHasProgress()) {
+    $('continue-info').textContent = 'Level ' + state.level + ' \u00b7 $' + formatMoneyValue(state.money);
+    $('continue-btn').style.display = '';
+  }
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (typeof AudioSys !== 'undefined') {
+    AudioSys.duckMusic(false, 'pause');
+    AudioSys.loadMusic('menu'); AudioSys.setMusicMode('menu');
+  }
+  updateHUD();
 }
 /* ---------------- Flow: start / pause / reset ---------------- */
 function overlayOpen() {

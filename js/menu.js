@@ -218,6 +218,74 @@ const MenuIntro = (() => {
     setInterval(syncMusic, 1500);
   }
 
+  const pauseButtons = () => document.querySelectorAll(
+    '#pause-screen > .big-btn, #pause-screen > .game-title, #pause-screen > .tagline, #pause-screen > .small-note');
+  const setHowto = on => {
+    document.getElementById('pause-howto').classList.toggle('on', on);
+    pauseButtons().forEach(el => { el.style.display = on ? 'none' : ''; });
+  };
+  window.__pauseHowtoOpen = () =>
+    document.getElementById('pause-howto').classList.contains('on');
+  window.__closePauseHowto = () => setHowto(false);
+  const howtoBtn = document.getElementById('howto-btn');
+  if (howtoBtn) howtoBtn.addEventListener('click', () => {
+    if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
+    setHowto(true);
+  });
+  const howtoBack = document.getElementById('howto-back-btn');
+  if (howtoBack) howtoBack.addEventListener('click', () => {
+    if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
+    setHowto(false);
+  });
+  const saveNow = document.getElementById('save-now-btn');
+  if (saveNow) saveNow.addEventListener('click', () => {
+    if (typeof saveGame === 'function') saveGame();
+    if (typeof toast === 'function') toast('Progress saved');
+    if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
+  });
+  const fsBtn = document.getElementById('fullscreen-btn');
+  if (fsBtn) fsBtn.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+  });
+  // RESET PROGRESS arms in place (reference behavior): first click arms,
+  // second click erases. Leaving pause disarms it.
+  const resetBtn = document.getElementById('reset-save-btn');
+  if (resetBtn) {
+    const fresh = resetBtn.cloneNode(true);
+    resetBtn.replaceWith(fresh);
+    let armed = false;
+    const disarm = () => { armed = false; fresh.classList.remove('armed'); fresh.textContent = 'RESET PROGRESS'; };
+    window.__disarmReset = disarm;
+    fresh.addEventListener('click', async () => {
+      if (!armed) {
+        armed = true;
+        fresh.classList.add('armed');
+        fresh.textContent = 'CLICK AGAIN: ERASE EVERYTHING';
+        if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
+        return;
+      }
+      disarm();
+      await wipeSaveAndReset();
+      started = false; paused = false; pauseScreenUp = false;
+      document.body.classList.remove('in-game', 'paused');
+      document.getElementById('pause-screen').classList.add('hidden');
+      document.getElementById('start-screen').classList.remove('hidden');
+      hud.classList.remove('on');
+      document.getElementById('continue-btn').style.display = 'none';
+      if (document.pointerLockElement) document.exitPointerLock();
+      updateHUD();
+    });
+  }
+  const quitBtn = document.getElementById('quit-btn');
+  if (quitBtn) quitBtn.addEventListener('click', () => {
+    if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
+    if (typeof quitToMenu === 'function') quitToMenu();
+  });
+  // Settings sits with the other pause choices, not below QUIT.
+  const pauseSettings = document.getElementById('settings-btn-pause');
+  const restartBtn = document.getElementById('restart-btn');
+  if (pauseSettings && restartBtn) restartBtn.before(pauseSettings);
   wireMenuButtons();
   startLogoParticles();
   // Warm the seen-flag so the first PLAY click is instant.
@@ -228,6 +296,7 @@ const MenuIntro = (() => {
 
   return {
     updateCamera, playIntro, maybeFirstIntro,
+    forceEnd() { if (intro) endIntro(true); const l = document.getElementById('intro-layer'); if (l) l.classList.remove('on', 'fade-out'); },
     get playing() { return !!intro; }
   };
 })();
