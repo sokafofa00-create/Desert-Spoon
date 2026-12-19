@@ -84,6 +84,13 @@ SKILL_EDGES.push(['bigger-bag-3', 'bigger-bag-4']);
 let learnedSkills = new Set(['treasure-sense']);
 let skillStamina = 100;
 let sandstormUntil = 0, sandstormCooldownUntil = 0;
+/* Item 4: the buff's effects are applied/unapplied against this flag.
+   The old code detected the end of a storm by comparing sandstormActive()
+   with the same call one frame earlier - if the storm ended while the
+   loop was not running (shop, skills panel, pause), both samples were
+   already false, no flip was seen, and the triple suction, wide nozzle
+   and the HUD's active state stayed on for the rest of the session. */
+let stormApplied = false;
 let skillRuntimeAcc = 0, treasureTickAcc = 0;
 let explorationMarkers = [];
 
@@ -217,6 +224,8 @@ function respecSkills() {
   if (!skillPointsSpent()) { sfx.denied(); toast('No skills to reset'); return false; }
   learnedSkills = new Set(['treasure-sense']);
   sandstormUntil = 0; sandstormCooldownUntil = 0;
+  stormApplied = false;
+  applySkillEffects();
   skillStamina = skillEffects().staminaMax;
   clearExplorationMarkers();
   applySkillEffects();
@@ -287,7 +296,17 @@ function ensureSkillRuntimeUI() {
   skillRuntimeUI = el;
   el.querySelector('#sandstorm-btn').addEventListener('click', activateSandstorm);
 }
+/* Keeps the applied buff in step with the clock, wherever it is called
+   from - the game loop, a panel closing, a skill reset. Idempotent and
+   recursion-safe: stormApplied is set before applySkillEffects runs. */
+function syncStormApplied() {
+  const on = sandstormActive();
+  if (on === stormApplied) return;
+  stormApplied = on;
+  applySkillEffects();
+}
 function updateSkillRuntimeUI() {
+  syncStormApplied();
   ensureSkillRuntimeUI();
   if (!skillRuntimeUI) return;
   const fx = skillEffects();
@@ -393,9 +412,7 @@ function updateExploration(dt) {
   }
 }
 function updateSkillRuntime(dt) {
-  const wasStorm = sandstormActive(Date.now() - Math.max(1, dt * 1000));
-  const isStorm = sandstormActive();
-  if (wasStorm !== isStorm) applySkillEffects();
+  syncStormApplied();
   skillRuntimeAcc += dt;
   if (skillRuntimeAcc >= 0.12) {
     const step = skillRuntimeAcc;
