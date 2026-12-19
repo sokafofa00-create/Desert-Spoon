@@ -795,9 +795,10 @@ $('play-btn').addEventListener('click', () => {
   if (rawSaveExists && saveHasProgress()) {
     showConfirm('Start a new game?',
       'Your saved progress will be erased and the desert will be restored.',
-      async () => { await wipeSaveAndReset(); startGame(); });
+      async () => { await wipeSaveAndReset(); if (window.MenuIntro) MenuIntro.playIntro(startGame, false); else startGame(); });
   } else if (window.MenuIntro) {
-    MenuIntro.maybeFirstIntro(startGame);
+    // PLAY always begins a fresh run, so the story intro always plays.
+    MenuIntro.playIntro(startGame, false);
   } else {
     startGame();
   }
