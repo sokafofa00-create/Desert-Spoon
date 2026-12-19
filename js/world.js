@@ -261,7 +261,7 @@ function makeEnvironment() {
    The shadow depth materials get the same displacement, so shadows
    sway with the palms. Still 4 draw calls. */
 let palmAssets = null;
-const palmGeos = { trunk: [], leafLight: [], leafDark: [], nut: [] };
+const palmGeos = { trunk: [], leafLight: [], leafDark: [], dry: [], nut: [] };
 /* Shared sway uniforms: updateStormWall writes time/amp here once per
    frame and every palm material (colour + depth) reads the same
    objects, so the four merged meshes stay in step. */
@@ -448,28 +448,43 @@ function propTextures() {
   return _propTex;
 }
 function palmFrondTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
   const g = c.getContext('2d');
-  // Richer leaflets with subtle shading and a crisp tapered midrib.
-  for (let i = 0; i < 34; i++) {
-    const t = 0.03 + (i / 34) * 0.95;
-    const x = t * 256;
-    const len = 58 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.12)), 0.72) + 4;
-    for (const s of [-1, 1]) {
-      const ex = x + len * 0.58, ey = 64 + s * len * 0.86;
-      const grad = g.createLinearGradient(x, 64, ex, ey);
-      grad.addColorStop(0, i % 2 ? '#d6d6d6' : '#ebebeb');
-      grad.addColorStop(0.65, '#ffffff');
-      grad.addColorStop(1, '#d8e4c8');
+  // 64 narrow, curved, tapered leaflets per frond with per-leaflet green
+  // variation and a darker base -> sunlit tip gradient, like a real date
+  // palm pinnate leaf. Drawn in near-white greens; material colour tints.
+  for (let i = 0; i < 64; i++) {
+    const t = 0.02 + (i / 64) * 0.97;
+    const x = t * 512;
+    const len = 112 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.08)), 0.68) + 6;
+    for (const sd of [-1, 1]) {
+      const bend = len * (0.34 + 0.10 * Math.sin(i * 2.7));
+      const ex = x + bend, ey = 128 + sd * len * 0.94;
+      const mx = x + bend * 0.42, my = 128 + sd * len * 0.55;
+      const w = 3.4 * (1 - t * 0.45);
+      const grad = g.createLinearGradient(x, 128, ex, ey);
+      grad.addColorStop(0, i % 3 ? '#b9c9a8' : '#a8bd94');
+      grad.addColorStop(0.55, '#eef3e2');
+      grad.addColorStop(1, '#ffffff');
       g.fillStyle = grad;
       g.beginPath();
-      g.moveTo(x - 2.2, 64); g.lineTo(x + 2.2, 64); g.lineTo(ex, ey);
+      g.moveTo(x - w, 128);
+      g.quadraticCurveTo(mx - w * 0.5, my, ex, ey);
+      g.quadraticCurveTo(mx + w * 0.5, my, x + w, 128);
       g.closePath(); g.fill();
+      // leaflet centre crease
+      g.strokeStyle = 'rgba(90,110,70,0.35)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, 128);
+      g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
     }
   }
-  g.fillStyle = '#e8e4c8'; // centre rib, tapering to the tip
+  // Tapered midrib (rachis), woody at the base, green at the tip.
+  const rib = g.createLinearGradient(0, 0, 512, 0);
+  rib.addColorStop(0, '#cbb98d'); rib.addColorStop(0.35, '#d9dcb4');
+  rib.addColorStop(1, '#eef0d8');
+  g.fillStyle = rib;
   g.beginPath();
-  g.moveTo(0, 60.5); g.lineTo(256, 63.4); g.lineTo(256, 64.6); g.lineTo(0, 67.5);
+  g.moveTo(0, 121); g.lineTo(512, 126.8); g.lineTo(512, 129.2); g.lineTo(0, 135);
   g.closePath(); g.fill();
   const tex = new THREE.CanvasTexture(c);
   tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 8;
@@ -481,14 +496,17 @@ function ensurePalmAssets() {
   const pt = propTextures();
   // Gracefully arched frond: rises out of the crown then curves downward
   // toward the tip with a V-folded rib so palms read crisp and organic.
-  const leaf = new THREE.PlaneGeometry(2.35, 0.96, 12, 2);
+  const leaf = new THREE.PlaneGeometry(3.1, 1.22, 18, 4);
   leaf.rotateX(-Math.PI / 2); // lie flat: length X, width Z, normal +Y
-  leaf.translate(1.175, 0, 0);
+  leaf.translate(1.55, 0, 0);
   const pos = leaf.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const t = pos.getX(i) / 2.35;
-    pos.setY(i, 0.62 * Math.sin(Math.PI * Math.pow(t, 0.82)) - 0.42 * t * t * t
-      - Math.abs(pos.getZ(i)) * 0.28);
+    const t = pos.getX(i) / 3.1;
+    const z = pos.getZ(i);
+    // Arch up out of the crown, droop at the tip, V-fold along the rib,
+    // and a slight lengthwise twist so no two silhouettes read flat.
+    pos.setY(i, 0.78 * Math.sin(Math.PI * Math.pow(t, 0.8)) - 0.62 * t * t * t
+      - Math.abs(z) * (0.34 - 0.16 * t) + z * 0.10 * Math.sin(t * 4.2));
   }
   leaf.computeVertexNormals();
   const leafMat = hex => addPalmSway(std({
@@ -497,8 +515,19 @@ function ensurePalmAssets() {
   }), 'palm-sway-v1');
   palmAssets = {
     // 6 curved trunk segments, tapering gracefully toward the crown
-    segments: [0, 1, 2, 3, 4, 5].map(i => new THREE.CylinderGeometry(
-      0.26 - 0.022 * (i + 1), 0.285 - 0.022 * i, 0.70, 10)),
+    segments: [0, 1, 2, 3, 4, 5, 6, 7].map(i => {
+      const geo = new THREE.CylinderGeometry(
+        0.30 - 0.017 * (i + 1), 0.325 - 0.017 * i, 0.56, 12, 3);
+      // Ringed date-palm trunk: bulge each old leaf-base ring.
+      const pp = geo.attributes.position;
+      for (let v = 0; v < pp.count; v++) {
+        const y = pp.getY(v);
+        const ring = 1 + 0.055 * Math.sin((y + 0.28) * Math.PI * 7.2);
+        pp.setX(v, pp.getX(v) * ring); pp.setZ(v, pp.getZ(v) * ring);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }),
     leaf,
     nut: new THREE.SphereGeometry(1, 8, 6),
     trunkMat: addPalmSway(std({
@@ -506,9 +535,10 @@ function ensurePalmAssets() {
       normalMap: pt.palmBarkN, normalScale: new THREE.Vector2(0.85, 0.85),
       roughness: 0.95
     }), 'palm-sway-v1'),
-    leafLightMat: leafMat(0x52bd2c),
-    leafDarkMat: leafMat(0x328c1e),
-    nutMat: addPalmSway(std({ color: 0x704a26, map: pt.burlap, roughness: 0.92 }),
+    leafLightMat: leafMat(0x74b544),
+    leafDarkMat: leafMat(0x447f2c),
+    dryMat: leafMat(0xa8843e),
+    nutMat: addPalmSway(std({ color: 0xa85a1c, roughness: 0.62 }),
       'palm-sway-v1'),
     // Shadow pass: same sway, fronds keep their alpha-tested shape.
     depthMat: addPalmSway(new THREE.MeshDepthMaterial(
@@ -557,39 +587,63 @@ function makePalm(x, z, scale) {
   const leanA = palmHash(x, z, 1) * Math.PI * 2;
   const leanPer = (3.2 + palmHash(x, z, 2) * 1.8) * Math.PI / 180;
   const base = new THREE.Vector3(0, 0, 0), dir = new THREE.Vector3();
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     const tilt = leanPer * (i + 1);
     dir.set(Math.sin(tilt) * Math.cos(leanA), Math.cos(tilt),
       Math.sin(tilt) * Math.sin(leanA));
-    const centre = base.clone().addScaledVector(dir, 0.35);
+    const centre = base.clone().addScaledVector(dir, 0.28);
     q.setFromUnitVectors(up, dir);
     put(palmGeos.trunk, a.segments[i],
       m4.compose(centre, q, new THREE.Vector3(1, 1, 1)));
-    base.addScaledVector(dir, 0.62);
+    base.addScaledVector(dir, 0.50);
   }
-  const crown = base.clone().addScaledVector(dir, 0.10);
-  // Crown: 9 lush fronds, alternating sunlit upper and shaded drooping tiers.
+  const crown = base.clone().addScaledVector(dir, 0.08);
+  // Fibrous crown heart the fronds grow out of.
+  put(palmGeos.trunk, a.nut, m4.compose(
+    crown.clone().add(new THREE.Vector3(0, -0.06, 0)),
+    new THREE.Quaternion(), new THREE.Vector3(0.30, 0.34, 0.30)));
+  // Crown: 16 fronds in three tiers — upright spears, horizontal
+  // mid-tier, drooping lower tier — plus a skirt of dry hanging fronds.
   const phase = palmHash(x, z, 3) * Math.PI * 2;
-  for (let i = 0; i < 9; i++) {
-    const yaw = phase + (i / 9) * Math.PI * 2 + (palmHash(x, z, 5 + i) - 0.5) * 0.18;
-    const pitch = (i % 2 ? -0.16 : 0.16)
-      + (palmHash(x, z, 10 + i) - 0.5) * 0.10;
+  for (let i = 0; i < 16; i++) {
+    const tier = i % 3;
+    const yaw = phase + (i / 16) * Math.PI * 2 + (palmHash(x, z, 5 + i) - 0.5) * 0.22;
+    const pitch = [0.42, 0.10, -0.28][tier]
+      + (palmHash(x, z, 10 + i) - 0.5) * 0.12;
     q.setFromEuler(new THREE.Euler(0, yaw, pitch, 'YZX'));
-    const ls = 0.90 + palmHash(x, z, 20 + i) * 0.22;
-    put(i % 2 ? palmGeos.leafDark : palmGeos.leafLight, a.leaf,
+    const ls = [0.82, 1.0, 1.06][tier] * (0.92 + palmHash(x, z, 20 + i) * 0.16);
+    put(tier === 2 ? palmGeos.leafDark : palmGeos.leafLight, a.leaf,
       m4.compose(crown, q, new THREE.Vector3(ls, 1, ls)));
   }
-  // Coconuts under the crown + small stones around the trunk base.
+  for (let i = 0; i < 6; i++) {
+    const yaw = phase + 0.4 + (i / 6) * Math.PI * 2;
+    q.setFromEuler(new THREE.Euler(0, yaw, -0.95 - palmHash(x, z, 60 + i) * 0.25, 'YZX'));
+    put(palmGeos.dry, a.leaf, m4.compose(
+      crown.clone().add(new THREE.Vector3(0, -0.14, 0)), q,
+      new THREE.Vector3(0.62, 1, 0.62)));
+  }
+  // Two hanging date clusters: many small elongated ripe dates on a
+  // short stem — no big brown balls. Plus small stones at the base.
+  for (let ci = 0; ci < 2; ci++) {
+    const ca = phase + 0.9 + ci * 2.6;
+    const top = crown.clone();
+    top.x += Math.cos(ca) * 0.24; top.z += Math.sin(ca) * 0.24; top.y -= 0.22;
+    for (let di = 0; di < 30; di++) {
+      const row = Math.floor(di / 6), col = di % 6;
+      const da = col * 1.047 + row * 0.5;
+      const dr = 0.055 + row * 0.012;
+      const dp = top.clone();
+      dp.x += Math.cos(da) * dr; dp.z += Math.sin(da) * dr;
+      dp.y -= 0.05 + row * 0.085;
+      put(palmGeos.nut, a.nut, m4.compose(dp, new THREE.Quaternion(),
+        new THREE.Vector3(0.034, 0.056, 0.034)));
+    }
+  }
   for (let i = 0; i < 3; i++) {
-    const na = phase + i * 2.1;
-    const p = crown.clone(); p.y -= 0.18;
-    p.x += Math.cos(na) * 0.17; p.z += Math.sin(na) * 0.17;
-    put(palmGeos.nut, a.nut, m4.compose(p, new THREE.Quaternion(),
-      new THREE.Vector3(0.16, 0.18, 0.16)));
-    const ra = leanA + i * 2.2 + 0.6, rr = 0.34 + palmHash(x, z, 30 + i) * 0.14;
-    const rp = new THREE.Vector3(Math.cos(ra) * rr, 0.06, Math.sin(ra) * rr);
-    const rs = 0.16 + palmHash(x, z, 40 + i) * 0.1;
-    put(palmGeos.nut, a.nut, m4.compose(rp, new THREE.Quaternion(),
+    const ra = leanA + i * 2.2 + 0.6, rr = 0.36 + palmHash(x, z, 30 + i) * 0.14;
+    const rp = new THREE.Vector3(Math.cos(ra) * rr, 0.045, Math.sin(ra) * rr);
+    const rs = 0.11 + palmHash(x, z, 40 + i) * 0.07;
+    put(palmGeos.trunk, a.nut, m4.compose(rp, new THREE.Quaternion(),
       new THREE.Vector3(rs, rs * 0.55, rs)));
   }
   if (!outside) colliders.push({ x, z, r: 0.5, decor: true });
@@ -602,6 +656,7 @@ function buildMergedPalms() {
     [palmGeos.trunk, a.trunkMat, a.depthMat],
     [palmGeos.leafLight, a.leafLightMat, a.leafDepthMat],
     [palmGeos.leafDark, a.leafDarkMat, a.leafDepthMat],
+    [palmGeos.dry, a.dryMat, a.leafDepthMat],
     [palmGeos.nut, a.nutMat, null]
   ];
   for (const [geos, mat, depthMat] of parts) {
