@@ -4157,6 +4157,16 @@ const CONTRACTS = [
 /* Per-stage lists, any order, each with its own flavour: salt pan is
    crust, brine and weighbridge work; glass flats pay XP as well. */
 const STAGE_CONTRACTS = {
+  wadi: [
+    { id: 'wadi-channel', name: 'Channel Work', type: 'remove', goal: 250, reward: 500, anyOrder: true,
+      desc: 'Remove 250 kg of dark wadi sand from the channel.' },
+    { id: 'wadi-relics', name: 'Wadi Relics', type: 'finds', goal: 2, reward: 650, anyOrder: true,
+      desc: 'Find 2 buried treasures in the wadi.' },
+    { id: 'wadi-fortune', name: 'Copper Fortune', type: 'wealth', goal: 1500, reward: 900, anyOrder: true,
+      desc: 'Hold $1,500 at once. Copper sand pays well.' },
+    { id: 'wadi-clear', name: 'Open the Wadi', type: 'clear', goal: 35, reward: 1600, anyOrder: true,
+      desc: 'Clear 35% of the Dark Wadi.' }
+  ],
   saltpan: [
     { id: 'pan-crust', name: 'Crust Run', type: 'remove', goal: 600, reward: 2100, anyOrder: true,
       desc: 'Break 600 kg of salt crust for the works.' },
@@ -4260,7 +4270,7 @@ function emptyContractState() {
      legacy list stays sequential (one at a time). activeId/baseline
      mirror the first active entry so older saves and readers that only
      know the single-active shape keep working. */
-  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 }, cycles: { legacy: 0, saltpan: 0, glassflat: 0 } };
+  return { activeId: null, baseline: 0, actives: {}, completed: { legacy: 0 }, cycles: { legacy: 0, wadi: 0, saltpan: 0, glassflat: 0 } };
 }
 function contractIsActive(c) {
   return !!c && !!contractState.actives &&
