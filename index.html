@@ -112,6 +112,10 @@
     background:radial-gradient(ellipse at 50% 30%, rgba(30,20,4,.25), rgba(10,6,0,.82) 75%);
     padding:calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left)); }
   .screen.hidden { display:none; }
+  #confirm-screen { z-index:90; background:rgba(10,6,0,.92); }
+  #confirm-text { max-width:min(560px,92vw); background:rgba(30,41,59,.94);
+    border:1px solid rgba(255,255,255,.18); border-radius:16px;
+    padding:16px 20px; line-height:1.55; }
   .game-title { font-size:clamp(44px,9vw,84px); font-weight:900; letter-spacing:2px; line-height:.95;
     color:#ffd94d; text-shadow:0 4px 0 #b45309, 0 10px 30px rgba(0,0,0,.6); }
   .game-title span { color:#fff; }
@@ -269,7 +273,7 @@
   <div id="hud-bc" class="panel">
     <div id="bag-row">
       <span id="bag-name">SPOONFUL</span>
-      <span id="bag-kg">0.0 / 0.5 kg</span>
+      <span id="bag-kg">0.0 / 5 kg</span>
       <span id="bag-value">$0.00</span>
     </div>
     <div id="bag-bar"><div id="bag-fill"></div></div>
@@ -305,7 +309,7 @@
   <button id="play-btn" class="big-btn">PLAY</button>
   <button id="continue-btn" class="big-btn secondary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
   <div id="loading-note"></div>
-  <div class="small-note" id="start-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.6 &mdash; Phase 2</div>
+  <div class="small-note" id="start-note">Best with mouse &amp; keyboard &middot; Progress saves automatically</div>
 </div>
 
 <!-- Pause screen -->
@@ -332,8 +336,8 @@
 
 <!-- Stage complete screen -->
 <div id="stage-screen" class="screen hidden">
-  <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE<br><span>COMPLETE!</span></div>
-  <div class="tagline" id="stage-tagline">You cleared 95% of the Sand Yard.</div>
+  <div class="game-title" id="stage-title" style="font-size:clamp(36px,7vw,64px)">STAGE<br><span>COMPLETE!</span></div>
+  <div class="tagline" id="stage-tagline">You cleared 85% of the Sand Yard.</div>
   <div class="howto">
     <div>Time on site: <b id="stage-time">0:00</b></div>
     <div>Sand removed: <b id="stage-sand">0 kg</b></div>

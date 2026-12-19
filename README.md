@@ -5,9 +5,9 @@ HTML5 + Three.js (WebGL) + Howler.js, all vendored in `vendor/`. No build
 step, no package manager, no runtime network calls: `index.html` plus the
 plain script files in `js/` are the whole game.
 
-You start with a soup spoon and a 0.5 kg bag. Dig sand, sell it by the kilo
+You start with a soup spoon and a 5 kg starter sack. Dig sand, sell it by the kilo
 at the hopper, buy better tools and bigger bags, level up, spend skill
-points, clear 95% of a stage to open its gate, and move on to the next one.
+points, clear 85% of a stage to open its gate, and move on to the next one.
 
 ## Play it locally
 
@@ -41,14 +41,14 @@ Verified against the code on `main`, not the plan:
 - **Two stages**, defined as data in `js/core.js` (`STAGES`): SAND YARD
   ($1.00/kg) and DARK WADI ($1.50/kg, unlocked by completing the yard).
   Each has a finite sand field, a fence with collision, a gate that opens
-  at 95% cleared, and a completion bonus.
+  at 85% cleared, and a completion bonus.
 - **Sand zones and types** (`js/world.js`): each stage is split into named
   zones with different sand types (golden, quartz, rose, copper, wadi,
   magnetite) that differ in price multiplier and digging hardness.
 - **Buried treasures** in each stage, revealed by digging down to them,
   worth cash and XP.
 - **Shop** (`js/shop.js`): 8 tools (Soup Spoon 0.5 kg/s up to Mini
-  Excavator 11 kg/s) and 7 bags (0.5 kg up to 220 kg), bought in tier
+  Excavator 11 kg/s) and 7 bags (5 kg up to 220 kg), bought in tier
   order. First paid upgrade is the Small Bag at $2.
 - **Sell hub with animation**: sand visibly moves into the hopper while
   the money counter climbs gradually.
