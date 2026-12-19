@@ -1843,7 +1843,11 @@ async function boot() {
         $('continue-info').textContent = 'Level ' + state.level + ' · $' + formatMoneyValue(state.money);
       }
     }
-    if (state.stageComplete && !feeGatePending()) openGate(true); else if (feeGatePending()) closeGate();
+    /* Same guard loadStage uses: a completed stage only opens its gate when
+       a next stage exists. Without it a reload of a cleared Glass Flats save
+       reopened the final gate onto nothing (no next stage, no panel). */
+    if (state.stageComplete && nextStageOf(currentStage) && !feeGatePending()) openGate(true);
+    else if (feeGatePending() || !nextStageOf(currentStage)) closeGate();
     syncGateArrow();
     refreshProgress();
     displayedMoney = state.money;
