@@ -343,7 +343,7 @@
 <!-- Stage complete screen -->
 <div id="stage-screen" class="screen hidden">
   <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE<br><span>COMPLETE!</span></div>
-  <div class="tagline" id="stage-tagline">You cleared 95% of the Sand Yard.</div>
+  <div class="tagline" id="stage-tagline">You cleared 85% of the Sand Yard.</div>
   <div class="howto">
     <div>Time on site: <b id="stage-time">0:00</b></div>
     <div>Sand removed: <b id="stage-sand">0 kg</b></div>
@@ -362,6 +362,24 @@
     <div id="stage2-line2">Your money, tools, bags and skills came with you.</div>
   </div>
   <button id="stage2-continue-btn" class="big-btn">START DIGGING</button>
+</div>
+
+<!-- End of the game (item 2): shown when the last stage is cleared, or when
+     the player walks through the last gate. Stats are filled by
+     showEndScreen() in core.js from the save. -->
+<div id="end-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(32px,6.4vw,60px)">THE DESERT<br><span>IS CLEAR</span></div>
+  <div class="tagline">Every stage, every gate. Desert Spoon is finished.</div>
+  <div class="howto" id="end-stats">
+    <div>Stages cleared: <b id="end-stages">4 / 4</b></div>
+    <div>Sand moved: <b id="end-sand">0 kg</b></div>
+    <div>Treasures found: <b id="end-finds">0</b></div>
+    <div>Contracts finished: <b id="end-contracts">0</b></div>
+    <div>Time played: <b id="end-time">0:00</b></div>
+    <div>Banked: <b id="end-money">$0.00</b> &middot; Level <b id="end-level">1</b></div>
+  </div>
+  <div class="tagline" style="font-size:15px;opacity:.85">Thanks for digging. The lot is yours - keep going for treasure, or start again any time.</div>
+  <button id="end-continue-btn" class="big-btn">KEEP DIGGING</button>
 </div>
 
 <!-- Generic confirm dialog -->

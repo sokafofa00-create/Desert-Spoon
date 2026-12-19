@@ -843,6 +843,12 @@ $('stage2-continue-btn').addEventListener('click', () => {
   $('stage2-screen').classList.add('hidden');
   resumeGame();
 });
+/* Item 2: KEEP DIGGING on the end screen just closes it - the finished
+   save stays exactly as it is. */
+$('end-continue-btn').addEventListener('click', () => {
+  $('end-screen').classList.add('hidden');
+  resumeGame();
+});
 $('confirm-yes-btn').addEventListener('click', async () => {
   $('confirm-screen').classList.add('hidden');
   const cb = confirmCallback; confirmCallback = null;

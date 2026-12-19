@@ -1293,7 +1293,10 @@ function fmtTime(sec) {
 /* The arrow points at a completed stage's gate whether it stands open
    or still needs its site fee paid (STAGES-3-4 2.6.4). */
 function syncGateArrow() {
-  if (gateArrow) gateArrow.visible = !!state.stageComplete;
+  /* Item 2: the arrow only ever points at a gate that leads somewhere.
+     On the last stage it is hidden instead of hovering over a closed,
+     going-nowhere gate. */
+  if (gateArrow) gateArrow.visible = !!state.stageComplete && !!nextStageOf(currentStage);
 }
 function openGate(instant) {
   gateOpen = true;
@@ -1357,9 +1360,14 @@ function updateGateSign() {
   if (!currentStage) return;
   const next = nextStageOf(currentStage);
   if (gateSign) {
-    const label = next ? next.name : 'COMING SOON';
-    gateSign.material.map = signTexture(label, '#111827', '#facc15');
-    gateSign.material.needsUpdate = true;
+    /* Item 2: the last stage has no next area, so its gate carries no
+       sign at all - a "COMING SOON" plate over an open gate read as a
+       promise that never arrived. */
+    gateSign.visible = !!next;
+    if (next) {
+      gateSign.material.map = signTexture(next.name, '#111827', '#facc15');
+      gateSign.material.needsUpdate = true;
+    }
   }
   /* Fee plate (STAGES-3-4 1.4): world.js creates gateFeeSign, core writes it. */
   if (typeof gateFeeSign !== 'undefined' && gateFeeSign) {
@@ -1386,17 +1394,33 @@ function showStageIntro(stage) {
   $('stage2-screen').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
 }
-/* Panel shown at the gate when the last defined stage is already cleared. */
-function showFinalPanel() {
-  $('stage2-title-a').textContent = 'ALL STAGES';
-  $('stage2-title-b').textContent = 'CLEARED';
-  $('stage2-tagline').textContent = 'You cleared every stage there is — for now.';
-  $('stage2-line1').innerHTML = 'Your money, tools and skills are <b>saved</b>.';
-  $('stage2-line2').innerHTML = 'Keep digging for treasure, or come back when a new stage opens.';
-  $('stage2-continue-btn').textContent = 'KEEP DIGGING';
+/* Item 2: the end of the game. Replaces the old "ALL STAGES CLEARED" reuse
+   of the stage-intro panel with a screen of its own, filled from the save. */
+function showEndScreen() {
+  finalShown = true;
+  let contractsDone = 0;
+  try {
+    if (typeof contractState !== 'undefined' && contractState && contractState.completed) {
+      contractsDone = (contractState.completed.legacy || 0);
+      for (const k of Object.keys(contractState.completed)) {
+        if (k !== 'legacy' && Array.isArray(contractState.completed[k])) {
+          contractsDone += contractState.completed[k].length;
+        }
+      }
+    }
+  } catch (e) {}
+  const put = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  put('end-stages', state.stagesCleared.length + ' / ' + STAGES.length);
+  put('end-sand', Math.round(state.totalRemoved || 0).toLocaleString('en-US') + ' kg');
+  put('end-finds', String(state.treasuresFound.length));
+  put('end-contracts', String(contractsDone));
+  put('end-time', fmtTime(state.playSeconds + (started ? (Date.now() - playStartTs) / 1000 : 0)));
+  put('end-money', fmtCash(state.money));
+  put('end-level', String(state.level));
   paused = true;
-  $('stage2-screen').classList.remove('hidden');
+  $('end-screen').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
+  saveGame();
 }
 function completeStage() {
   if (state.stageComplete) return;
@@ -1421,6 +1445,11 @@ function completeStage() {
   $('stage-screen').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   saveGame();
+  /* Item 2: clearing the last stage is the end of the game. */
+  if (!next) {
+    $('stage-screen').classList.add('hidden');
+    showEndScreen();
+  }
 }
 
 
@@ -1655,9 +1684,7 @@ function animate() {
       showStageIntro(next);
       saveGame();
     } else if (!next && !finalShown) {
-      finalShown = true;
-      showFinalPanel();
-      saveGame();
+      showEndScreen(); // item 2
     }
   }
 
@@ -1790,6 +1817,7 @@ function overlayOpen() {
   return shopOpen ||
     !$('stage-screen').classList.contains('hidden') ||
     !$('stage2-screen').classList.contains('hidden') ||
+    !$('end-screen').classList.contains('hidden') ||
     !$('confirm-screen').classList.contains('hidden');
 }
 function showConfirm(title, text, onConfirm) {
