@@ -871,8 +871,30 @@ function initTouch() {
   }, { passive: false });
   const endLook = e => { for (const t of e.changedTouches) if (t.identifier === lookTouch.id) lookTouch.active = false; };
   canvas.addEventListener('touchend', endLook); canvas.addEventListener('touchcancel', endLook);
-  $('btn-dig').addEventListener('touchstart', e => { e.preventDefault(); digHeld = true; }, { passive: false });
-  $('btn-dig').addEventListener('touchend', e => { e.preventDefault(); digHeld = false; }, { passive: false });
+  /* Holding DIG digs, and sliding that same finger aims: look follows
+     the dig finger while the joystick finger keeps moving the player,
+     so digging, moving and aiming all happen at once. */
+  let digTouch = { id: null, lx: 0, ly: 0 };
+  $('btn-dig').addEventListener('touchstart', e => {
+    e.preventDefault(); digHeld = true;
+    const t = e.changedTouches[0];
+    digTouch = { id: t.identifier, lx: t.clientX, ly: t.clientY };
+  }, { passive: false });
+  $('btn-dig').addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === digTouch.id) {
+      applyLook((t.clientX - digTouch.lx) * 2.2, (t.clientY - digTouch.ly) * 2.2);
+      digTouch.lx = t.clientX; digTouch.ly = t.clientY;
+    }
+  }, { passive: false });
+  const endDig = e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === digTouch.id) {
+      digHeld = false; digTouch.id = null;
+    }
+  };
+  $('btn-dig').addEventListener('touchend', endDig, { passive: false });
+  $('btn-dig').addEventListener('touchcancel', endDig, { passive: false });
   $('btn-act').addEventListener('touchstart', e => {
     e.preventDefault();
     if (nearRevealedTreasure()) collectTreasure(nearRevealedTreasure());
