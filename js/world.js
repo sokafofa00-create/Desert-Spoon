@@ -528,11 +528,15 @@ function palmHash(x, z, k) {
 function makePalm(x, z, scale) {
   const a = ensurePalmAssets();
   const s = scale || 1;
-  // Palms outside the yard sit directly on the desert dune surface (slightly
-  // socketed so trunks never float on steep slopes and never bury underground).
+  // Palms outside the yard sit on the desert dune surface. The backdrop
+  // mesh is about a metre per vertex, so on a steep face the analytic height
+  // and the drawn surface differ by up to ~0.65 m - enough to see daylight
+  // under a trunk (item 7: floating palms). Socketing each palm 0.55 * scale
+  // into the dune keeps the base below the drawn surface on the steepest
+  // faces, and a trunk that loses half a metre of its foot is invisible.
   const outside = typeof backdropDist === 'function' && backdropDist(x, z) > 0.4;
   const baseY = outside && typeof backdropHeightAt === 'function'
-    ? backdropHeightAt(x, z) - 0.18 * s : 0;
+    ? backdropHeightAt(x, z) - 0.55 * s : 0;
   const palmM = new THREE.Matrix4().compose(
     new THREE.Vector3(x, baseY, z), new THREE.Quaternion(),
     new THREE.Vector3(s, s, s));
