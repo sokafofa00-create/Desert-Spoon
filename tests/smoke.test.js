@@ -28,7 +28,9 @@ test('every game script parses', () => {
 test('index.html loads vendor then game scripts, in boot order', () => {
   const srcs = [...read('index.html').matchAll(/<script src="([^"]+)"><\/script>/g)]
     .map(m => m[1]);
-  assert.deepEqual(srcs, ['vendor/three.min.js', 'vendor/howler.min.js', ...GAME_SCRIPTS]);
+  // review.js is the review-build overlay: inert unless the URL carries
+  // ?review=1, so it is loaded last and is not part of the normal boot set.
+  assert.deepEqual(srcs, ['vendor/three.min.js', 'vendor/howler.min.js', ...GAME_SCRIPTS.slice(0, 7), 'js/review.js', ...GAME_SCRIPTS.slice(7)]);
 });
 
 test('every asset index.html references exists', () => {
