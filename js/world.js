@@ -4105,6 +4105,55 @@ function buildTreasureModel(t) {
     add(new THREE.OctahedronGeometry(0.17, 0), m.gem, 0, 0.24, 0).scale.set(1, 1.35, 1);
     add(new THREE.TorusGeometry(0.15, 0.025, 8, 24), m.gold, 0, 0.24, 0, Math.PI / 2.4);
   }
+  // Extra engraved detail pass, per shape family.
+  if (l.includes('coin')) {
+    add(new THREE.TorusGeometry(0.13, 0.016, 8, 24), m.brass, 0, 0.16, 0, Math.PI / 2);
+    add(new THREE.OctahedronGeometry(0.05, 0), m.gem, 0, 0.2, 0);
+  } else if (l.includes('lamp')) {
+    add(new THREE.SphereGeometry(0.045, 12, 10),
+      std({ color: 0xffb703, emissive: 0xff8500, emissiveIntensity: 1.6, roughness: 0.3 }), 0.42, 0.24, 0);
+    add(new THREE.TorusGeometry(0.14, 0.014, 8, 24), m.gold, 0, 0.13, 0, Math.PI / 2.3);
+  } else if (l.includes('chest')) {
+    for (const bx of [-0.18, 0.18]) add(new THREE.BoxGeometry(0.045, 0.28, 0.32), m.brass, bx, 0.18, 0);
+    for (let i = 0; i < 6; i++) add(new THREE.SphereGeometry(0.02, 8, 6), m.gold, -0.19 + i * 0.076, 0.3, 0.16);
+    add(new THREE.BoxGeometry(0.09, 0.11, 0.04), m.gold, 0, 0.16, 0.17);
+  } else if (l.includes('scarab')) {
+    add(new THREE.TorusGeometry(0.13, 0.014, 8, 24), m.gold, 0, 0.2, -0.02, Math.PI / 2.2);
+    add(new THREE.BoxGeometry(0.018, 0.03, 0.3), m.gold, 0, 0.21, -0.02);
+    add(new THREE.SphereGeometry(0.055, 12, 10), m.gem, 0, 0.34, 0.18);
+  } else if (l.includes('ring') || l.includes('bracelet')) {
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2;
+      add(new THREE.CylinderGeometry(0.012, 0.012, 0.07, 6), m.gold,
+        Math.cos(a) * 0.055, 0.34, 0.05 + Math.sin(a) * 0.055); }
+  } else if (l.includes('dagger') || l.includes('knife')) {
+    add(new THREE.BoxGeometry(0.04, 0.2, 0.06), m.gold, -0.07, 0.1, 0);
+    add(new THREE.TorusGeometry(0.045, 0.014, 8, 16), m.gold, -0.18, 0.1, 0, 0, Math.PI / 2);
+  } else if (l.includes('pot') || l.includes('jar')) {
+    for (const sx of [-1, 1])
+      add(new THREE.TorusGeometry(0.09, 0.022, 8, 18, Math.PI), m.brass, sx * 0.2, 0.26, 0, 0, 0, sx > 0 ? -1.2 : 1.2);
+    add(new THREE.TorusGeometry(0.185, 0.016, 8, 28), m.gold, 0, 0.2, 0, Math.PI / 2);
+  } else if (l.includes('bell')) {
+    add(new THREE.TorusGeometry(0.145, 0.016, 8, 26), m.gold, 0, 0.12, 0, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.1, 0.014, 8, 22), m.gold, 0, 0.26, 0, Math.PI / 2);
+  } else if (l.includes('key')) {
+    add(new THREE.OctahedronGeometry(0.045, 0), m.gem, -0.18, 0.1, 0);
+  }
+  // Sand pedestal + warm glow sprite under every find.
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.42, 0.09, 24),
+    std({ color: 0xd9a95c, map: treasureTexture('#d9a95c', '#b9853f', '#f7e3b0'), roughness: 1 }));
+  pedestal.position.y = 0.015; pedestal.receiveShadow = true; g.add(pedestal);
+  const glowC = document.createElement('canvas'); glowC.width = glowC.height = 128;
+  const gx = glowC.getContext('2d');
+  const grad = gx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255,230,150,0.85)');
+  grad.addColorStop(0.45, 'rgba(250,204,21,0.32)');
+  grad.addColorStop(1, 'rgba(250,204,21,0)');
+  gx.fillStyle = grad; gx.fillRect(0, 0, 128, 128);
+  const glowTex = new THREE.CanvasTexture(glowC); glowTex.colorSpace = THREE.SRGBColorSpace;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, transparent: true, opacity: 0.8,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.scale.set(1.05, 1.05, 1); glow.position.y = 0.28; g.add(glow);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.018, 8, 36),
     std({ color: 0xfacc15, emissive: 0xfacc15, emissiveIntensity: 0.9, roughness: 0.4 }));
   ring.rotation.x = Math.PI / 2; ring.position.y = 0.03; g.add(ring);
