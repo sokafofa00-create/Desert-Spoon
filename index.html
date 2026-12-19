@@ -202,6 +202,9 @@
   /* ---------- Mobile controls (touch devices only — see game.js) ---------- */
   #touch-ui { position:fixed; inset:0; z-index:15; pointer-events:none; display:none; }
   #touch-ui.on { display:block; }
+  /* Touch controls belong to gameplay only: hidden in the menu, the
+     intro and the pause screen, shown once the game starts. */
+  body:not(.in-game) #touch-ui, body.paused #touch-ui { display:none !important; }
   #stick-zone { position:absolute; left:calc(18px + var(--safe-left)); bottom:calc(90px + var(--safe-bottom)); width:120px; height:120px; border-radius:50%;
     background:rgba(255,255,255,.10); border:2px solid rgba(255,255,255,.25); pointer-events:auto; }
   #stick-knob { position:absolute; left:38px; top:38px; width:44px; height:44px; border-radius:50%;
