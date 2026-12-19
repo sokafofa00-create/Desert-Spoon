@@ -908,7 +908,7 @@ function renderShop(anchorId) {
   }
   ensureShopStyles();
   $('shop-money').innerHTML = '<span class="ds-balance"><span class="ds-coin">$</span>' +
-    state.money.toFixed(2) + '</span>';
+    fmtCash(state.money) + '</span>';
   const wrap = $('shop-items');
   wrap.innerHTML = '';
 
@@ -982,15 +982,15 @@ function renderShop(anchorId) {
       // Locked rows still show the price (grey, same $ formatting as
       // open rows) so the player can save toward it; buy stays locked.
       btn.className = 'ds-btn ds-lockbtn';
-      btn.innerHTML = 'LOCKED<span class="ds-lockprice">$' + item.price + '</span>';
+      btn.innerHTML = 'LOCKED<span class="ds-lockprice">$' + item.price.toLocaleString('en-US') + '</span>';
       btn.disabled = true; btn.title = lock;
     } else if (state.money >= item.price) {
-      btn.className = 'ds-btn ds-afford'; btn.textContent = '$' + item.price;
+      btn.className = 'ds-btn ds-afford'; btn.textContent = '$' + item.price.toLocaleString('en-US');
       btn.onclick = () => buyItem(item.id, kind);
     } else {
       btn.className = 'ds-btn ds-pricey'; btn.disabled = true;
-      btn.innerHTML = '$' + item.price +
-        '<span class="ds-need">NEED $' + Math.ceil(item.price - state.money) + ' MORE</span>';
+      btn.innerHTML = '$' + item.price.toLocaleString('en-US') +
+        '<span class="ds-need">NEED $' + Math.ceil(item.price - state.money).toLocaleString('en-US') + ' MORE</span>';
     }
     row.appendChild(btn);
     list.appendChild(row);
@@ -1047,7 +1047,7 @@ function equipBag(id) {
     state.money += cash;
     addXp(excess);
     sfx.sell();
-    toast('Auto-sold ' + excess.toFixed(1) + ' kg for $' + cash.toFixed(2) + ' to fit the ' + BAGS[id].name);
+    toast('Auto-sold ' + excess.toFixed(1) + ' kg for $' + fmtCash(cash) + ' to fit the ' + BAGS[id].name);
   }
   state.bag = id;
   state.loadKg = Math.min(state.loadKg, cap);

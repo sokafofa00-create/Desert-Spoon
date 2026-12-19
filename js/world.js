@@ -633,7 +633,7 @@ function drawScale(kg, cash) {
   g.font = '900 44px Trebuchet MS, sans-serif';
   g.fillText(kg.toFixed(2) + ' kg', 128, 54);
   g.fillStyle = '#facc15';
-  g.fillText('$' + cash.toFixed(2), 128, 106);
+  g.fillText('$' + fmtCash(cash), 128, 106);
   hubState.scaleTex.needsUpdate = true;
 }
 

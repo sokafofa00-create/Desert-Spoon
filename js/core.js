@@ -608,6 +608,13 @@ function feeGatePending() {
 }
 function gateFeeDue() { return feeGatePending() && !gateOpen; }
 function fmtMoney(n) { return '$' + Math.floor(n).toLocaleString('en-US'); }
+/* Money with cents and thousand separators: 1234.5 -> "1,234.50".
+   Used everywhere a cash figure is printed, so $1,234.50 never reads
+   as 1234.5 or 1234.50 (item 7: money without thousand separators). */
+function fmtCash(n) {
+  const v = (typeof n === 'number' && Number.isFinite(n)) ? n : 0;
+  return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 function nearGateSpan() {
   const cx = Math.max(GATE.x - GATE.half, Math.min(GATE.x + GATE.half, player.pos.x));
   return dist2d(player.pos.x, player.pos.z, cx, GATE.z) <= 4;
@@ -1251,9 +1258,9 @@ function updateSellAnim(dt) {
     sellAnim = null;
     displayedMoney = state.money;
     spawnGold(new THREE.Vector3(hopperPos.x, 2.2, hopperPos.z + 1.7), 22);
-    spawnFloater('+$' + cash.toFixed(2), 'big');
+    spawnFloater('+$' + fmtCash(cash), 'big');
     shakeT = Math.max(shakeT, 0.4);
-    toast('Sold ' + kg.toFixed(2) + ' kg for $' + cash.toFixed(2));
+    toast('Sold ' + kg.toFixed(2) + ' kg for $' + fmtCash(cash));
   }
 }
 
@@ -1668,7 +1675,7 @@ function animate() {
     setPrompt(feePrompt); // before the full-bag branch: a full bag never hides the fee
   } else if (hubT === 'hopper') {
     setPrompt(state.loadKg > 0
-      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + (state.loadKg * sellPrice()).toFixed(2) + '</b>'
+      ? (isTouch ? 'Tap <b>SELL</b> to sell ' : 'Press <b>E</b> to sell ') + state.loadKg.toFixed(2) + ' kg — <b>$' + fmtCash(state.loadKg * sellPrice()) + '</b>'
       : 'Bag is empty — go dig some sand!');
   } else if (hubT === 'terminal') {
     setPrompt(isTouch ? 'Tap <b>SHOP</b> to open the <b>Desert Supply</b> stall' : 'Press <b>E</b> to open the <b>Desert Supply</b> stall');
@@ -1831,7 +1838,7 @@ async function boot() {
       buildHandTool();
       if (saveHasProgress()) {
         $('continue-btn').style.display = 'inline-block';
-        $('continue-info').textContent = 'Level ' + state.level + ' · $' + state.money.toFixed(2);
+        $('continue-info').textContent = 'Level ' + state.level + ' · $' + fmtCash(state.money);
       }
     }
     if (state.stageComplete && !feeGatePending()) openGate(true); else if (feeGatePending()) closeGate();

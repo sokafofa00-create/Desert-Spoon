@@ -64,7 +64,7 @@ function nextGoalText() {
   return 'Next: ' + it.name + ' — $' + it.price + (state.money >= it.price ? ' (you can buy it!)' : '');
 }
 function updateHUD() {
-  $('money-val').textContent = displayedMoney.toFixed(2);
+  $('money-val').textContent = fmtCash(displayedMoney);
   $('level-badge').textContent = state.level;
   const need = xpForLevel(state.level);
   $('xp-fill').style.width = Math.min(100, state.xp / need * 100) + '%';
@@ -100,7 +100,7 @@ function updateHUD() {
   const load = Math.max(0, Math.min(displayLoadKg(), bag.capacity)); // drains during sell animation
   $('bag-name').textContent = bag.name.toUpperCase();
   $('bag-kg').textContent = load.toFixed(1) + ' / ' + bag.capacity + ' kg';
-  $('bag-value').textContent = '$' + (load * sellPrice()).toFixed(2);
+  $('bag-value').textContent = '$' + fmtCash(load * sellPrice());
   const frac = load / bag.capacity;
   const bagFill = $('bag-fill');
   bagFill.style.width = (frac * 100) + '%';
