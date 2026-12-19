@@ -1437,6 +1437,9 @@ function animate() {
   if (typeof updateAlertMarkers === 'function') updateAlertMarkers(performance.now() * 0.001);
   if (typeof tickContractsLive === 'function') tickContractsLive(dt);
   if (!started || paused || shopOpen) {
+    // Living menu / story intro camera over the real yard (menu.js).
+    if (!started && window.MenuIntro) MenuIntro.updateCamera(dt);
+    if (handTool) handTool.visible = started;
     // contracts board is open while paused: its live refresh rides this
     // loop (throttled in world.js), never an interval timer
     if (postFX) postFX.render(scene, camera);

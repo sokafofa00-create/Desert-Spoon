@@ -193,7 +193,7 @@ function buildSettingsUI() {
   const row = 'display:flex;align-items:center;justify-content:space-between;gap:16px;margin:14px 0;';
   const label = 'font:700 13px system-ui,sans-serif;letter-spacing:.06em;color:#e2e8f0;';
   settingsPanel.innerHTML =
-    '<div style="background:rgba(30,41,59,.97);border:1px solid rgba(148,163,184,.45);border-radius:16px;' +
+    '<div class="ds-settings-card" style="background:rgba(30,41,59,.97);border:1px solid rgba(148,163,184,.45);border-radius:16px;' +
     'padding:20px 22px;width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;' +
     'color:#e2e8f0;font-family:system-ui,sans-serif;">' +
     '<div style="display:flex;align-items:baseline;gap:12px;">' +
@@ -202,13 +202,20 @@ function buildSettingsUI() {
     '<button id="settings-close" style="pointer-events:auto;background:none;border:1px solid rgba(148,163,184,.5);' +
     'border-radius:8px;color:#e2e8f0;padding:6px 10px;cursor:pointer;font:600 11px system-ui,sans-serif;">CLOSE [Esc]</button>' +
     '</div>' +
+    '<div class="ds-settings-tabs">' +
+    '<button class="ds-settings-tab active" data-pane="sound">SOUND</button>' +
+    '<button class="ds-settings-tab" data-pane="game">GAME</button>' +
+    '<button class="ds-settings-tab" data-pane="controls">CONTROLS</button>' +
+    '</div>' +
+    '<div class="ds-settings-pane" data-pane="game">' +
     '<div style="' + row + '">' +
     '<label for="settings-sensitivity" style="' + label + '">LOOK SENSITIVITY</label>' +
     '<span style="display:flex;align-items:center;gap:8px;">' +
     '<input id="settings-sensitivity" type="range" min="30" max="250" step="5" ' +
     'style="width:140px;accent-color:#f59e0b;cursor:pointer;" aria-label="Look sensitivity">' +
     '<output id="settings-sensitivity-val" style="min-width:38px;text-align:right;font:700 12px system-ui,sans-serif;"></output>' +
-    '</span></div>' +
+    '</span></div></div>' +
+    '<div class="ds-settings-pane active" data-pane="sound">' +
     '<div style="' + row + '">' +
     '<label for="settings-volume" style="' + label + '">SOUND VOLUME</label>' +
     '<span style="display:flex;align-items:center;gap:8px;">' +
@@ -231,6 +238,7 @@ function buildSettingsUI() {
     '<label for="settings-mute" style="' + label + '">MUTE</label>' +
     '<input id="settings-mute" type="checkbox" style="width:20px;height:20px;accent-color:#f59e0b;cursor:pointer;" aria-label="Mute sound">' +
     '</div>' +
+    '</div><div class="ds-settings-pane" data-pane="game">' +
     '<div style="' + row + '">' +
     '<label for="settings-quality" style="' + label + '">GRAPHICS QUALITY</label>' +
     '<select id="settings-quality" style="pointer-events:auto;background:#1e293b;color:#e2e8f0;' +
@@ -238,6 +246,19 @@ function buildSettingsUI() {
     'font:700 13px system-ui,sans-serif;" aria-label="Graphics quality">' +
     '<option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>' +
     '</select></div>' +
+    '</div>' +
+    '<div class="ds-settings-pane" data-pane="controls">' +
+    '<div class="ds-control-row"><span>Move</span><span class="ds-key-chip">W A S D</span></div>' +
+    '<div class="ds-control-row"><span>Sprint</span><span class="ds-key-chip">SHIFT</span></div>' +
+    '<div class="ds-control-row"><span>Jump</span><span class="ds-key-chip">SPACE</span></div>' +
+    '<div class="ds-control-row"><span>Dig (hold)</span><span class="ds-key-chip">MOUSE</span></div>' +
+    '<div class="ds-control-row"><span>Use / sell / buy</span><span class="ds-key-chip">E</span></div>' +
+    '<div class="ds-control-row"><span>Look</span><span class="ds-key-chip">MOUSE</span></div>' +
+    '<div class="ds-control-row"><span>Sandstorm ability</span><span class="ds-key-chip">Q</span></div>' +
+    '<div class="ds-control-row"><span>Skills</span><span class="ds-key-chip">K</span></div>' +
+    '<div class="ds-control-row"><span>Pause / menu</span><span class="ds-key-chip">P</span></div>' +
+    '<div class="ds-control-row"><span>Mute</span><span class="ds-key-chip">M</span></div>' +
+    '</div>' +
     '<div style="font-size:12px;color:#94a3b8;margin-top:6px;">Changes apply immediately and are saved on this device.</div>' +
     '</div>';
   document.body.appendChild(settingsPanel);
@@ -279,6 +300,15 @@ function buildSettingsUI() {
     if (e.key !== 'Escape') e.stopPropagation();
   });
   $('settings-close').addEventListener('click', closeSettings);
+  settingsPanel.querySelectorAll('.ds-settings-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      settingsPanel.querySelectorAll('.ds-settings-tab').forEach(t =>
+        t.classList.toggle('active', t === tab));
+      settingsPanel.querySelectorAll('.ds-settings-pane').forEach(pane =>
+        pane.classList.toggle('active', pane.dataset.pane === tab.dataset.pane));
+      if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
+    });
+  });
   settingsPanel.addEventListener('click', e => { if (e.target === settingsPanel) closeSettings(); });
 
   // Entry points: start screen and pause screen.

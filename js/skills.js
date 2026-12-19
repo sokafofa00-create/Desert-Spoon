@@ -796,6 +796,8 @@ $('play-btn').addEventListener('click', () => {
     showConfirm('Start a new game?',
       'Your saved progress will be erased and the desert will be restored.',
       async () => { await wipeSaveAndReset(); startGame(); });
+  } else if (window.MenuIntro) {
+    MenuIntro.maybeFirstIntro(startGame);
   } else {
     startGame();
   }
