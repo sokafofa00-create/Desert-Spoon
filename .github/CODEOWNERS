@@ -1,0 +1,12 @@
+# Desert-Spoon code owners
+#
+# Agents may open pull requests anywhere in the game. Repo automation is the
+# exception: everything under .github/ needs the owner's review, so no agent
+# can change CI, Pages or CODEOWNERS on its own.
+#
+# Area map (for review requests; not enforced outside .github/):
+#   js/       game logic        index.html  shell
+#   audio/    sound assets      vendor/     third-party libs
+
+/.github/                @sokafofa00-create
+/.github/workflows/      @sokafofa00-create
