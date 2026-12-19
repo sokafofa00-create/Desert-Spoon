@@ -1321,10 +1321,8 @@ function buildToolModel(id) {
       [0.036, -0.15], [0.038, -0.22], [0.034, -0.275], [0.025, -0.315],
       [0.014, -0.335], [0.002, -0.34]];
     part(lathe(handlePts, 20), walnut, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
-    // One brass ring wrapped around the handle, following its flattened
-    // profile exactly so it hugs the wood all the way around.
-    part(new THREE.TorusGeometry(0.0365, 0.0042, 10, 36), brass,
-      0, -0.245, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
+    // One slim brass band around the handle, flattened with it.
+    part(cyl(0.0375, 0.0375, 0.012, 20), brass, 0, -0.245, 0, 0, 0, 0, 0.95, 1, 0.62);
     // smooth rounded brass pommel cap, flush with the handle end
     part(new THREE.SphereGeometry(0.016, 14, 10), brass, 0, -0.336, 0, 0, 0, 0, 0.9, 0.75, 0.58);
     moundPos = [0, bowlY, 0.012]; moundBase = [1.25, 1.85, 0.62];
