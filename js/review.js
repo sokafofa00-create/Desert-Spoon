@@ -144,7 +144,7 @@
 
   /* ---------------- panel ---------------- */
   var CSS = [
-    '#review-panel{position:fixed;left:12px;top:12px;z-index:99999;width:212px;',
+    '#review-panel{position:fixed;left:12px;top:50%;transform:translateY(-50%);z-index:99999;width:196px;',
     'background:rgba(10,14,20,.88);border:1px solid #3b4a5c;border-radius:10px;',
     'color:#e8eef6;font:12px/1.35 system-ui,Segoe UI,Roboto,sans-serif;',
     'padding:9px 10px 10px;box-shadow:0 6px 20px rgba(0,0,0,.45);pointer-events:auto;',
@@ -241,7 +241,7 @@
       if (startBtn) startBtn.addEventListener('click', function () { setTimeout(function () { unlockAll(); syncPanel(); }, 200); });
       if (contBtn) contBtn.addEventListener('click', function () { setTimeout(function () { unlockAll(); syncPanel(); }, 200); });
       var note = document.createElement('div');
-      note.style.cssText = 'position:fixed;right:12px;top:12px;z-index:99999;color:#ffd94d;' +
+      note.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:99999;color:#ffd94d;' +
         'font:600 11px/1.3 system-ui,sans-serif;background:rgba(10,14,20,.8);border:1px solid #3b4a5c;' +
         'border-radius:8px;padding:6px 9px;letter-spacing:.06em;pointer-events:none';
       note.textContent = 'REVIEW BUILD - ' + STAGES.length + ' STAGES - ALL UNLOCKED';
