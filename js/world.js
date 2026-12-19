@@ -2693,6 +2693,7 @@ function makeHubDetails() {
    colour, tank fill level (cycles every 500 kg sold, derived from the
    persisted totalRemoved so no save-schema change is needed). */
 function updateHub() {
+  if (window.TreasureModels) TreasureModels.update(performance.now());
   if (skyDomeMat && typeof stormState !== 'undefined') {
     skyDomeMat.uniforms.uStormMix.value = stormState.cur.mix;
     skyDomeMat.uniforms.uStorm.value.copy(stormState.dustColor);
@@ -3958,6 +3959,135 @@ function makeDisplayTable() {
   barrel.castShadow = true; scene.add(barrel);
 }
 
+
+/* ---------------- Treasure models ----------------
+   Each buried find gets a small distinct model when uncovered, shaped
+   from its label (coins, lamp, key, ring, scarab, chest, dagger...),
+   gently bobbing and turning with a gold glow ring so the player sees
+   exactly what they found before pressing E to collect it. */
+const treasureModelGroup = new THREE.Group();
+const treasureModels = {};
+function treasureMats(label) {
+  const l = label.toLowerCase();
+  const gold = std({ color: 0xf2c14e, metalness: 0.85, roughness: 0.28, emissive: 0x6b4a00, emissiveIntensity: 0.35 });
+  const silver = std({ color: 0xd8dee9, metalness: 0.9, roughness: 0.25 });
+  const copper = std({ color: 0xb87333, metalness: 0.85, roughness: 0.35 });
+  const brass = std({ color: 0xc9a227, metalness: 0.85, roughness: 0.32 });
+  const gemColor = l.includes('turquoise') ? 0x2ec4b6 : l.includes('ruby') ? 0xd7263d
+    : l.includes('sapphire') ? 0x2563eb : l.includes('emerald') || l.includes('jade') ? 0x16a34a
+    : l.includes('amber') ? 0xf59e0b : l.includes('pearl') ? 0xf8f4e8 : 0x8b5cf6;
+  const gem = std({ color: gemColor, metalness: 0.2, roughness: 0.15, emissive: gemColor, emissiveIntensity: 0.45 });
+  const wood = std({ color: 0x7c4a21, roughness: 0.85 });
+  const ivory = std({ color: 0xf3ead3, roughness: 0.6 });
+  return { gold, silver, copper, brass, gem, wood, ivory };
+}
+function buildTreasureModel(t) {
+  const l = t.label.toLowerCase();
+  const m = treasureMats(t.label);
+  const g = new THREE.Group();
+  const add = (geo, mat, x=0, y=0, z=0, rx=0, ry=0, rz=0) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz);
+    mesh.castShadow = true; g.add(mesh); return mesh;
+  };
+  if (l.includes('coin')) {
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4, r = i < 6 ? 0.16 : 0.05;
+      add(new THREE.CylinderGeometry(0.09, 0.09, 0.025, 18), m.gold,
+        Math.cos(a) * r, 0.03 + Math.floor(i / 3) * 0.035, Math.sin(a) * r);
+    }
+  } else if (l.includes('lamp')) {
+    add(new THREE.SphereGeometry(0.17, 20, 14), m.brass, 0, 0.12, 0).scale.set(1.25, 0.72, 0.9);
+    add(new THREE.ConeGeometry(0.07, 0.3, 12), m.brass, 0.3, 0.16, 0, 0, 0, -1.25);
+    add(new THREE.TorusGeometry(0.09, 0.022, 8, 18), m.brass, -0.24, 0.18, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.05, 0.07, 0.07, 12), m.brass, 0, 0.27, 0);
+  } else if (l.includes('key')) {
+    add(new THREE.TorusGeometry(0.11, 0.03, 10, 22), m.copper, -0.18, 0.1, 0);
+    add(new THREE.CylinderGeometry(0.032, 0.032, 0.42, 10), m.copper, 0.08, 0.1, 0, 0, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(0.05, 0.12, 0.04), m.copper, 0.24, 0.03, 0);
+    add(new THREE.BoxGeometry(0.05, 0.09, 0.04), m.copper, 0.14, 0.045, 0);
+  } else if (l.includes('ring') || l.includes('bracelet')) {
+    add(new THREE.TorusGeometry(0.16, 0.035, 12, 28), m.gold, 0, 0.18, 0, Math.PI / 2.6);
+    add(new THREE.OctahedronGeometry(0.075, 0), m.gem, 0, 0.36, 0.05);
+  } else if (l.includes('scarab')) {
+    add(new THREE.SphereGeometry(0.16, 18, 12), m.gem, 0, 0.12, 0).scale.set(1, 0.62, 1.3);
+    add(new THREE.SphereGeometry(0.08, 14, 10), m.gold, 0, 0.13, 0.24);
+    for (const sx of [-1, 1]) for (let i = 0; i < 3; i++)
+      add(new THREE.CylinderGeometry(0.016, 0.016, 0.2, 6), m.gold,
+        sx * 0.2, 0.06, -0.12 + i * 0.12, 0, 0, sx * 1.15);
+  } else if (l.includes('chest')) {
+    add(new THREE.BoxGeometry(0.44, 0.24, 0.3), m.wood, 0, 0.13, 0);
+    add(new THREE.CylinderGeometry(0.16, 0.16, 0.44, 14, 1, false, 0, Math.PI), m.wood, 0, 0.25, 0, 0, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(0.07, 0.3, 0.32), m.gold, 0, 0.2, 0);
+    add(new THREE.SphereGeometry(0.05, 10, 8), m.gem, 0, 0.24, 0.17);
+  } else if (l.includes('dagger') || l.includes('knife')) {
+    add(new THREE.ConeGeometry(0.055, 0.44, 4), m.silver, 0.12, 0.1, 0, 0, Math.PI / 4, -Math.PI / 2).scale.set(1, 1, 0.35);
+    add(new THREE.CylinderGeometry(0.035, 0.04, 0.2, 10), m.wood, -0.18, 0.1, 0, 0, 0, Math.PI / 2);
+    add(new THREE.SphereGeometry(0.05, 10, 8), m.gem, -0.3, 0.1, 0);
+  } else if (l.includes('pot') || l.includes('jar')) {
+    add(new THREE.SphereGeometry(0.19, 20, 14), m.copper, 0, 0.17, 0).scale.set(1, 1.05, 1);
+    add(new THREE.CylinderGeometry(0.1, 0.13, 0.12, 16), m.copper, 0, 0.38, 0);
+    add(new THREE.TorusGeometry(0.105, 0.022, 8, 20), m.gold, 0, 0.44, 0, Math.PI / 2);
+  } else if (l.includes('beads')) {
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * Math.PI * 2;
+      add(new THREE.SphereGeometry(0.05, 12, 10), m.gem, Math.cos(a) * 0.17, 0.07, Math.sin(a) * 0.17);
+    }
+  } else if (l.includes('comb')) {
+    add(new THREE.BoxGeometry(0.4, 0.07, 0.05), m.ivory, 0, 0.16, 0);
+    for (let i = 0; i < 7; i++)
+      add(new THREE.BoxGeometry(0.03, 0.16, 0.035), m.ivory, -0.17 + i * 0.057, 0.05, 0);
+  } else if (l.includes('shell')) {
+    add(new THREE.SphereGeometry(0.19, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), m.ivory, 0, 0.05, 0)
+      .scale.set(1, 0.75, 1.25);
+    add(new THREE.SphereGeometry(0.07, 14, 10), m.gem, 0, 0.12, 0.05);
+  } else if (l.includes('bell')) {
+    add(new THREE.ConeGeometry(0.17, 0.3, 18), m.brass, 0, 0.2, 0);
+    add(new THREE.SphereGeometry(0.05, 10, 8), m.gold, 0, 0.4, 0);
+    add(new THREE.SphereGeometry(0.045, 10, 8), m.wood, 0, 0.04, 0);
+  } else if (l.includes('marker')) {
+    add(new THREE.ConeGeometry(0.13, 0.42, 4), m.silver, 0, 0.21, 0, 0, Math.PI / 4);
+    add(new THREE.OctahedronGeometry(0.06, 0), m.gem, 0, 0.48, 0);
+  } else if (l.includes('seal') || l.includes('token') || l.includes('compass') || l.includes('weight')) {
+    add(new THREE.CylinderGeometry(0.17, 0.19, 0.07, 24), m.gold, 0, 0.06, 0);
+    add(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 24), m.gem, 0, 0.12, 0);
+    add(new THREE.OctahedronGeometry(0.055, 0), m.gold, 0, 0.2, 0);
+  } else { // gem, amulet, brooch, pendant, locket, wrench, anything else
+    add(new THREE.OctahedronGeometry(0.17, 0), m.gem, 0, 0.24, 0).scale.set(1, 1.35, 1);
+    add(new THREE.TorusGeometry(0.15, 0.025, 8, 24), m.gold, 0, 0.24, 0, Math.PI / 2.4);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.018, 8, 36),
+    std({ color: 0xfacc15, emissive: 0xfacc15, emissiveIntensity: 0.9, roughness: 0.4 }));
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.03; g.add(ring);
+  return g;
+}
+window.TreasureModels = {
+  show(t) {
+    if (treasureModels[t.id]) return;
+    if (!treasureModelGroup.parent) scene.add(treasureModelGroup);
+    const model = buildTreasureModel(t);
+    const y = typeof field !== 'undefined' ? field.height(t.x, t.z) : 0;
+    model.position.set(t.x, y + 0.05, t.z);
+    model.userData.baseY = y + 0.05;
+    treasureModelGroup.add(model);
+    treasureModels[t.id] = model;
+  },
+  hide(id) {
+    const model = treasureModels[id];
+    if (model) { treasureModelGroup.remove(model); delete treasureModels[id]; }
+  },
+  clear() {
+    for (const id of Object.keys(treasureModels)) this.hide(id);
+  },
+  update(now) {
+    for (const id of Object.keys(treasureModels)) {
+      const model = treasureModels[id];
+      model.rotation.y = now * 0.0012;
+      model.position.y = model.userData.baseY + Math.sin(now * 0.003) * 0.045;
+    }
+  }
+};
+
 /* ---------------- Contracts board (Option A) ----------------
    Playable contracts on the existing board at (-5, 16.6), implemented in
    this file only (same pattern as skills.v1 in skills.js): the panel DOM
@@ -3972,23 +4102,41 @@ function makeDisplayTable() {
    hubTarget() resolves to either, so E never conflicts with them. */
 const CONTRACT_BOARD = { x: -2.0 + HUB_DX, z: 21.2, radius: 3.0 }; // where makeLotProps puts the board
 const CONTRACTS = [
-  { id: 'clear-20',  name: 'First Clearing', goalKg: 20,  reward: 30 },
-  { id: 'clear-50',  name: 'Steady Work',    goalKg: 50,  reward: 85 },
-  { id: 'clear-120', name: 'Big Haul',       goalKg: 120, reward: 230 }
+  { id: 'clear-20', name: 'First Clearing', type: 'remove', goal: 20, reward: 30,
+    desc: 'Remove 20 kg of sand. Every legend starts with one pile.' },
+  { id: 'shiny-1', name: 'Something Shiny', type: 'finds', goal: 1, reward: 45,
+    desc: 'Find 1 buried treasure. Dig where the sand looks old.' },
+  { id: 'full-loads', name: 'Full Loads', type: 'wealth', goal: 60, reward: 70,
+    desc: 'Hold $60 at once. Sell full bags — they pay a bonus.' },
+  { id: 'deep-down', name: 'Deep Down', type: 'remove', goal: 90, reward: 130,
+    desc: 'Remove 90 kg. Go deeper: the good finds sleep below.' },
+  { id: 'treasure-hunter', name: 'Treasure Hunter', type: 'finds', goal: 3, reward: 180,
+    desc: 'Find 3 buried treasures across the yard.' },
+  { id: 'big-haul', name: 'The Big Haul', type: 'clear', goal: 25, reward: 300,
+    desc: 'Clear 25% of this stage. The yard is starting to breathe.' }
 ];
-/* STAGES-3-4 3.2/3.4: per-stage lists for the new areas, all three open in
-   any order; glass flats pay XP as well as cash. Yard/wadi keep the legacy
-   sequential list and its existing progress untouched. */
+/* Per-stage lists, any order, each with its own flavour: salt pan is
+   crust, brine and weighbridge work; glass flats pay XP as well. */
 const STAGE_CONTRACTS = {
   saltpan: [
-    { id: 'pan-crust', name: 'Crust Run',         goalKg: 600,  reward: 2100, anyOrder: true },
-    { id: 'pan-brine', name: 'Brine Haul',        goalKg: 1400, reward: 4600, anyOrder: true },
-    { id: 'pan-weigh', name: 'Weighbridge Ticket', goalKg: 2600, reward: 9400, anyOrder: true }
+    { id: 'pan-crust', name: 'Crust Run', type: 'remove', goal: 600, reward: 2100, anyOrder: true,
+      desc: 'Break 600 kg of salt crust for the works.' },
+    { id: 'pan-pearls', name: 'Brine Pearls', type: 'finds', goal: 2, reward: 2600, anyOrder: true,
+      desc: 'Find 2 buried treasures in the pan.' },
+    { id: 'pan-weigh', name: 'Weighbridge Ticket', type: 'wealth', goal: 6000, reward: 4200, anyOrder: true,
+      desc: 'Hold $6,000 at once for the weighbridge deposit.' },
+    { id: 'pan-clear', name: 'Open the Pan', type: 'clear', goal: 40, reward: 6000, anyOrder: true,
+      desc: 'Clear 40% of the Salt Pan.' }
   ],
   glassflat: [
-    { id: 'glass-fused', name: 'Fused Run',  goalKg: 800,  reward: 1900, rewardXp: 900,  anyOrder: true },
-    { id: 'glass-sheet', name: 'Sheet Haul', goalKg: 2000, reward: 4400, rewardXp: 2600, anyOrder: true },
-    { id: 'glass-kiln',  name: 'Kiln Order', goalKg: 3600, reward: 7600, rewardXp: 5000, anyOrder: true }
+    { id: 'glass-fused', name: 'Fused Run', type: 'remove', goal: 800, reward: 1900, rewardXp: 900, anyOrder: true,
+      desc: 'Remove 800 kg of fused sand for the kiln.' },
+    { id: 'glass-gems', name: 'Heart Gems', type: 'finds', goal: 2, reward: 2800, rewardXp: 1400, anyOrder: true,
+      desc: 'Find 2 buried treasures in the glass.' },
+    { id: 'glass-level', name: 'Kiln Master', type: 'level', goal: 12, reward: 3800, rewardXp: 2200, anyOrder: true,
+      desc: 'Reach level 12. The kiln crew respects experience.' },
+    { id: 'glass-clear', name: 'Mirror Pan', type: 'clear', goal: 40, reward: 6500, rewardXp: 3600, anyOrder: true,
+      desc: 'Clear 40% of the Glass Flats.' }
   ]
 };
 function contractBaseList(key) {
@@ -4012,7 +4160,10 @@ function contractListForKey(key) {
     baseId: base.id,
     cycle,
     name: cycle ? base.name + ' ' + (cycle + 1) : base.name,
-    goalKg: Math.round(base.goalKg * (1 + 0.6 * cycle)),
+    goal: base.type === 'clear' ? Math.min(90, base.goal + cycle * 10)
+      : base.type === 'finds' ? base.goal + cycle
+      : base.type === 'level' ? base.goal + cycle * 2
+      : Math.round(base.goal * (1 + 0.6 * cycle)),
     reward: Math.round(base.reward * (1 + 0.35 * cycle)),
     rewardXp: base.rewardXp ? Math.round(base.rewardXp * (1 + 0.35 * cycle)) : base.rewardXp
   }));
@@ -4077,7 +4228,15 @@ function contractIsActive(c) {
     Object.prototype.hasOwnProperty.call(contractState.actives, c.id);
 }
 function contractBaseline(c) {
-  return contractIsActive(c) ? contractState.actives[c.id] : 0;
+  const b = contractIsActive(c) ? contractState.actives[c.id] : 0;
+  // Older saves stored a bare totalRemoved number; new ones store a snapshot.
+  return typeof b === 'number' ? { removed: b, finds: 0 } : (b || { removed: 0, finds: 0 });
+}
+function contractSnapshot() {
+  return {
+    removed: state.totalRemoved || 0,
+    finds: (state.treasuresFound || []).length
+  };
 }
 function syncContractMirror() {
   const ids = Object.keys(contractState.actives || {});
@@ -4143,13 +4302,31 @@ function contractAvailable(c) {
   const next = contractNext();
   return !!next && next.id === c.id;
 }
-function contractProgressKg(c) {
+function contractProgress(c) {
   const target = c || contractActive();
   if (!target || !contractIsActive(target)) return 0;
-  return Math.max(0, (state.totalRemoved || 0) - contractBaseline(target));
+  const base = contractBaseline(target);
+  switch (target.type) {
+    case 'finds': return Math.max(0, (state.treasuresFound || []).length - (base.finds || 0));
+    case 'clear': return typeof cachedProgress !== 'undefined' ? cachedProgress.pct : 0;
+    case 'level': return state.level || 1;
+    case 'wealth': return state.money || 0;
+    default: return Math.max(0, (state.totalRemoved || 0) - (base.removed || 0));
+  }
 }
+function contractProgressText(c, progress) {
+  const goal = c.goal.toLocaleString('en-US');
+  switch (c.type) {
+    case 'finds': return Math.floor(progress) + ' / ' + goal + ' treasures';
+    case 'clear': return progress.toFixed(1) + '% / ' + goal + '% cleared';
+    case 'level': return 'Level ' + Math.floor(progress) + ' / ' + goal;
+    case 'wealth': return '$' + Math.floor(progress).toLocaleString('en-US') + ' / $' + goal;
+    default: return progress.toFixed(1) + ' / ' + goal + ' kg';
+  }
+}
+function contractProgressKg(c) { return contractProgress(c); }
 function contractReady(c) {
-  if (c) return contractIsActive(c) && contractProgressKg(c) >= c.goalKg;
+  if (c) return contractIsActive(c) && contractProgress(c) >= c.goal;
   return contractList().some(x => contractReady(x));
 }
 function contractReadyOne() {
@@ -4320,8 +4497,11 @@ function sanitizeContractsWithState(raw, out) {
   }
   for (const [id, baseline] of candidates) {
     const c = contractById(id);
-    if (!c || typeof baseline !== 'number' || !Number.isFinite(baseline) ||
-        baseline < 0 || baseline > 1e12) continue;
+    const baseOk = (typeof baseline === 'number' && Number.isFinite(baseline) &&
+        baseline >= 0 && baseline <= 1e12) ||
+      (baseline && typeof baseline === 'object' &&
+        Number.isFinite(baseline.removed) && baseline.removed >= 0);
+    if (!c || !baseOk) continue;
     const sane = c.anyOrder
       ? !(out.completed[contractKeyOf(c.id)] || []).includes(c.id)
       : !!legacyNext && legacyNext.id === c.id;
@@ -4354,13 +4534,12 @@ function acceptContract(id) {
   const c = contractList().find(x => x.id === id) || null;
   if (!c || !contractAvailable(c)) return false;
   if (!contractState.actives) contractState.actives = {};
-  contractState.actives[c.id] = state.totalRemoved || 0;
+  contractState.actives[c.id] = contractSnapshot();
   contractReadyNotified.delete(c.id);
   syncContractMirror();
   saveContracts();
   sfx.click();
-  toast('Contract accepted: remove ' + c.goalKg.toLocaleString('en-US') +
-    ' kg for ' + contractRewardText(c));
+  toast('Contract accepted: ' + c.name + ' — ' + contractRewardText(c));
   renderContracts();
   return true;
 }
@@ -4448,8 +4627,8 @@ function buildContractsUI() {
     'border-radius:8px;background:#374151;color:#fff;width:32px;height:32px;' +
     'font:800 15px system-ui,sans-serif;cursor:pointer;">×</button></div>' +
     '<div style="font-size:12px;color:#93a4bd;margin:4px 0 14px;">' +
-    'Accept a contract, remove the sand, then claim the reward here. ' +
-    'Progress counts sand removed after you accept. ' +
+    'Accept a contract, do the work, then claim the reward here. ' +
+    'Progress counts from the moment you accept. ' +
     'Finished groups renew with larger goals.</div>' +
     '<div id="ds-contracts-cycle" style="font-size:12px;color:#facc15;font-weight:800;margin:-6px 0 12px;"></div>' +
     '<div id="ds-contracts-list"></div>' +
@@ -4465,8 +4644,7 @@ function buildContractsUI() {
 }
 function contractStatusText(c, done, active, available, progress) {
   return done ? 'Completed'
-    : active ? 'Progress: ' + progress.toFixed(1) + ' / ' +
-        c.goalKg.toLocaleString('en-US') + ' kg'
+    : active ? 'Progress: ' + contractProgressText(c, progress)
     : available ? 'Available'
     : contractListForKey('legacy').some(x => contractIsActive(x))
       ? 'Finish the active contract first'
@@ -4497,7 +4675,7 @@ function renderContracts() {
     const done = contractDone(c);
     const active = contractIsActive(c);
     const available = !active && contractAvailable(c);
-    const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
+    const progress = active ? Math.min(contractProgress(c), c.goal) : 0;
     const ready = active && contractReady(c);
     const row = document.createElement('div');
     row.dataset.contractId = c.id;
@@ -4512,15 +4690,15 @@ function renderContracts() {
       '<b style="font-size:15px;">' + c.name + '</b>' +
       '<span style="color:#facc15;font-weight:800;">' + contractRewardText(c) +
       '</span></div>' +
-      '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">Remove ' +
-      c.goalKg.toLocaleString('en-US') + ' kg of sand</div>' +
+      '<div style="font-size:12px;color:#c7cbe0;margin:3px 0;">' +
+      (c.desc || '') + '</div>' +
       '<div class="ds-contract-status" style="font-size:12px;color:#93a4bd;">' +
       status + '</div>' +
       (active
         ? '<div style="height:8px;border-radius:999px;background:rgba(15,23,42,.7);' +
           'margin-top:8px;overflow:hidden;">' +
           '<div class="ds-contract-bar-fill" style="height:100%;width:' +
-          Math.round(progress / c.goalKg * 100) + '%;background:' +
+          Math.round(progress / c.goal * 100) + '%;background:' +
           (ready ? '#4ade80' : '#facc15') + ';"></div></div>'
         : '');
     const btn = document.createElement('button');
@@ -4551,7 +4729,33 @@ function renderContracts() {
    a click already landing on a button is not lost to a re-render.
    Driven from core's animate() loop (ART-DIRECTION: no interval timer
    for moving/updating things), throttled here to ~10 refreshes a second. */
+let contractTrackerEl = null;
+function updateContractTracker() {
+  if (!contractTrackerEl) {
+    contractTrackerEl = document.createElement('div');
+    contractTrackerEl.id = 'ds-contract-tracker';
+    contractTrackerEl.style.cssText = 'position:fixed;top:calc(12px + var(--safe-top,0px));' +
+      'left:50%;transform:translateX(-50%);z-index:30;display:none;' +
+      'background:rgba(24,38,61,.88);border:1px solid rgba(250,204,21,.55);' +
+      'border-radius:999px;padding:7px 16px;color:#fde68a;' +
+      'font:800 13px system-ui,sans-serif;letter-spacing:.03em;pointer-events:none;' +
+      'box-shadow:0 8px 24px rgba(0,0,0,.4);white-space:nowrap;max-width:94vw;' +
+      'overflow:hidden;text-overflow:ellipsis;';
+    document.body.appendChild(contractTrackerEl);
+  }
+  const actives = (typeof started !== 'undefined' && started && !contractsOpen)
+    ? contractActives() : [];
+  if (!actives.length) { contractTrackerEl.style.display = 'none'; return; }
+  const c = actives[0];
+  const ready = contractReady(c);
+  contractTrackerEl.textContent = (ready ? '✓ ' : '◆ ') + c.name + ' · ' +
+    contractProgressText(c, Math.min(contractProgress(c), c.goal)) +
+    (ready ? ' · claim at the board' : '') +
+    (actives.length > 1 ? '  (+' + (actives.length - 1) + ' more)' : '');
+  contractTrackerEl.style.display = 'block';
+}
 function tickContractsLive(dt) {
+  updateContractTracker();
   contractRefreshAcc += dt;
   if (contractRefreshAcc < 0.1) return;
   contractRefreshAcc = 0;
@@ -4586,7 +4790,7 @@ function refreshContractsLive() {
     const done = contractDone(c);
     const active = contractIsActive(c);
     const available = !active && contractAvailable(c);
-    const progress = active ? Math.min(contractProgressKg(c), c.goalKg) : 0;
+    const progress = active ? Math.min(contractProgress(c), c.goal) : 0;
     const ready = active && contractReady(c);
     /* The world is paused while the board is open, so most refreshes
        recompute the exact values already on screen. Compare against
@@ -4609,7 +4813,7 @@ function refreshContractsLive() {
     }
     const fill = row.querySelector('.ds-contract-bar-fill');
     if (fill) {
-      const barWidth = Math.round(progress / c.goalKg * 100) + '%';
+      const barWidth = Math.round(progress / c.goal * 100) + '%';
       if (prev.barWidth !== barWidth) fill.style.width = barWidth;
       next.barWidth = barWidth;
       const barBackground = ready ? '#4ade80' : '#facc15';
@@ -4697,15 +4901,13 @@ function contractsPromptHtml() {
   }
   if (activesHere.length === 1) {
     const c = activesHere[0];
-    return 'Contract: ' +
-      Math.min(contractProgressKg(c), c.goalKg).toFixed(1) +
-      ' / ' + c.goalKg.toLocaleString('en-US') + ' kg · ' + open +
-      ' for the <b>CONTRACTS</b> board';
+    return 'Contract: <b>' + c.name + '</b> ' +
+      contractProgressText(c, Math.min(contractProgress(c), c.goal)) +
+      ' · ' + open + ' for the <b>CONTRACTS</b> board';
   }
   if (contractNext()) {
-    return open + ' — <b>CONTRACTS</b> board: remove ' +
-      contractNext().goalKg.toLocaleString('en-US') + ' kg for <b>' +
-      contractRewardText(contractNext()) + '</b>';
+    return open + ' — <b>CONTRACTS</b> board: ' + contractNext().name +
+      ' for <b>' + contractRewardText(contractNext()) + '</b>';
   }
   return open + ' — <b>CONTRACTS</b> board: new contracts posted';
 }

@@ -800,6 +800,7 @@ document.addEventListener('keydown', e => {
   if (!started || paused) return; // no interaction before starting or while paused
   if (e.key === 'e' || e.key === 'E') {
     if (shopOpen) closeShop();
+    else if (nearRevealedTreasure()) collectTreasure(nearRevealedTreasure());
     else if (hubTarget() === 'terminal') openShop();
     else if (hubTarget() === 'hopper') sellLoad();
     else if (gateFeeDue()) payGateFee();
@@ -861,7 +862,8 @@ function initTouch() {
   $('btn-dig').addEventListener('touchend', e => { e.preventDefault(); digHeld = false; }, { passive: false });
   $('btn-act').addEventListener('touchstart', e => {
     e.preventDefault();
-    if (hubTarget() === 'hopper') sellLoad();
+    if (nearRevealedTreasure()) collectTreasure(nearRevealedTreasure());
+    else if (hubTarget() === 'hopper') sellLoad();
     else if (hubTarget() === 'terminal') openShop();
     else if (gateFeeDue() && nearGateSpan()) payGateFee();
     else if (typeof openContracts === 'function' &&
@@ -1169,23 +1171,49 @@ function dig(dt, hitOpt) {
   checkTreasures(hit);
 }
 
-/* Buried treasures (stage data): digging the sand above a treasure spot
-   down to its reveal depth collects it — money + XP, persisted in the save. */
+/* Buried treasures: digging the sand above a treasure down to its
+   reveal depth UNCOVERS it (a visible model, world.js TreasureModels);
+   it is never collected automatically. Walk up and press E (or tap
+   COLLECT) to take it: money + XP, persisted in the save. */
+const revealedTreasures = new Set();
 function checkTreasures(hit) {
   if (!currentStage || !hit) return;
   for (const t of currentStage.treasures) {
-    if (state.treasuresFound.includes(t.id)) continue;
+    if (state.treasuresFound.includes(t.id) || revealedTreasures.has(t.id)) continue;
     if (dist2d(hit.x, hit.z, t.x, t.z) > TOOLS[state.tool].radius + 1.2) continue;
     if (field.depthAt(t.x, t.z) > t.revealDepth) continue;
-    state.treasuresFound.push(t.id);
-    const treasureValue = typeof skillTreasureValue === 'function' ? skillTreasureValue(t.value) : t.value;
-    state.money += treasureValue;
-    addXp(t.xp);
-    sfx.treasure(treasureValue >= 90 ? 'rare' : 'common'); // >=$90 finds get the fanfare
-    spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
-    toast('Treasure found: ' + t.label + '! +$' + formatMoneyWhole(treasureValue) + ' +' + t.xp.toLocaleString('en-US') + ' XP', 3400);
-    saveSoon();
+    revealedTreasures.add(t.id);
+    if (window.TreasureModels) TreasureModels.show(t);
+    spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 18);
+    toast('You uncovered a ' + t.label + '! ' +
+      (isTouch ? 'Tap COLLECT' : 'Press E') + ' to collect it.', 4200);
+    sfx.treasure('common');
   }
+}
+function nearRevealedTreasure() {
+  if (!currentStage || !revealedTreasures.size) return null;
+  let best = null, bestD = 2.8;
+  for (const t of currentStage.treasures) {
+    if (!revealedTreasures.has(t.id) || state.treasuresFound.includes(t.id)) continue;
+    const d = dist2d(player.pos.x, player.pos.z, t.x, t.z);
+    if (d < bestD) { bestD = d; best = t; }
+  }
+  return best;
+}
+function collectTreasure(t) {
+  if (!t || state.treasuresFound.includes(t.id)) return false;
+  revealedTreasures.delete(t.id);
+  if (window.TreasureModels) TreasureModels.hide(t.id);
+  state.treasuresFound.push(t.id);
+  const treasureValue = typeof skillTreasureValue === 'function' ? skillTreasureValue(t.value) : t.value;
+  state.money += treasureValue;
+  addXp(t.xp);
+  sfx.treasure(treasureValue >= 90 ? 'rare' : 'common');
+  spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
+  toast('Treasure collected: ' + t.label + '! +$' + formatMoneyWhole(treasureValue) +
+    ' +' + t.xp.toLocaleString('en-US') + ' XP', 3400);
+  saveSoon();
+  return true;
 }
 
 /* ---- Sell animation (Phase 2) ----
@@ -1680,6 +1708,10 @@ function animate() {
     /* While the player is actively trying to dig, the reason it is not
        working outranks sell/shop/fee/contracts prompts. */
     setPrompt(cannotDigPrompt);
+  } else if (nearRevealedTreasure()) {
+    const t = nearRevealedTreasure();
+    setPrompt((isTouch ? 'Tap <b>COLLECT</b>' : 'Press <b>E</b>') +
+      ' to collect the <b>' + t.label + '</b>');
   } else if (feePrompt) {
     setPrompt(feePrompt); // before the full-bag branch: a full bag never hides the fee
   } else if (hubT === 'hopper') {
@@ -1706,6 +1738,9 @@ function animate() {
   if (isTouch) {
     if (sellAnim) {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELLING…';
+      $('btn-shop').style.display = 'none';
+    } else if (nearRevealedTreasure()) {
+      $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'COLLECT';
       $('btn-shop').style.display = 'none';
     } else if (hubT === 'hopper') {
       $('btn-act').style.display = 'flex'; $('btn-act').textContent = 'SELL';
@@ -1843,6 +1878,7 @@ async function wipeSaveAndReset() {
   if (window.MenuIntro && MenuIntro.resetSeen) MenuIntro.resetSeen();
   rawSaveExists = false;
   state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+  revealedTreasures.clear(); if (window.TreasureModels) TreasureModels.clear();
   loadStage(STAGES[0]); // fresh first stage: field, gate, spawn, HUD
   buildHandTool();
   loadNote = '';
