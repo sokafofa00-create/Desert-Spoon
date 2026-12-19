@@ -314,23 +314,32 @@ function propTextures() {
   };
   const rand = mulberry32(39175);
   // 1. Palm bark (fibrous diamond/ringed leaf scars) + normal map
-  const palmBark = make(128, (g, s) => {
+  const palmBark = make(256, (g, s) => {
     g.fillStyle = '#8b653e'; g.fillRect(0, 0, s, s);
-    for (let y = 0; y < s; y += 16) {
-      g.fillStyle = 'rgba(62,41,22,0.42)';
-      g.fillRect(0, y, s, 4);
-      g.fillStyle = 'rgba(176,136,92,0.30)';
-      g.fillRect(0, y + 4, s, 3);
-      for (let x = (y % 32 === 0 ? 0 : 12); x < s; x += 24) {
-        g.fillStyle = 'rgba(54,34,18,0.32)';
+    for (let y = 0; y < s; y += 32) {
+      g.fillStyle = 'rgba(52,34,18,0.55)';
+      g.fillRect(0, y, s, 6);
+      g.fillStyle = 'rgba(196,154,104,0.42)';
+      g.fillRect(0, y + 6, s, 5);
+      for (let x = (y % 64 === 0 ? 0 : 24); x < s; x += 48) {
+        // diamond leaf-base scar: dark body, lit upper edge, shadow below
+        g.fillStyle = 'rgba(70,46,24,0.72)';
         g.beginPath();
-        g.moveTo(x, y + 3); g.lineTo(x + 12, y + 10); g.lineTo(x, y + 16); g.lineTo(x - 12, y + 10);
+        g.moveTo(x, y + 7); g.lineTo(x + 23, y + 19); g.lineTo(x, y + 31); g.lineTo(x - 23, y + 19);
+        g.closePath(); g.fill();
+        g.fillStyle = 'rgba(214,172,118,0.55)';
+        g.beginPath();
+        g.moveTo(x, y + 7); g.lineTo(x + 23, y + 19); g.lineTo(x, y + 16); g.lineTo(x - 23, y + 19);
+        g.closePath(); g.fill();
+        g.fillStyle = 'rgba(40,25,12,0.5)';
+        g.beginPath();
+        g.moveTo(x - 23, y + 19); g.lineTo(x, y + 31); g.lineTo(x + 23, y + 19); g.lineTo(x, y + 23);
         g.closePath(); g.fill();
       }
     }
-    for (let i = 0; i < 420; i++) {
-      g.fillStyle = rand() < 0.5 ? 'rgba(50,30,14,0.22)' : 'rgba(190,150,104,0.18)';
-      g.fillRect(rand() * s, rand() * s, 2, 5);
+    for (let i = 0; i < 1400; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(50,30,14,0.25)' : 'rgba(205,164,112,0.20)';
+      g.fillRect(rand() * s, rand() * s, 2, 7);
     }
   }, 2, 2, true);
   const palmBarkN = typeof normalTextureFromHeight === 'function'
@@ -517,12 +526,12 @@ function ensurePalmAssets() {
     // 6 curved trunk segments, tapering gracefully toward the crown
     segments: [0, 1, 2, 3, 4, 5, 6, 7].map(i => {
       const geo = new THREE.CylinderGeometry(
-        0.30 - 0.017 * (i + 1), 0.325 - 0.017 * i, 0.56, 12, 3);
+        0.265 - 0.014 * (i + 1), 0.285 - 0.014 * i, 0.56, 14, 3);
       // Ringed date-palm trunk: bulge each old leaf-base ring.
       const pp = geo.attributes.position;
       for (let v = 0; v < pp.count; v++) {
         const y = pp.getY(v);
-        const ring = 1 + 0.055 * Math.sin((y + 0.28) * Math.PI * 7.2);
+        const ring = 1 + 0.038 * Math.sin((y + 0.28) * Math.PI * 7.2);
         pp.setX(v, pp.getX(v) * ring); pp.setZ(v, pp.getZ(v) * ring);
       }
       geo.computeVertexNormals();
@@ -530,6 +539,9 @@ function ensurePalmAssets() {
     }),
     leaf,
     nut: new THREE.SphereGeometry(1, 8, 6),
+    // Tapered fibrous crown base (no ball): trunk narrows into the crown.
+    crownBase: new THREE.CylinderGeometry(0.13, 0.24, 0.62, 14, 3),
+    frondBase: new THREE.CylinderGeometry(0.028, 0.055, 0.42, 7),
     trunkMat: addPalmSway(std({
       color: 0xffffff, map: pt.palmBark,
       normalMap: pt.palmBarkN, normalScale: new THREE.Vector2(0.85, 0.85),
@@ -597,11 +609,25 @@ function makePalm(x, z, scale) {
       m4.compose(centre, q, new THREE.Vector3(1, 1, 1)));
     base.addScaledVector(dir, 0.50);
   }
+  const phase0 = palmHash(x, z, 3) * Math.PI * 2;
   const crown = base.clone().addScaledVector(dir, 0.08);
-  // Fibrous crown heart the fronds grow out of.
-  put(palmGeos.trunk, a.nut, m4.compose(
-    crown.clone().add(new THREE.Vector3(0, -0.06, 0)),
-    new THREE.Quaternion(), new THREE.Vector3(0.30, 0.34, 0.30)));
+  // Tapered fibrous crown base the fronds grow out of — a smooth
+  // continuation of the trunk, never a ball.
+  q.setFromUnitVectors(up, dir);
+  put(palmGeos.trunk, a.crownBase, m4.compose(
+    crown.clone().addScaledVector(dir, 0.10), q, new THREE.Vector3(1, 1, 1)));
+  // Angled frond-base stubs ringing the crown, like cut leaf bases.
+  for (let i = 0; i < 10; i++) {
+    const sa = phase0 + (i / 10) * Math.PI * 2;
+    const sd = new THREE.Vector3(Math.cos(sa) * 0.72, 0.70, Math.sin(sa) * 0.72).normalize();
+    const sp = crown.clone().addScaledVector(sd, 0.20); sp.y += 0.16;
+    q.setFromUnitVectors(up, sd);
+    put(palmGeos.trunk, a.frondBase, m4.compose(sp, q, new THREE.Vector3(1, 1, 1)));
+  }
+  // Root flare where the trunk meets the sand.
+  put(palmGeos.trunk, a.crownBase, m4.compose(
+    new THREE.Vector3(0, 0.10, 0), new THREE.Quaternion(),
+    new THREE.Vector3(1.45, 0.55, 1.45)));
   // Crown: 16 fronds in three tiers — upright spears, horizontal
   // mid-tier, drooping lower tier — plus a skirt of dry hanging fronds.
   const phase = palmHash(x, z, 3) * Math.PI * 2;
