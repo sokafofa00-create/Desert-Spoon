@@ -3135,7 +3135,10 @@ const STAGE_TREASURES = {
     { id: 'yard-amber-ring',       x: -12, z: -10, revealDepth: 0.20, value: 50, xp: 32, label: 'Amber ring' },
     { id: 'yard-glass-bead-jar',   x:   4, z: -14, revealDepth: 0.20, value: 45, xp: 30, label: 'Glass bead jar' },
     { id: 'yard-old-compass',      x: -22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Old compass' },
-    { id: 'yard-pearl-shell',      x:  22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Pearl shell' }
+    { id: 'yard-pearl-shell',      x:  22, z: -12, revealDepth: 0.18, value: 55, xp: 35, label: 'Pearl shell' },
+    { id: 'yard-desert-rose',      x: -8,  z: -24, revealDepth: 0.16, value: 70, xp: 45, label: 'Desert rose' },
+    { id: 'yard-copper-bell',      x:  8,  z: -24, revealDepth: 0.16, value: 65, xp: 42, label: 'Copper bell' },
+    { id: 'yard-old-map-tube',     x:  0,  z: -6,  revealDepth: 0.20, value: 60, xp: 40, label: 'Old map tube' }
   ],
   wadi: [
     { id: 'wadi-ruby-amulet',    x: -24, z: -18, revealDepth: 0.18, value: 140, xp: 90,  label: 'Ruby amulet' },
@@ -3967,17 +3970,29 @@ function makeDisplayTable() {
    exactly what they found before pressing E to collect it. */
 const treasureModelGroup = new THREE.Group();
 const treasureModels = {};
+function treasureTexture(base, line, dots) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = base; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = line; x.globalAlpha = 0.35; x.lineWidth = 2;
+  for (let i = -128; i < 256; i += 14) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 64, 128); x.stroke(); }
+  x.globalAlpha = 0.5; x.fillStyle = dots;
+  for (let i = 0; i < 260; i++) x.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 function treasureMats(label) {
   const l = label.toLowerCase();
-  const gold = std({ color: 0xf2c14e, metalness: 0.85, roughness: 0.28, emissive: 0x6b4a00, emissiveIntensity: 0.35 });
+  const gold = std({ color: 0xf6c453, map: treasureTexture('#e9b949', '#fff3c4', '#8a5a00'), metalness: 0.92, roughness: 0.22, emissive: 0x6b4a00, emissiveIntensity: 0.3 }); gold.envMapIntensity = 1.1;
   const silver = std({ color: 0xd8dee9, metalness: 0.9, roughness: 0.25 });
-  const copper = std({ color: 0xb87333, metalness: 0.85, roughness: 0.35 });
-  const brass = std({ color: 0xc9a227, metalness: 0.85, roughness: 0.32 });
+  const copper = std({ color: 0xc47b42, map: treasureTexture('#b87333', '#ffd9b0', '#5f3418'), metalness: 0.9, roughness: 0.3 }); copper.envMapIntensity = 1.0;
+  const brass = std({ color: 0xd4af37, map: treasureTexture('#c9a227', '#fff0b3', '#6e5410'), metalness: 0.92, roughness: 0.26 }); brass.envMapIntensity = 1.1;
   const gemColor = l.includes('turquoise') ? 0x2ec4b6 : l.includes('ruby') ? 0xd7263d
     : l.includes('sapphire') ? 0x2563eb : l.includes('emerald') || l.includes('jade') ? 0x16a34a
     : l.includes('amber') ? 0xf59e0b : l.includes('pearl') ? 0xf8f4e8 : 0x8b5cf6;
   const gem = std({ color: gemColor, metalness: 0.2, roughness: 0.15, emissive: gemColor, emissiveIntensity: 0.45 });
-  const wood = std({ color: 0x7c4a21, roughness: 0.85 });
+  const wood = std({ color: 0x8a5a2b, map: treasureTexture('#7c4a21', '#4a2c10', '#c89b62'), roughness: 0.8 });
   const ivory = std({ color: 0xf3ead3, roughness: 0.6 });
   return { gold, silver, copper, brass, gem, wood, ivory };
 }
@@ -4052,6 +4067,19 @@ function buildTreasureModel(t) {
     add(new THREE.CylinderGeometry(0.17, 0.19, 0.07, 24), m.gold, 0, 0.06, 0);
     add(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 24), m.gem, 0, 0.12, 0);
     add(new THREE.OctahedronGeometry(0.055, 0), m.gold, 0, 0.2, 0);
+  } else if (l.includes('desert rose')) {
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.5;
+      add(new THREE.ConeGeometry(0.09, 0.3, 6), m.gem,
+        Math.cos(a) * 0.13, 0.16, Math.sin(a) * 0.13, Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5);
+    }
+    add(new THREE.OctahedronGeometry(0.11, 0), m.gold, 0, 0.3, 0);
+  } else if (l.includes('map')) {
+    add(new THREE.CylinderGeometry(0.09, 0.09, 0.46, 18), m.wood, 0, 0.14, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.105, 0.105, 0.07, 18), m.brass, -0.24, 0.14, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.105, 0.105, 0.07, 18), m.brass, 0.24, 0.14, 0, 0, 0, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.095, 0.018, 8, 20), m.gold, 0, 0.14, 0, 0, Math.PI / 2);
+    add(new THREE.SphereGeometry(0.045, 12, 10), m.gem, 0, 0.26, 0);
   } else { // gem, amulet, brooch, pendant, locket, wrench, anything else
     add(new THREE.OctahedronGeometry(0.17, 0), m.gem, 0, 0.24, 0).scale.set(1, 1.35, 1);
     add(new THREE.TorusGeometry(0.15, 0.025, 8, 24), m.gold, 0, 0.24, 0, Math.PI / 2.4);
@@ -4059,6 +4087,17 @@ function buildTreasureModel(t) {
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.018, 8, 36),
     std({ color: 0xfacc15, emissive: 0xfacc15, emissiveIntensity: 0.9, roughness: 0.4 }));
   ring.rotation.x = Math.PI / 2; ring.position.y = 0.03; g.add(ring);
+  const sparkGeo = new THREE.BufferGeometry();
+  const pts = [];
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2, r = 0.18 + Math.random() * 0.3;
+    pts.push(Math.cos(a) * r, 0.08 + Math.random() * 0.55, Math.sin(a) * r);
+  }
+  sparkGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+    color: 0xffe9a3, size: 0.035, transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  g.add(sparks);
   return g;
 }
 window.TreasureModels = {
