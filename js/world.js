@@ -1321,29 +1321,12 @@ function buildToolModel(id) {
       [0.036, -0.15], [0.038, -0.22], [0.034, -0.275], [0.025, -0.315],
       [0.014, -0.335], [0.002, -0.34]];
     part(lathe(handlePts, 20), walnut, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
-    // Three slim brass inlay rings that follow the flattened handle
-    // profile exactly (torus scaled like the handle lathe), so they sit
-    // flush all the way around instead of protruding on one side.
-    for (const [ry, rr] of [[-0.12, 0.0345], [-0.2, 0.037], [-0.28, 0.0325]]) {
-      part(new THREE.TorusGeometry(rr, 0.0028, 10, 36), brassLight,
-        0, ry, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    }
-    // mother-of-pearl inlay dots down the handle face
-    const pearl = std({ color: 0xf6f1e7, roughness: 0.25, metalness: 0.35,
-      emissive: 0x8a7a5a, emissiveIntensity: 0.25 });
-    for (const dy of [-0.08, -0.16, -0.24]) {
-      part(new THREE.SphereGeometry(0.006, 12, 10), pearl,
-        0, dy, 0.0215, 0, 0, 0, 1, 1, 0.45);
-    }
-    // brass pommel cap lathed to the handle taper, flush with the end
-    const pommelPts = [[0.026, -0.31], [0.021, -0.328], [0.013, -0.34], [0.002, -0.344]];
-    part(lathe(pommelPts, 20), brass, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
-    part(new THREE.SphereGeometry(0.007, 12, 10), pearl, 0, -0.342, 0, 0, 0, 0, 0.9, 0.7, 0.6);
-    // engraved oval contour on the bowl shell + polished neck ridge
-    part(new THREE.TorusGeometry(0.068, 0.0022, 8, 44), brassLight,
-      0, bowlY, bowlZ - 0.045, 0, 0, 0, bx, by, 1);
-    hose([[0, 0.07, 0.006], [0, 0.14, -0.004], [0, 0.21, -0.02], [0, 0.27, -0.028]],
-      0.004, brassLight, null, 20);
+    // One brass ring wrapped around the handle, following its flattened
+    // profile exactly so it hugs the wood all the way around.
+    part(new THREE.TorusGeometry(0.0365, 0.0042, 10, 36), brass,
+      0, -0.245, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
+    // smooth rounded brass pommel cap, flush with the handle end
+    part(new THREE.SphereGeometry(0.016, 14, 10), brass, 0, -0.336, 0, 0, 0, 0, 0.9, 0.75, 0.58);
     moundPos = [0, bowlY, 0.012]; moundBase = [1.25, 1.85, 0.62];
   } else if (id === 'trowel') {
     // Garden Trowel, rebuilt from scratch: emerald teardrop grip with
