@@ -1302,8 +1302,6 @@ function buildToolModel(id) {
     // polished rolled rim around the oval mouth + engraved inner contour
     part(new THREE.TorusGeometry(0.091, 0.0085, 10, 44), M(0xe9eef3, 0.16, 0.88),
       0, bowlY, bowlZ, 0, 0, 0, bx, by, 1);
-    part(new THREE.TorusGeometry(0.075, 0.0035, 6, 40), M(0xf3f6f9, 0.2, 0.85),
-      0, bowlY, bowlZ - 0.0305, 0, 0, 0, bx, by, 1);
     // slim neck sweeping from the bolster up to the bowl's rear shell
     hose([[0, 0.05, -0.003], [0, 0.1, -0.012], [0, 0.16, -0.026], [0, 0.22, -0.038],
       [0, 0.275, -0.04], [0, 0.3, -0.038]], 0.0155, bowlSteel);
@@ -1313,8 +1311,6 @@ function buildToolModel(id) {
     rivet(-0.013, 0.288, -0.042, brassLight, 0.0045);
     rivet(0.013, 0.288, -0.042, brassLight, 0.0045);
     // polished inner highlight ring & brass bolster with twin rings + front crest stud
-    part(new THREE.TorusGeometry(0.062, 0.0022, 6, 36), M(0xf8fafc, 0.14, 0.9),
-      0, bowlY, bowlZ - 0.044, 0, 0, 0, bx * 0.95, by * 0.95, 1);
     part(cyl(0.019, 0.023, 0.07, 16), brass, 0, 0.058, -0.004, -0.22, 0, 0);
     part(new THREE.TorusGeometry(0.0195, 0.0045, 8, 20), brassLight, 0, 0.0307, 0.0021, Math.PI / 2 + 0.22, 0, 0);
     part(new THREE.TorusGeometry(0.021, 0.0045, 8, 20), brass, 0, 0.086, -0.0106, Math.PI / 2 + 0.22, 0, 0);
@@ -1325,10 +1321,10 @@ function buildToolModel(id) {
       [0.036, -0.15], [0.038, -0.22], [0.034, -0.275], [0.025, -0.315],
       [0.014, -0.335], [0.002, -0.34]];
     part(lathe(handlePts, 20), walnut, 0, 0, 0, 0, 0, 0, 0.95, 1, 0.62);
-    part(new THREE.TorusGeometry(0.0385, 0.006, 8, 22), brass, 0, -0.235, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    part(new THREE.TorusGeometry(0.0365, 0.0042, 8, 22), brassLight, 0, -0.254, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    part(new THREE.TorusGeometry(0.020, 0.0038, 8, 20), brassLight, 0, -0.326, 0, Math.PI / 2, 0, 0, 0.95, 0.62, 1);
-    part(new THREE.SphereGeometry(0.017, 12, 8), brass, 0, -0.338, 0, 0, 0, 0, 0.95, 0.7, 0.62);
+    // one slim flush brass inlay band hugging the flattened handle profile
+    part(cyl(0.0375, 0.0375, 0.012, 20), brass, 0, -0.245, 0, 0, 0, 0, 0.95, 1, 0.62);
+    // smooth rounded brass pommel cap, flush with the handle end
+    part(new THREE.SphereGeometry(0.016, 14, 10), brass, 0, -0.336, 0, 0, 0, 0, 0.9, 0.75, 0.58);
     moundPos = [0, bowlY, 0.012]; moundBase = [1.25, 1.85, 0.62];
   } else if (id === 'trowel') {
     // Garden Trowel, rebuilt from scratch: emerald teardrop grip with

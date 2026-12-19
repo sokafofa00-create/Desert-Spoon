@@ -11,17 +11,17 @@ const MenuIntro = (() => {
   let seenIntro = null; // null = unknown yet
 
   const SCENES = [
-    { dur: 6, from: [31, 19, 43], to: [25, 15, 35], look: [0, 1, 4],
+    { dur: 7.5, from: [31, 19, 43], to: [25, 15, 35], look: [0, 1, 4],
       text: 'At the edge of the map, past the last paved road, sits a yard nobody wanted.' },
-    { dur: 6, from: [-24, 6, 18], to: [-17, 4.5, 12], look: [0, 1.5, 8],
+    { dur: 7.5, from: [-24, 6, 18], to: [-17, 4.5, 12], look: [0, 1.5, 8],
       text: 'Your grandfather bought it for <em>one coin</em> — and left you the deed, a map with no X, and his spoon.' },
-    { dur: 7, from: [14, 20, -30], to: [8, 15, -20], look: [0, 1, -6],
+    { dur: 8.5, from: [14, 20, -30], to: [8, 15, -20], look: [0, 1, -6],
       text: 'The wind buried the yard under dunes. But under the sand sleep <em>coins, lamps and lost treasures</em>.' },
-    { dur: 6, from: [-10, 3.2, 26], to: [-6, 2.6, 20], look: [2, 1.6, 14],
+    { dur: 7.5, from: [-10, 3.2, 26], to: [-6, 2.6, 20], look: [2, 1.6, 14],
       text: 'The buyers pay <em>cash for every kilo</em> you haul out. Contracts pay even better — if you finish them.' },
-    { dur: 6, from: [18, 4, -14], to: [12, 3.4, -8], look: [0, 1.2, -14],
+    { dur: 7.5, from: [18, 4, -14], to: [12, 3.4, -8], look: [0, 1.2, -14],
       text: 'Start with a soup spoon. End with machines that drink the desert. <em>Every dune hides a fortune.</em>' },
-    { dur: 5, from: [0, 30, 48], to: [0, 23, 38], look: [0, 1, 0],
+    { dur: 6, from: [0, 30, 48], to: [0, 23, 38], look: [0, 1, 0],
       text: '<strong>DESERT SPOON</strong><br>Start digging.' }
   ];
 

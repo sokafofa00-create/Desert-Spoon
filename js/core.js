@@ -1594,7 +1594,7 @@ function animate() {
       if (moundBounce > 0) moundBounce = Math.max(0, moundBounce - dt * 4.5);
       const bounceK = Math.sin(moundBounce * Math.PI) * 0.14;
       const fullPulse = isFullNow ? (0.5 + 0.5 * Math.sin(performance.now() * 0.007)) : 0;
-      sandMound.visible = moundFillShown > 0.015;
+      sandMound.visible = moundFillShown > 0.05;
       const ms = 0.38 + moundFillShown * 0.82 + bounceK + fullPop * 1.4 + fullPulse * 0.04;
       const b = sandMound.userData.baseScale || [1, 0.45, 1.25];
       sandMound.scale.set(b[0] * ms, b[1] * (0.52 + moundFillShown * 0.78 + bounceK * 1.3 + fullPulse * 0.06), b[2] * ms);
@@ -1748,6 +1748,7 @@ function startGame() {
   started = true;
   document.body.classList.add('in-game');
   if (window.MenuIntro) MenuIntro.forceEnd();
+  if (handTool) handTool.visible = true;
   document.body.classList.remove('paused'); paused = false;
   pauseScreenUp = false; pausedAt = 0;
   player.jumpY = 0; player.vy = 0; player.grounded = true; player.jumpHeld = false;
