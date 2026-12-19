@@ -48,11 +48,17 @@ function validateSave(data) {
   s.level = Math.floor(clampNum(data.level, 1, 999, 1));
   s.xp = clampNum(data.xp, 0, xpForLevel(s.level) - 1, 0);
   s.tool = isValidId(TOOLS, data.tool) ? data.tool : 'spoon';
-  s.bag = isValidId(BAGS, data.bag) ? data.bag : 'spoonful';
+  s.bag = isValidId(BAGS, data.bag) ? data.bag : 'smallBag';
+  /* Item 1 migration (no shape change): the starter bag is the 5 kg
+     Small Bag now, so a save that still holds the old 0.5 kg spoonful
+     gets the Small Bag - it is the same free starter tier, just big
+     enough to make a first trip worth walking. */
+  if (s.bag === 'spoonful') s.bag = 'smallBag';
   s.ownedTools = Array.isArray(data.ownedTools) ? [...new Set(data.ownedTools.filter(id => isValidId(TOOLS, id)))] : ['spoon'];
   if (!s.ownedTools.includes('spoon')) s.ownedTools.push('spoon');
   if (!s.ownedTools.includes(s.tool)) s.ownedTools.push(s.tool);
-  s.ownedBags = Array.isArray(data.ownedBags) ? [...new Set(data.ownedBags.filter(id => isValidId(BAGS, id)))] : ['spoonful'];
+  s.ownedBags = Array.isArray(data.ownedBags) ? [...new Set(data.ownedBags.filter(id => isValidId(BAGS, id)))] : ['spoonful', 'smallBag'];
+  if (!s.ownedBags.includes('smallBag')) s.ownedBags.push('smallBag');
   if (!s.ownedBags.includes('spoonful')) s.ownedBags.push('spoonful');
   if (!s.ownedBags.includes(s.bag)) s.ownedBags.push(s.bag);
   s.loadKg = Math.min(clampNum(data.loadKg, 0, 1e6, 0), BAGS[s.bag].capacity);

@@ -46,6 +46,25 @@ function spawnPickupFloater(kg) {
 
 
 /* ---------------- HUD ---------------- */
+/* First-session objective (item 1): a clear, numbered goal on screen from
+   the first frame, derived from the save - no new state. It walks the
+   player through dig -> sell -> first upgrade and then gets out of the
+   way, leaving the usual Next: line. */
+const FIRST_GOAL_KG = 5;
+function firstObjectiveText() {
+  const dug = Math.max(0, state.totalRemoved || 0);
+  if (dug < FIRST_GOAL_KG) {
+    return '1/3 · Dig ' + FIRST_GOAL_KG + ' kg of sand — hold the mouse on a pile (' +
+      Math.min(dug, FIRST_GOAL_KG).toFixed(1) + ' / ' + FIRST_GOAL_KG + ' kg)';
+  }
+  if (!(state.money > 0)) {
+    return '2/3 · Sell it at the SAND HUB hopper — walk up and press E';
+  }
+  if (!state.ownedTools.includes('trowel')) {
+    return '3/3 · Buy the Garden Trowel — $' + TOOLS.trowel.price + ' in the shop (E at the stall)';
+  }
+  return '';
+}
 function nextGoalText() {
   /* Shop ladder (docs/SHOP-LADDER.md 5.1): never name a tier from an
      area the player has not reached — the HUD goal must be buyable.
@@ -110,6 +129,12 @@ function updateHUD() {
     updateHUD._bagState = bagState;
     bagFill.classList.toggle('mid', bagState === 'mid');
     bagFill.classList.toggle('full', bagState === 'full');
+  }
+  const fo = $('first-objective');
+  if (fo) {
+    const line = firstObjectiveText();
+    fo.textContent = line;
+    fo.classList.toggle('hidden', !line);
   }
   const ng = $('next-goal');
   if (ng) {

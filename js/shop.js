@@ -72,7 +72,7 @@ const BAG_ART = {
 const RARITY = { rare: '#38bdf8', epic: '#a855f7', legendary: '#f59e0b', mythic: '#f43f5e' };
 const TOOLS = {
   spoon:      { id: 'spoon',      name: 'Soup Spoon',       icon: 'spoon',     model: 'spoon',  modelScale: 0.82, rate: 0.5,  radius: 0.6, reach: 4.5, price: 0,    kind: 'dig', special: 'starter',  desc: 'Where every legend starts. 0.5 kg/s.' },
-  trowel:     { id: 'trowel',     name: 'Garden Trowel',    icon: 'trowel',    model: 'trowel', modelScale: 0.85, rate: 1.0,  radius: 0.9, reach: 5.0, price: 10,   kind: 'dig', special: 'balanced', desc: 'Twice the scoop. 1.0 kg/s.' },
+  trowel:     { id: 'trowel',     name: 'Garden Trowel',    icon: 'trowel',    model: 'trowel', modelScale: 0.85, rate: 1.0,  radius: 0.9, reach: 5.0, price: 6,    kind: 'dig', special: 'balanced', desc: 'Twice the scoop. 1.0 kg/s.' },
   shovel:     { id: 'shovel',     name: 'Dune Shovel',      icon: 'shovel',    model: 'shovel', modelScale: 0.9,  rate: 2.0,  radius: 1.3, reach: 5.5, price: 45,   kind: 'dig', special: 'balanced', desc: 'Four times the spoon. 2.0 kg/s.' },
   wideScoop:  { id: 'wideScoop',  name: 'Wide Scoop',       icon: 'scoop',     model: 'wideScoop', modelScale: 0.92,  rate: 2.6,  radius: 2.0, reach: 5.2, price: 110,  kind: 'dig', special: 'wide',     desc: 'Huge bite radius for flattening piles. 2.6 kg/s, radius 2.0 m.' },
   deepSpade:  { id: 'deepSpade',  name: 'Deep Spade',       icon: 'spade',     model: 'deepSpade', modelScale: 0.95,  rate: 3.8,  radius: 1.1, reach: 6.5, price: 240,  kind: 'dig', special: 'deep',     desc: 'Long reach, digs deep spots from farther. 3.8 kg/s, reach 6.5 m.' },
@@ -97,7 +97,7 @@ const TOOLS = {
 const BAGS = {
   spoonful:   { id: 'spoonful',   name: 'Spoonful',        icon: 'spoon', capacity: 0.5, price: 0,    special: 'starter', desc: 'Holds one scoop. 0.5 kg.' },
   smallBag:   { id: 'smallBag',   name: 'Small Bag',       icon: 'bag',   capacity: 5,   price: 2,    special: 'light',   desc: 'A real bag at last. 5 kg.' },
-  medBag:     { id: 'medBag',     name: 'Medium Bag',      icon: 'bag',   capacity: 15,  price: 20,   special: 'balanced',desc: 'Haul serious sand. 15 kg.' },
+  medBag:     { id: 'medBag',     name: 'Medium Bag',      icon: 'bag',   capacity: 15,  price: 14,   special: 'balanced',desc: 'Haul serious sand. 15 kg.' },
   largeSack:  { id: 'largeSack',  name: 'Large Sack',      icon: 'sack',  capacity: 35,  price: 70,   special: 'balanced',desc: 'Fewer trips to the hopper. 35 kg.' },
   expeditionPack:{ id: 'expeditionPack', name: 'Expedition Pack', icon: 'pack', capacity: 70, price: 200, special: 'heavy', desc: 'Carry a dune on your back. 70 kg.' },
   camelBag:   { id: 'camelBag',   name: 'Camel Saddlebag', icon: 'sack',  capacity: 130, price: 550,  special: 'heavy',   desc: 'Two sacks, one legend. 130 kg.' },

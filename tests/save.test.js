@@ -59,7 +59,7 @@ test('an empty object repairs to a fresh starter state', () => {
   assert.ok(r && r.state, 'expected a repaired state');
   assert.equal(r.state.money, 0);
   assert.equal(r.state.tool, 'spoon');
-  assert.equal(r.state.bag, 'spoonful');
+  assert.equal(r.state.bag, 'smallBag'); // starter bag is the 5 kg Small Bag
 });
 
 test('invalid gear ids fall back to the starter items', () => {
@@ -68,9 +68,10 @@ test('invalid gear ids fall back to the starter items', () => {
     ownedTools: ['laser'], ownedBags: [42, null]
   });
   assert.equal(r.state.tool, 'spoon');
-  assert.equal(r.state.bag, 'spoonful');
+  assert.equal(r.state.bag, 'smallBag');
   assert.ok(r.state.ownedTools.includes('spoon'));
   assert.ok(r.state.ownedBags.includes('spoonful'));
+  assert.ok(r.state.ownedBags.includes('smallBag'));
 });
 
 test('numbers are clamped to safe ranges', () => {
@@ -92,4 +93,11 @@ test('a valid save round-trips its progress', () => {
   assert.equal(r.state.tool, 'trowel');
   assert.equal(r.state.bag, 'smallBag');
   assert.equal(r.state.loadKg, 3.25);
+});
+
+test('a save still holding the old 0.5 kg spoonful wakes up with the Small Bag', () => {
+  const r = validateSave({ bag: 'spoonful', ownedBags: ['spoonful'], loadKg: 0.4 });
+  assert.equal(r.state.bag, 'smallBag');
+  assert.ok(r.state.ownedBags.includes('smallBag'));
+  assert.equal(r.state.loadKg, 0.4); // carried sand survives the swap
 });

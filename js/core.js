@@ -321,8 +321,8 @@ function stormForce(name) {
 /* ---------------- Game state ---------------- */
 const DEFAULT_STATE = {
   money: 0, xp: 0, level: 1,
-  tool: 'spoon', bag: 'spoonful',
-  ownedTools: ['spoon'], ownedBags: ['spoonful'],
+  tool: 'spoon', bag: 'smallBag',
+  ownedTools: ['spoon'], ownedBags: ['spoonful', 'smallBag'],
   loadKg: 0, totalRemoved: 0,
   muted: false,
   playSeconds: 0,
@@ -346,7 +346,7 @@ let rawSaveExists = false, loadNote = '', saveFailedShown = false;
 function saveHasProgress() {
   return state.money > 0 || state.xp > 0 || state.level > 1 ||
     state.loadKg > 0 || state.totalRemoved > 0 ||
-    state.tool !== 'spoon' || state.bag !== 'spoonful' ||
+    state.tool !== 'spoon' || state.bag !== 'smallBag' ||
     state.ownedTools.length > 1 || state.ownedBags.length > 1 ||
     state.stageComplete || state.stageId !== 'yard' ||
     state.stagesCleared.length > 0 || state.treasuresFound.length > 0 ||
