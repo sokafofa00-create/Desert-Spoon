@@ -326,7 +326,7 @@ const DEFAULT_STATE = {
   loadKg: 0, totalRemoved: 0,
   muted: false,
   playSeconds: 0,
-  stageComplete: false, // current stage's 95% completion (gate open)
+  stageComplete: false, // current stage's 85% completion (gate open)
   stageId: 'yard',      // active stage (see STAGES)
   stagesCleared: [],    // stage ids completed at least once
   treasuresFound: []    // treasure ids collected (persist across stages)
@@ -441,7 +441,7 @@ const STAGES = [
     },
     palette: { tintA: '#f4c167', tintB: '#c27e3c', sky: '#5287cc', skyTop: '#23539e', skyHorizon: '#6fa2dc', skyHaze: '#c4d3df', dune: '#eb9e48' },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 200, bonusXp: 200 },
+    completion: { pct: 85, bonusMoney: 200, bonusXp: 200 },
     unlock: null, // first stage: always available
     treasures: [
       { id: 'yard-coin-cache', x: -4, z: -14, revealDepth: 0.3, value: 25, xp: 20, label: 'Coin cache' },
@@ -473,7 +473,7 @@ const STAGES = [
     },
     palette: { tintA: '#d19255', tintB: '#9a6230', sky: '#7ea8cc', skyTop: '#2e6296', skyHorizon: '#bdd4e3', skyHaze: '#d8cbb8', dune: '#c7874b' },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 350, bonusXp: 300 },
+    completion: { pct: 85, bonusMoney: 350, bonusXp: 300 },
     unlock: { requiresStage: 'yard' }, // completing the yard opens the wadi
     treasures: [
       { id: 'wadi-coin-hoard', x: -14, z: -16, revealDepth: 0.3, value: 60, xp: 40, label: 'Coin hoard' },
@@ -514,7 +514,7 @@ const STAGES = [
     palette: { tintA: '#f4efe4', tintB: '#cfc6b4', sky: '#b8d4e0', skyTop: '#568eb5', skyHorizon: '#dfecee', skyHaze: '#eae8df', dune: '#e6dcc6',
                crust: 'salt', crustK: 0.85, sparkle: 0.8 },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 900, bonusXp: 700 },
+    completion: { pct: 85, bonusMoney: 900, bonusXp: 700 },
     unlock: { requiresStage: 'wadi' },
     treasures: [],
     decorations: {
@@ -545,7 +545,7 @@ const STAGES = [
     palette: { tintA: '#94714e', tintB: '#4e3c2e', sky: '#7894b8', skyTop: '#2d4b7a', skyHorizon: '#b5c6da', skyHaze: '#c9c3ba', dune: '#8c6749',
                crust: 'glass', crustK: 0.75, sparkle: 1.6 },
     gate: { x: 0, z: -28, half: 4.5 },
-    completion: { pct: 95, bonusMoney: 1600, bonusXp: 1200 },
+    completion: { pct: 85, bonusMoney: 1600, bonusXp: 1200 },
     unlock: { requiresStage: 'saltpan' },
     treasures: [],
     decorations: {
@@ -1286,7 +1286,10 @@ function fmtTime(sec) {
   return m + ':' + String(s).padStart(2, '0');
 }
 
-/* ---------------- Stage completion (95% of removable sand) ---------------- */
+/* ---------------- Stage completion (85% of removable sand) ----------------
+   Was 95%: the last 5% is the thin skin at the field edge and the
+   deepest corners, which is where players stalled. 85% keeps a
+   full, honest clear without the grind (docs/INSTINCT-FIXES.md). */
 /* The arrow points at a completed stage's gate whether it stands open
    or still needs its site fee paid (STAGES-3-4 2.6.4). */
 function syncGateArrow() {
