@@ -142,6 +142,12 @@
   .big-btn.secondary { background:linear-gradient(180deg,#4b5563,#374151); color:#fff;
     border-bottom-color:#111827; font-size:17px; padding:11px 30px; }
   .small-note { margin-top:14px; font-size:12px; color:#9ca3af; }
+  /* The start-screen footer sits on bright sand in the living menu, so it
+     carries its own scrim instead of relying on the backdrop gradient: the
+     text has to clear 4.5:1 whatever the diorama shows behind it. */
+  #start-note { color:#f1f5f9; font-weight:700; letter-spacing:.2px;
+    background:rgba(10,16,32,.62); border:1px solid rgba(255,255,255,.14);
+    border-radius:99px; padding:4px 14px; text-shadow:0 1px 2px rgba(0,0,0,.7); }
   #loading-note { margin-top:14px; font-size:14px; color:#fde68a; font-weight:700; min-height:20px; }
 
   /* ---------- Scrollbars (Ahmed) ----------
@@ -353,6 +359,30 @@
   #start-howto .howto-text { flex:1; }
   @media (max-width:640px) { #start-howto { display:none !important; } }
   body.touch #start-howto { display:none !important; }
+  /* Short viewports (landscape phones at 844x390, small iframes at 800x450):
+     the whole start screen, footer included, must fit without scrolling. The
+     layout compacts; only the logo and the gaps scale down with it. */
+  @media (max-height:520px) {
+    #start-screen { padding-top:calc(8px + var(--safe-top));
+      padding-bottom:calc(8px + var(--safe-bottom)); }
+    #start-screen .logo-wrap { animation:none; margin-top:auto; }
+    #start-screen .menu-logo { font-size:clamp(26px,12vh,56px); }
+    #start-screen .menu-logo .l1 { letter-spacing:4px; -webkit-text-stroke:1.5px rgba(60,32,0,.9); }
+    #start-screen .menu-logo .l2 { -webkit-text-stroke:2px rgba(60,32,0,.92); }
+    #start-screen .menu-tagline { margin-top:5px; font-size:clamp(12px,2.4vh,16px); }
+    #start-screen .menu-primary { margin-top:10px; padding:9px 52px;
+      font-size:clamp(18px,4.2vh,26px); border-bottom-width:4px; border-radius:13px; }
+    #start-screen .menu-row { margin-top:8px; gap:8px; }
+    #start-screen .menu-btn { padding:7px 16px; font-size:13px;
+      border-bottom-width:3px; border-radius:11px; }
+    #start-screen .howto { margin-top:8px; padding:6px 12px; font-size:11px;
+      line-height:1.45; display:grid; grid-template-columns:1fr 1fr;
+      gap:1px 16px; max-width:min(700px,94vw); }
+    #start-screen .howto > div { gap:6px; }
+    #start-screen .howto .k { flex:0 0 40px; font-size:10px; padding:0 5px; }
+    #start-screen #loading-note { margin-top:4px; min-height:0; font-size:12px; }
+    #start-screen #start-note { margin-top:6px; margin-bottom:auto; }
+  }
   #pause-howto { display:none; max-width:560px; background:rgba(20,28,44,.88);
     border:1px solid rgba(245,158,11,.5); border-radius:16px; padding:16px 20px;
     color:#e2e8f0; font-size:15px; line-height:1.9; text-align:left; margin:10px 0; }
