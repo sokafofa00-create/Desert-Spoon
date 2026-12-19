@@ -270,6 +270,7 @@ function buildSettingsUI() {
   });
   mute.addEventListener('change', () => {
     if (!!state.muted !== mute.checked) toggleMute();
+    syncSettingsUI(); // item 7: the MUSIC box follows the master mute
   });
   quality.addEventListener('change', () => setQuality(quality.value));
   // Game keys (WASD/M/K) must not fire while a control has focus.
@@ -317,7 +318,13 @@ function syncSettingsUI() {
   $('settings-volume-val').textContent = Math.round(AudioSys.masterVolume * 100) + '%';
   syncMusicVolumeUI();
   const musicEnabled = $('settings-music-enabled');
-  if (musicEnabled) musicEnabled.checked = !!AudioSys.musicEnabled;
+  if (musicEnabled) {
+    /* Item 7: mute is master, so with sound muted the MUSIC box reads off
+       and is disabled - two ticked boxes looked like a contradiction. */
+    musicEnabled.checked = !!AudioSys.musicEnabled && !state.muted;
+    musicEnabled.disabled = !!state.muted;
+    musicEnabled.title = state.muted ? 'Sound is muted' : '';
+  }
   $('settings-mute').checked = !!state.muted;
   $('settings-quality').value = GameSettings.quality;
 }

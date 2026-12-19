@@ -106,7 +106,15 @@ function skillPointsSpent() {
   for (const id of learnedSkills) if (SKILLS[id]) n += SKILLS[id].cost;
   return n;
 }
+function skillsAllLearned() {
+  for (const id of SKILL_IDS) if (!learnedSkills.has(id)) return false;
+  return true;
+}
 function skillPointsAvailable() {
+  /* Item 7: with every skill learned there is nothing left to buy, so the
+     level-1-spent remainder (6 points at level 64) is dead weight on the
+     HUD and in the tree. Report zero instead of a number nobody can use. */
+  if (skillsAllLearned()) return 0;
   return Math.max(0, skillPointsEarned() - skillPointsSpent());
 }
 function skillPrereqsMet(id) {
@@ -638,11 +646,13 @@ function renderSkillTree() {
   const card = skillPanel.querySelector('.sk-card');
   const keepScroll = card ? card.scrollTop : 0;
   const learned = SKILL_IDS.filter(id => hasSkill(id)).length;
-  $('skill-points').textContent = skillPointsAvailable() + ' SKILL POINTS';
+  $('skill-points').textContent = skillsAllLearned()
+    ? 'ALL ' + SKILL_IDS.length + ' SKILLS LEARNED'
+    : skillPointsAvailable() + ' SKILL POINTS';
   $('skill-level').textContent = 'LEVEL ' + state.level + ' · ' + Math.floor(state.xp) +
     ' / ' + xpForLevel(state.level) + ' XP';
   $('skill-learned').textContent = learned + ' / ' + SKILL_IDS.length + ' LEARNED';
-  $('skill-hub-pts').textContent = skillPointsAvailable();
+  $('skill-hub-pts').textContent = skillsAllLearned() ? '✓' : skillPointsAvailable();
 
   const stage = $('skill-stage');
   const links = $('skill-links');

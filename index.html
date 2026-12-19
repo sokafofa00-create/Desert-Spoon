@@ -116,6 +116,11 @@
     background:radial-gradient(ellipse at 50% 30%, rgba(30,20,4,.25), rgba(10,6,0,.82) 75%);
     padding:calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left)); }
   .screen.hidden { display:none; }
+  /* Item 7: the confirm dialog sits above the screen that opened it and
+     has its own near-opaque backdrop, so its text never lands on top of
+     the menu title/tagline underneath. */
+  #confirm-screen { z-index:40;
+    background:radial-gradient(ellipse at 50% 30%, rgba(24,16,3,.97), rgba(6,4,0,.99) 78%); }
   .game-title { font-size:clamp(44px,9vw,84px); font-weight:900; letter-spacing:2px; line-height:.95;
     color:#ffd94d; text-shadow:0 4px 0 #b45309, 0 10px 30px rgba(0,0,0,.6); }
   .game-title span { color:#fff; }
