@@ -301,7 +301,6 @@
     width:min(820px,92vw); text-align:center; color:#fff; font-size:clamp(18px,3.2vw,30px);
     font-weight:800; line-height:1.35; text-shadow:0 2px 0 rgba(0,0,0,.8), 0 4px 18px rgba(0,0,0,.8);
     opacity:0; }
-  #intro-caption { transition:opacity .6s ease-out, transform .6s ease-out; }
   #intro-caption.show { opacity:1; transform:translateX(-50%) translateY(0); }
   @keyframes captionIn { from { opacity:0; transform:translateX(-50%) translateY(14px); }
     to { opacity:1; transform:translateX(-50%) translateY(0); } }
@@ -341,6 +340,51 @@
     font:700 13px system-ui,sans-serif; letter-spacing:.05em; color:#e2e8f0; }
   .ds-key-chip { background:#f3f4f6; color:#1f2937; border-radius:7px; padding:3px 10px; font-weight:900;
     box-shadow:inset 0 -2px 0 rgba(0,0,0,.25); white-space:nowrap; }
+
+  /* ---------- Pause menu / how-to / phone fixes ---------- */
+  body:not(.in-game) #skills-btn, body.paused #skills-btn { display:none !important; }
+  #start-howto { text-align:left; max-width:640px; }
+  #start-howto > div { display:flex; align-items:baseline; gap:10px; }
+  #start-howto .k { flex:0 0 52px; text-align:center; }
+  #start-howto .howto-text { flex:1; }
+  @media (max-width:640px) { #start-howto { display:none !important; } }
+  body.touch #start-howto { display:none !important; }
+  #pause-howto { display:none; max-width:560px; background:rgba(20,28,44,.88);
+    border:1px solid rgba(245,158,11,.5); border-radius:16px; padding:16px 20px;
+    color:#e2e8f0; font-size:15px; line-height:1.9; text-align:left; margin:10px 0; }
+  #pause-howto.on { display:block; }
+  #pause-howto .k { display:inline-block; min-width:52px; text-align:center; margin-right:10px;
+    background:#f59e0b; color:#451a03; border-radius:6px; padding:1px 7px; font-weight:900; font-size:12px; }
+  #pause-screen { justify-content:flex-start; padding-top:calc(18px + var(--safe-top)); gap:2px; }
+  #pause-screen .big-btn { margin-top:8px; padding:11px 40px; }
+  #pause-screen .big-btn.secondary { padding:9px 30px; }
+  @media (max-width:640px) {
+    #intro-caption { bottom:17vh; width:94vw; font-size:19px; padding:0 4px; }
+    #intro-skip { bottom:calc(11vh + 10px); right:12px; padding:7px 14px; }
+    #intro-hint { display:none; }
+    .intro-bar { height:9vh; }
+  }
+
+  /* Reference-style pause: narrow panel, how-to cards, armed reset */
+  #pause-screen .big-btn { width:min(330px,88vw); }
+  #pause-howto { max-width:860px; width:min(860px,94vw); background:rgba(16,26,44,.96);
+    border:1px solid rgba(148,163,184,.4); border-radius:20px; padding:22px 24px; }
+  #pause-howto h2 { margin:0 0 4px; color:#fff; letter-spacing:1px; font-size:26px; }
+  #pause-howto .howto-sub { color:#a8bdd6; margin-bottom:16px; font-size:15px; }
+  .howto-cards { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  @media (max-width:720px) { .howto-cards { grid-template-columns:repeat(2,1fr); } }
+  @media (max-width:460px) { .howto-cards { grid-template-columns:1fr; } }
+  .howto-card { background:linear-gradient(180deg,#3f5f92,#334e7a); border-radius:14px;
+    padding:14px 16px; color:#eaf2ff; line-height:1.55; font-size:14px; }
+  .howto-card h3 { margin:8px 0 6px; font-size:15px; letter-spacing:.6px; color:#fff; }
+  .howto-card .chip { display:inline-block; background:#f3f4f6; color:#1f2937; border-radius:7px;
+    padding:2px 9px; font-weight:900; font-size:12px; margin:0 4px 4px 0;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.25); }
+  #howto-back-btn { display:block; margin:18px auto 2px; background:linear-gradient(180deg,#4ade80,#22c55e);
+    color:#fff; border:0; border-bottom:5px solid #14532d; border-radius:13px; font-weight:900;
+    letter-spacing:1px; font-size:17px; padding:12px 64px; cursor:pointer; font-family:inherit; }
+  #howto-back-btn:hover { filter:brightness(1.12); }
+  #reset-save-btn.armed { color:#ff7a59 !important; border-color:#ff7a59; }
 </style>
 </head>
 <body>
@@ -407,10 +451,11 @@
     <button id="music-btn" class="menu-btn">MUSIC: ON</button>
   </div>
   <div class="howto" id="start-howto">
-    <div><span class="k">DIG</span> Hold <b>mouse</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>WASD</b> move, <b>Shift</b> sprint, <b>Space</b> jump, <b>P</b> pause</div>
-    <div><span class="k">SELL</span> Walk to the yellow <b>Hopper</b> and press <b>E</b> to sell sand by the kilo</div>
-    <div><span class="k">SHOP</span> At the blue <b>Supply Terminal</b> press <b>E</b> to buy better tools &amp; bags</div>
-    <div><span class="k">LOOK</span> Click to capture the mouse, or <b>click and drag</b> to look around</div>
+    <div><span class="k">DIG</span><span class="howto-text">Hold <b>mouse</b> on a sand pile to dig</span></div>
+    <div><span class="k">SELL</span><span class="howto-text">Walk to the yellow <b>Hopper</b> and press <b>E</b> to sell sand by the kilo</span></div>
+    <div><span class="k">SHOP</span><span class="howto-text">At the blue <b>Supply Terminal</b> press <b>E</b> to buy better tools &amp; bags</span></div>
+    <div><span class="k">KEYS</span><span class="howto-text"><b>WASD</b> move &middot; <b>Shift</b> sprint &middot; <b>Space</b> jump &middot; <b>P / Esc</b> pause &middot; <b>K</b> skills</span></div>
+    <div><span class="k">LOOK</span><span class="howto-text">Click to capture the mouse, or <b>click and drag</b> to look around</span></div>
   </div>
   <div id="loading-note"></div>
   <div class="small-note" id="start-note">Best with mouse &amp; keyboard &middot; Progress saves automatically</div>
@@ -421,9 +466,32 @@
   <div class="game-title" style="font-size:44px">PAUSED</div>
   <div class="tagline">The desert waits for you.</div>
   <button id="resume-btn" class="big-btn">RESUME</button>
+  <button id="howto-btn" class="big-btn secondary">HOW TO PLAY</button>
+  <div id="pause-howto">
+    <h2>HOW TO PLAY</h2>
+    <div class="howto-sub">Dig the sand, sell it by the kilo, buy better tools, find what is buried.</div>
+    <div class="howto-cards">
+      <div class="howto-card"><span class="chip">W A S D</span><span class="chip">SHIFT</span>
+        <h3>WALK AND LOOK</h3>WASD to walk, the mouse to look. Shift to sprint while you have stamina. Space to jump.</div>
+      <div class="howto-card"><span class="chip">HOLD MOUSE</span>
+        <h3>DIG</h3>Hold the mouse on a sand pile to dig. The ring shows where. Your bag fills up.</div>
+      <div class="howto-card"><span class="chip">E</span>
+        <h3>SELL</h3>Bag full? Walk to the yellow Hopper and press E. Sand is paid by the kilo.</div>
+      <div class="howto-card"><span class="chip">E</span>
+        <h3>BUY BETTER TOOLS</h3>Press E at the blue Supply Terminal for bigger bags and faster tools.</div>
+      <div class="howto-card"><span class="chip">DEEP SAND</span>
+        <h3>FIND THE GOOD STUFF</h3>Coins, lamps and treasures sleep under the piles. Dig them out and sell them.</div>
+      <div class="howto-card"><span class="chip">K</span><span class="chip">Q</span>
+        <h3>LEVEL UP</h3>Every level gives a Skill Point. Press K for the skill tree, Q for Sandstorm.</div>
+    </div>
+    <button id="howto-back-btn">BACK</button>
+  </div>
+  <button id="save-now-btn" class="big-btn secondary">SAVE NOW</button>
+  <button id="fullscreen-btn" class="big-btn secondary">FULLSCREEN</button>
   <button id="restart-btn" class="big-btn secondary">RESTART FROM SAVE</button>
-  <button id="reset-save-btn" class="big-btn secondary">RESET SAVE</button>
-  <div class="small-note">Press <b>P</b> or RESUME to continue &middot; progress saves automatically every few seconds.</div>
+  <button id="reset-save-btn" class="big-btn secondary">RESET PROGRESS</button>
+  <button id="quit-btn" class="big-btn secondary">QUIT TO MENU</button>
+  <div class="small-note">Progress saves automatically every few seconds.</div>
 </div>
 
 <!-- Shop -->
