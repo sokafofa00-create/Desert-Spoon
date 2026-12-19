@@ -67,7 +67,11 @@
   #bag-bar { height:11px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin-top:7px; }
   /* Bag meter states (ART-DIRECTION 4.10): gold below 60%, gold-to-orange
      60-99%, solid red at 100% — the unmistakable "go sell" signal. */
-  #bag-fill { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#fde047); border-radius:99px; transition:width .15s; }
+  /* No width transition here: the meter is written from the same value as
+     the kg number on every frame, and a .15s transition retargeted 60
+     times a second only ever chases the number - the bar crawled while
+     digging and snapped when the player stopped (bag meter bug). */
+  #bag-fill { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#fde047); border-radius:99px; }
   #bag-fill.mid { background:linear-gradient(90deg,#f59e0b,#f97316); }
   #bag-fill.full { background:#ef4444; }
 
