@@ -16,7 +16,7 @@ const exists = p => fs.existsSync(path.join(ROOT, p));
 
 const GAME_SCRIPTS = [
   'js/cg.js', 'js/core.js', 'js/sand.js', 'js/world.js', 'js/shop.js',
-  'js/ui.js', 'js/save.js', 'js/skills.js', 'js/settings.js'
+  'js/ui.js', 'js/save.js', 'js/skills.js', 'js/settings.js', 'js/menu.js'
 ];
 
 test('every game script parses', () => {
