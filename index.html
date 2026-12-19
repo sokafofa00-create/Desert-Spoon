@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>Desert Spoon — Dig. Sell. Upgrade.</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  /* Safe-area insets (notch / home indicator): every fixed HUD, prompt,
+     bag and button offset below adds the matching inset, so with
+     viewport-fit=cover nothing is clipped under a notch, and on a
+     normal screen every inset is 0 and nothing moves. */
+  /* The --cg-safe-area-* aliases are the single source the old
+     --safe-* variables read from. env() returns 0 inside the
+     CrazyGames iframe on Android, so that integration will override
+     the aliases with the real insets; until then they hold exactly
+     the env() values above, and Pages renders identically. */
+  :root { --cg-safe-area-top:env(safe-area-inset-top,0px); --cg-safe-area-right:env(safe-area-inset-right,0px);
+    --cg-safe-area-bottom:env(safe-area-inset-bottom,0px); --cg-safe-area-left:env(safe-area-inset-left,0px);
+    --safe-top:var(--cg-safe-area-top); --safe-right:var(--cg-safe-area-right);
+    --safe-bottom:var(--cg-safe-area-bottom); --safe-left:var(--cg-safe-area-left); }
+  html,body { width:100%; height:100%; overflow:hidden; background:#1a1206;
+    font-family:'Arial Rounded MT Bold','Trebuchet MS','Segoe UI',system-ui,sans-serif; user-select:none; }
+  #game-canvas { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+
+  /* ---------- HUD: chunky rounded dark-slate pills ---------- */
+  #hud { position:fixed; inset:0; pointer-events:none; display:none; z-index:10; }
+  #hud.on { display:block; }
+  .panel { background:rgba(30,41,59,.88); border:1px solid rgba(255,255,255,.16);
+    border-radius:18px; color:#fff; padding:12px 16px;
+    box-shadow:0 6px 22px rgba(0,0,0,.45); }
+  #hud-tl { position:absolute; top:calc(12px + var(--safe-top)); left:calc(12px + var(--safe-left)); min-width:220px; }
+  #money { font-size:29px; font-weight:900; color:#ffd94d; letter-spacing:.5px; line-height:1; }
+  #money .coin { display:inline-block; width:26px; height:26px; line-height:26px; text-align:center;
+    background:radial-gradient(circle at 35% 30%, #ffe98a, #f5b301 60%, #c78d00);
+    color:#7a5200; border-radius:50%; font-size:15px; margin-right:7px; vertical-align:2px; }
+  #level-row { display:flex; align-items:center; gap:9px; margin-top:9px; }
+  #level-badge { width:28px; height:28px; border-radius:50%; background:#f59e0b; color:#3f2500;
+    font-weight:900; font-size:15px; display:flex; align-items:center; justify-content:center;
+    border:2px solid #fde68a; flex:0 0 auto; }
+  #xp-wrap { flex:1; }
+  #xp-label { font-size:10px; letter-spacing:2px; color:#e2e8f0; font-weight:700; }
+  #xp-bar { height:9px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin-top:3px; }
+  #xp-fill { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#fde047); border-radius:99px; transition:width .25s; }
+  #xp-text { font-size:11px; color:#e2e8f0; margin-top:3px; font-weight:700; }
+  #tool-line { font-size:13px; color:#ffd94d; margin-top:7px; font-weight:700; }
+  #next-goal { font-size:12px; color:#a5f3fc; margin-top:5px; font-weight:700; }
+  @keyframes nextGoalGlow {
+    0%, 100% { color:#fde047; text-shadow:0 0 6px rgba(250,204,21,.75), 0 0 14px rgba(245,158,11,.45), 0 1px 2px rgba(0,0,0,.85); }
+    50% { color:#fef9c3; text-shadow:0 0 10px rgba(254,240,138,.95), 0 0 22px rgba(250,204,21,.75), 0 1px 2px rgba(0,0,0,.9); }
+  }
+  #next-goal.buyable { color:#fde047; animation:nextGoalGlow 1.5s ease-in-out infinite; }
+  #hud-tr { position:absolute; top:calc(12px + var(--safe-top)); right:calc(12px + var(--safe-right)); text-align:right; min-width:200px; }
+  #area-name { font-size:17px; font-weight:900; letter-spacing:2px; color:#fff; }
+  #area-bar { height:9px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin:7px 0 5px; }
+  #area-fill { height:100%; width:0%; background:linear-gradient(90deg,#fbbf24,#f97316); border-radius:99px; transition:width .3s; }
+  #area-stats { font-size:12px; color:#e2e8f0; font-weight:700; }
+  #area-stats b { color:#ffd94d; }
+
+  #hud-bc { position:absolute; left:50%; bottom:calc(16px + var(--safe-bottom)); transform:translateX(-50%); width:min(430px,72vw); text-align:center; }
+  #bag-row { display:flex; align-items:center; gap:10px; }
+  #bag-name { background:#f97316; color:#fff; font-size:11px; font-weight:900; letter-spacing:1px;
+    padding:4px 9px; border-radius:8px; white-space:nowrap; }
+  #bag-kg { font-size:18px; font-weight:900; color:#fff; white-space:nowrap; }
+  #bag-value { font-size:16px; font-weight:900; color:#5cdc6c; white-space:nowrap; margin-left:auto; }
+  #bag-bar { height:11px; background:rgba(255,255,255,.18); border-radius:99px; overflow:hidden; margin-top:7px; }
+  /* Bag meter states (ART-DIRECTION 4.10): gold below 60%, gold-to-orange
+     60-99%, solid red at 100% — the unmistakable "go sell" signal. */
+  #bag-fill { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#fde047); border-radius:99px; transition:width .15s; }
+  #bag-fill.mid { background:linear-gradient(90deg,#f59e0b,#f97316); }
+  #bag-fill.full { background:#ef4444; }
+
+  #crosshair { position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px;
+    border-radius:50%; background:rgba(255,255,255,.95); border:2px solid rgba(0,0,0,.75);
+    box-shadow:0 0 5px rgba(0,0,0,.6); }
+  #crosshair.dig { background:#ffd94d; border-color:#92400e; box-shadow:0 0 0 3px rgba(245,158,11,.55); transform:scale(1.35); }
+  #prompt { position:absolute; left:50%; bottom:calc(124px + var(--safe-bottom)); transform:translateX(-50%);
+    background:rgba(30,41,59,.92); color:#fff; font-weight:700; font-size:15px;
+    padding:9px 18px; border-radius:99px; border:1px solid rgba(255,255,255,.2); white-space:nowrap; display:none; }
+  #prompt b { color:#ffd94d; }
+  /* Key chip (ART-DIRECTION 4.10): the E key is a small square chip inside
+     the prompt pill, not a plain gold letter. ui.js swaps <b>E</b> for it. */
+  #prompt .key-chip { display:inline-flex; align-items:center; justify-content:center;
+    width:22px; height:22px; background:#f59e0b; color:#3f2500; border-radius:6px;
+    font-weight:900; font-size:13px; vertical-align:-6px; margin:0 2px;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.28); }
+  /* Toast stack (top centre, 88px down) with the storm chevron in flow
+     below it, so the two can never overlap however many toasts stack up
+     (PHASE4-STORMS 3.5). */
+  #toast-stack { position:absolute; left:50%; top:calc(88px + var(--safe-top)); transform:translateX(-50%); display:flex;
+    flex-direction:column; align-items:center; gap:6px; }
+  #toasts { display:flex; flex-direction:column; align-items:center; gap:6px; }
+  #storm-chevron { opacity:0; transition:opacity .5s; line-height:0; pointer-events:none;
+    filter:drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+  .toast { background:rgba(30,41,59,.92); border:1px solid rgba(255,217,77,.5); color:#ffe98a;
+    font-weight:800; font-size:15px; padding:8px 18px; border-radius:99px;
+    animation:toastIn .25s ease-out; white-space:nowrap; box-shadow:0 4px 16px rgba(0,0,0,.4); }
+  @keyframes toastIn { from { opacity:0; transform:translateY(-8px);} to { opacity:1; transform:none;} }
+  .toast.out { opacity:0; transition:opacity .5s; }
+  #floaters { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+  .floater { position:absolute; font-size:19px; font-weight:900; color:#ffd94d;
+    text-shadow:0 2px 0 rgba(0,0,0,.55), 0 0 12px rgba(0,0,0,.4); white-space:nowrap;
+    transform:translate(-50%,0); animation:floatUp .65s ease-out forwards; }
+  .floater.big { font-size:26px; color:#4ade80; }
+  @keyframes floatUp { from { opacity:1; transform:translate(-50%,0); }
+    to { opacity:0; transform:translate(-50%,-52px); } }
+
+  /* ---------- Screens ---------- */
+  .screen { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; color:#fff; overflow-y:auto;
+    background:radial-gradient(ellipse at 50% 30%, rgba(30,20,4,.25), rgba(10,6,0,.82) 75%);
+    padding:calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left)); }
+  .screen.hidden { display:none; }
+  .game-title { font-size:clamp(44px,9vw,84px); font-weight:900; letter-spacing:2px; line-height:.95;
+    color:#ffd94d; text-shadow:0 4px 0 #b45309, 0 10px 30px rgba(0,0,0,.6); }
+  .game-title span { color:#fff; }
+  .tagline { font-size:clamp(15px,2.6vw,21px); color:#fde68a; margin-top:10px; font-weight:700; letter-spacing:1px; }
+  .howto { margin-top:18px; background:rgba(30,41,59,.85); border:1px solid rgba(255,255,255,.16);
+    border-radius:16px; padding:14px 20px; font-size:15px; line-height:1.9; color:#e5e7eb; max-width:540px; text-align:left; }
+  .howto b { color:#ffd94d; }
+  .howto .k { display:inline-block; background:#f59e0b; color:#3f2500; border-radius:6px;
+    font-size:12px; font-weight:900; padding:1px 7px; margin-right:6px; }
+  .big-btn { pointer-events:auto; margin-top:22px; background:linear-gradient(180deg,#fbbf24,#f59e0b);
+    color:#3f2500; border:0; border-bottom:4px solid #b45309; border-radius:14px;
+    font-size:22px; font-weight:900; letter-spacing:1px; padding:14px 46px; cursor:pointer;
+    font-family:inherit; box-shadow:0 8px 24px rgba(0,0,0,.45); }
+  .big-btn:active { transform:translateY(2px); border-bottom-width:2px; }
+  /* Locked while boot() runs (Dave's guard disables PLAY/CONTINUE):
+     visibly faded and unpressable, same palette, no press shift. */
+  .big-btn:disabled { opacity:.55; filter:saturate(.55); cursor:not-allowed;
+    box-shadow:none; }
+  .big-btn:disabled:active { transform:none; border-bottom-width:4px; }
+  .big-btn.secondary { background:linear-gradient(180deg,#4b5563,#374151); color:#fff;
+    border-bottom-color:#111827; font-size:17px; padding:11px 30px; }
+  .small-note { margin-top:14px; font-size:12px; color:#9ca3af; }
+  #loading-note { margin-top:14px; font-size:14px; color:#fde68a; font-weight:700; min-height:20px; }
+
+  /* ---------- Scrollbars (Ahmed) ----------
+     The default thin browser bar did not match the panels, so every
+     scrollable surface in the game uses the same bar: slate track, blue
+     grip that turns amber on hover, thin variant for Firefox. */
+  .ds-list, .sk-card, #shop-items, .scrollable {
+    scrollbar-width: thin;
+    scrollbar-color: #5d80b6 rgba(255,255,255,.06);
+  }
+  .ds-list::-webkit-scrollbar, .sk-card::-webkit-scrollbar,
+  #shop-items::-webkit-scrollbar, .scrollable::-webkit-scrollbar { width:10px; height:10px; }
+  .ds-list::-webkit-scrollbar-track, .sk-card::-webkit-scrollbar-track,
+  #shop-items::-webkit-scrollbar-track, .scrollable::-webkit-scrollbar-track {
+    background:rgba(255,255,255,.05); border-radius:6px; }
+  .ds-list::-webkit-scrollbar-thumb, .sk-card::-webkit-scrollbar-thumb,
+  #shop-items::-webkit-scrollbar-thumb, .scrollable::-webkit-scrollbar-thumb {
+    background:linear-gradient(180deg,#6f93c9,#3f5f92); border-radius:6px;
+    border:2px solid transparent; background-clip:padding-box; }
+  .ds-list::-webkit-scrollbar-thumb:hover, .sk-card::-webkit-scrollbar-thumb:hover,
+  #shop-items::-webkit-scrollbar-thumb:hover, .scrollable::-webkit-scrollbar-thumb:hover {
+    background:linear-gradient(180deg,#f6c64c,#dfa52c); background-clip:padding-box; }
+
+  /* ---------- Shop ---------- */
+  #shop { position:fixed; inset:0; z-index:30; display:none; align-items:center; justify-content:center;
+    background:rgba(5,8,16,.72);
+    padding:calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left)); }
+  #shop.on { display:flex; }
+  /* position:relative + overflow:visible so the close button can overlap
+     the card corner; the item list scrolls itself (.ds-list in shop.js). */
+  #shop-card { position:relative; width:min(760px,94vw); max-height:88vh; overflow:visible; background:#18263d; color:#fff;
+    border-radius:18px; border:1px solid rgba(255,255,255,.15); padding:20px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
+  /* padding-right keeps the balance where it was before the close button
+     left the header flow (26px button + 14px gap). */
+  #shop-head { display:flex; align-items:center; gap:14px; margin-bottom:6px; padding-right:40px; }
+  #shop-card h2 { flex:1; font-size:24px; color:#ffd94d; letter-spacing:1px; }
+  #shop-money { font-size:17px; font-weight:900; color:#4ade80; margin:0; white-space:nowrap; }
+  .shop-item { display:flex; align-items:center; gap:12px; background:rgba(255,255,255,.06);
+    border:1px solid rgba(255,255,255,.1); border-radius:12px; padding:12px; margin-bottom:10px; }
+  .shop-icon { width:46px; height:46px; flex:0 0 auto; display:flex; align-items:center; justify-content:center;
+    background:rgba(245,158,11,.16); border-radius:10px; color:#ffd94d; }
+  .shop-icon svg { width:34px; height:34px; }
+  .shop-info { flex:1; text-align:left; }
+  .shop-info b { font-size:16px; }
+  .shop-info p { font-size:13px; color:#c7cbe0; margin-top:2px; }
+  .shop-buy { pointer-events:auto; background:linear-gradient(180deg,#22c55e,#16a34a); color:#fff; border:0;
+    border-bottom:3px solid #14532d; border-radius:10px; font-weight:900; font-size:15px;
+    padding:10px 16px; cursor:pointer; font-family:inherit; white-space:nowrap; }
+  .shop-buy:disabled { background:#374151; border-bottom-color:#1f2937; color:#9ca3af; cursor:default; }
+  #shop-close { pointer-events:auto; position:absolute; top:-8px; right:-8px; z-index:1;
+    width:26px; height:26px; background:#fc7464; color:#fff;
+    border:0; border-radius:6px; font-weight:900; font-size:16px; line-height:1;
+    padding:0; cursor:pointer; font-family:inherit; }
+  /* ?debug=1 perf overlay (created in js/world.js with inline top/left):
+     sit below the top-left HUD money panel instead of covering it. */
+  #debug-perf { top:172px !important; left:12px !important; }
+
+  /* ---------- Mobile controls (touch devices only — see game.js) ---------- */
+  #touch-ui { position:fixed; inset:0; z-index:15; pointer-events:none; display:none; }
+  #touch-ui.on { display:block; }
+  #stick-zone { position:absolute; left:calc(18px + var(--safe-left)); bottom:calc(90px + var(--safe-bottom)); width:120px; height:120px; border-radius:50%;
+    background:rgba(255,255,255,.10); border:2px solid rgba(255,255,255,.25); pointer-events:auto; }
+  #stick-knob { position:absolute; left:38px; top:38px; width:44px; height:44px; border-radius:50%;
+    background:rgba(255,255,255,.55); }
+  .touch-btn { position:absolute; pointer-events:auto; border-radius:50%; border:2px solid rgba(255,255,255,.35);
+    background:rgba(10,16,28,.55); color:#fff; font-weight:900; display:flex; align-items:center; justify-content:center; }
+  #btn-dig { right:calc(22px + var(--safe-right)); bottom:calc(96px + var(--safe-bottom)); width:84px; height:84px; font-size:16px; background:rgba(245,158,11,.75); }
+  #btn-act { right:calc(120px + var(--safe-right)); bottom:calc(66px + var(--safe-bottom)); width:62px; height:62px; font-size:13px; display:none; background:rgba(34,197,94,.8); }
+  #btn-shop { right:calc(22px + var(--safe-right)); bottom:calc(196px + var(--safe-bottom)); width:56px; height:56px; font-size:12px; display:none; }
+  #btn-jump { right:calc(120px + var(--safe-right)); bottom:calc(150px + var(--safe-bottom)); width:62px; height:62px; font-size:12px; }
+
+  /* SKILLS button (skills.js, inline left:12px/bottom:12px) carries an
+     inline style, so its safe-area offset needs !important. Values match
+     the inline ones, so nothing moves when the insets are 0. Sound
+     controls live in Settings only (B4) — no HUD volume/SOUND widgets. */
+  #skills-btn { left:calc(12px + var(--safe-left)) !important; bottom:calc(12px + var(--safe-bottom)) !important; }
+
+  /* Full-screen panels built in JS (skills.js / world.js contracts):
+     safe-area padding only, so their cards stay clear of a notch. */
+  #skill-tree, #ds-contracts-panel { padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+
+  /* ---------- Small screens: HUD slabs must not overlap (4.10) ---------- */
+  @media (max-width:640px) {
+    .panel { padding:9px 11px; border-radius:14px; }
+    #hud-tl { top:calc(8px + var(--safe-top)); left:calc(8px + var(--safe-left)); min-width:0; width:calc(50vw - 14px); }
+    #money { font-size:21px; }
+    #money .coin { width:20px; height:20px; line-height:20px; font-size:12px; margin-right:5px; }
+    #level-row { gap:7px; margin-top:7px; }
+    #level-badge { width:24px; height:24px; font-size:13px; }
+    #tool-line { font-size:11px; margin-top:5px; }
+    #next-goal { font-size:11px; margin-top:3px; }
+    #hud-tr { top:calc(8px + var(--safe-top)); right:calc(8px + var(--safe-right)); min-width:0; width:calc(50vw - 14px); }
+    #area-name { font-size:13px; letter-spacing:1px; }
+    #area-stats { font-size:11px; }
+    #toast-stack { top:calc(158px + var(--safe-top)); }
+    .toast { font-size:13px; padding:7px 14px; white-space:normal; text-align:center; max-width:92vw; }
+    #hud-bc { bottom:calc(12px + var(--safe-bottom)); width:min(430px,86vw); }
+    #bag-kg { font-size:15px; }
+    #bag-value { font-size:14px; }
+    #prompt { bottom:calc(168px + var(--safe-bottom)); max-width:92vw; white-space:normal; text-align:center; font-size:14px; }
+    /* SKILLS button (skills.js, inline left:12px/bottom:12px) sat on the
+       bag slab at 390px wide. Lift it into the row above the bag slab
+       (bag top edge is ~69px from the bottom), and the prompt above it
+       at 124px so nothing overlaps. !important because it carries an
+       inline style. */
+    #skills-btn { left:calc(8px + var(--safe-left)) !important; bottom:calc(78px + var(--safe-bottom)) !important; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="hud-tl" class="panel">
+    <div id="money"><span class="coin">$</span><span id="money-val">0.00</span></div>
+    <div id="level-row">
+      <div id="level-badge">1</div>
+      <div id="xp-wrap">
+        <div id="xp-label">LEVEL</div>
+        <div id="xp-bar"><div id="xp-fill"></div></div>
+        <div id="xp-text">0 / 100 XP</div>
+      </div>
+    </div>
+    <div id="tool-line">Soup Spoon &middot; 0.5 kg/s</div>
+    <div id="next-goal">Next: Small Bag — $2</div>
+  </div>
+  <div id="hud-tr" class="panel">
+    <div id="area-name">SAND YARD</div>
+    <div id="area-bar"><div id="area-fill"></div></div>
+    <div id="area-stats">Finds <b id="area-finds">0/0</b> &middot; World <b id="area-world">0%</b> &middot; <b id="area-price">$1.00/kg</b></div>
+  </div>
+  <div id="hud-bc" class="panel">
+    <div id="bag-row">
+      <span id="bag-name">SPOONFUL</span>
+      <span id="bag-kg">0.0 / 0.5 kg</span>
+      <span id="bag-value">$0.00</span>
+    </div>
+    <div id="bag-bar"><div id="bag-fill"></div></div>
+  </div>
+  <div id="crosshair"></div>
+  <div id="prompt"></div>
+  <div id="toast-stack">
+    <div id="toasts"></div>
+    <div id="storm-chevron" aria-hidden="true"><svg width="30" height="16" viewBox="0 0 30 16"><polyline points="3,13 15,3 27,13" fill="none" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  </div>
+  <div id="floaters"></div>
+</div>
+
+<!-- Touch controls -->
+<div id="touch-ui">
+  <div id="stick-zone"><div id="stick-knob"></div></div>
+  <div id="btn-dig" class="touch-btn">DIG</div>
+  <div id="btn-act" class="touch-btn">SELL</div>
+  <div id="btn-shop" class="touch-btn">SHOP</div>
+  <div id="btn-jump" class="touch-btn">JUMP</div>
+</div>
+
+<!-- Start screen -->
+<div id="start-screen" class="screen">
+  <div class="game-title">DESERT<br><span>SPOON</span></div>
+  <div class="tagline">Dig. Sell. Upgrade. Clear the desert.</div>
+  <div class="howto" id="start-howto">
+    <div><span class="k">DIG</span> Hold <b>mouse</b> on a sand pile to dig &nbsp;&middot;&nbsp; <b>WASD</b> move, <b>Shift</b> sprint, <b>Space</b> jump, <b>P</b> pause</div>
+    <div><span class="k">SELL</span> Walk to the yellow <b>Hopper</b> and press <b>E</b> to sell sand by the kilo</div>
+    <div><span class="k">SHOP</span> At the blue <b>Supply Terminal</b> press <b>E</b> to buy better tools &amp; bags</div>
+    <div><span class="k">LOOK</span> Click to capture the mouse, or <b>click and drag</b> to look around</div>
+  </div>
+  <button id="play-btn" class="big-btn">PLAY</button>
+  <button id="continue-btn" class="big-btn secondary" style="display:none">CONTINUE &mdash; <span id="continue-info"></span></button>
+  <div id="loading-note"></div>
+  <div class="small-note" id="start-note">Best with mouse &amp; keyboard &middot; Progress saves automatically &middot; v0.6 &mdash; Phase 2</div>
+</div>
+
+<!-- Pause screen -->
+<div id="pause-screen" class="screen hidden">
+  <div class="game-title" style="font-size:44px">PAUSED</div>
+  <div class="tagline">The desert waits for you.</div>
+  <button id="resume-btn" class="big-btn">RESUME</button>
+  <button id="restart-btn" class="big-btn secondary">RESTART FROM SAVE</button>
+  <button id="reset-save-btn" class="big-btn secondary">RESET SAVE</button>
+  <div class="small-note">Press <b>P</b> or RESUME to continue &middot; progress saves automatically every few seconds.</div>
+</div>
+
+<!-- Shop -->
+<div id="shop">
+  <div id="shop-card">
+    <div id="shop-head">
+      <h2>SUPPLY TERMINAL</h2>
+      <div id="shop-money">Your money: $0.00</div>
+      <button id="shop-close" aria-label="Close shop" title="Close [E / Esc]">&times;</button>
+    </div>
+    <div id="shop-items"></div>
+  </div>
+</div>
+
+<!-- Stage complete screen -->
+<div id="stage-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(36px,7vw,64px)">STAGE<br><span>COMPLETE!</span></div>
+  <div class="tagline" id="stage-tagline">You cleared 95% of the Sand Yard.</div>
+  <div class="howto">
+    <div>Time on site: <b id="stage-time">0:00</b></div>
+    <div>Sand removed: <b id="stage-sand">0 kg</b></div>
+    <div>Reward: <b id="stage-reward">$200 + 200 XP</b></div>
+    <div id="stage-next-hint">The gate to the north is open — follow the <b>golden arrow</b>.</div>
+  </div>
+  <button id="stage-continue-btn" class="big-btn">CONTINUE</button>
+</div>
+
+<!-- Stage intro / all-stages-cleared screen (text set from stage data) -->
+<div id="stage2-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(36px,7vw,64px)"><span id="stage2-title-a">STAGE 2</span><br><span id="stage2-title-b">DARK WADI</span></div>
+  <div class="tagline" id="stage2-tagline">New sand, new price.</div>
+  <div class="howto">
+    <div id="stage2-line1">Treasures are buried in these mounds — dig deep to find them.</div>
+    <div id="stage2-line2">Your money, tools, bags and skills came with you.</div>
+  </div>
+  <button id="stage2-continue-btn" class="big-btn">START DIGGING</button>
+</div>
+
+<!-- Generic confirm dialog -->
+<div id="confirm-screen" class="screen hidden">
+  <div class="game-title" style="font-size:clamp(30px,6vw,52px)" id="confirm-title">Are you sure?</div>
+  <div class="tagline" id="confirm-text"></div>
+  <button id="confirm-yes-btn" class="big-btn">YES, DO IT</button>
+  <button id="confirm-no-btn" class="big-btn secondary">CANCEL</button>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/howler.min.js"></script>
+<script src="js/cg.js"></script>
+<script src="js/core.js"></script>
+<script src="js/sand.js"></script>
+<script src="js/world.js"></script>
+<script src="js/shop.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/save.js"></script>
+<script src="js/skills.js"></script>
+<script src="js/settings.js"></script>
+</body>
+</html>
