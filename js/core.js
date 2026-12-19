@@ -822,7 +822,7 @@ function initTouch() {
     '<div><span class="k">LOOK</span> <b>Drag</b> on the screen to look around</div>' +
     '<div><span class="k">JUMP</span> Tap <b>JUMP</b> to hop</div>';
   if (note) note.innerHTML =
-    'Touch controls ready &middot; Progress saves automatically &middot; v0.6 &mdash; Phase 2';
+    'Touch controls ready &middot; Progress saves automatically &middot; v1.0 &middot; 4 stages';
   const zone = $('stick-zone'), knob = $('stick-knob');
   zone.addEventListener('touchstart', e => {
     e.preventDefault();
