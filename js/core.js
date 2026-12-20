@@ -652,24 +652,26 @@ let pointerLocked = false, hadLock = false;
 let lockFailed = false, lockHintShown = false;
 let dragging = false, dragLastX = 0, dragLastY = 0;
 let digHeld = false;
-/* Touch detection: the CgSdk condition is added in front of the two
-   original conditions, never instead of them. CgSdk.systemInfo.device
-   .type 'mobile'/'tablet' means touch; anything else (no CgSdk on
-   GitHub Pages, 'desktop', unrecognised, or a throw) falls through to
-   the original check unchanged -- pointer: coarse, or ontouchstart
-   with maxTouchPoints > 0 -- so a tablet reporting pointer: coarse
-   stays touch and Pages behaviour does not change at all. systemInfo
-   may be a plain object or a function returning one. */
+/* Touch detection. The SDK's system info decides whenever it answers:
+   technical requirements say not to pick mobile controls from touch
+   sniffing, because many laptops have touchscreens. device.type
+   'mobile'/'tablet' is touch and 'desktop' is NOT touch, even when the
+   pointer is coarse or maxTouchPoints > 0 -- 'desktop' is authoritative.
+   Anything else (no CgSdk on GitHub Pages, no system info, an unknown
+   type, or a throw) falls through to the original check unchanged --
+   pointer: coarse, or ontouchstart with maxTouchPoints > 0 -- so the
+   Pages build behaves exactly as it did. systemInfo may be a plain
+   object or a function returning one. */
 function detectTouch() {
-  let sdkTouch = false;
   try {
     const sdk = window.CgSdk;
     let info = sdk && sdk.systemInfo;
     if (typeof info === 'function') info = info.call(sdk);
     const type = info && info.device && info.device.type;
-    sdkTouch = (type === 'mobile' || type === 'tablet');
+    if (type === 'mobile' || type === 'tablet') return true;
+    if (type === 'desktop') return false;
   } catch (e) { /* fall through to the legacy check */ }
-  return sdkTouch || !!((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+  return !!((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
     (('ontouchstart' in window) && navigator.maxTouchPoints > 0));
 }
 let isTouch = detectTouch();
@@ -1840,9 +1842,15 @@ function startGame() {
   updateMuteBtn();
   clock.getDelta();
   toast('Dig a sand pile — hold mouse to dig');
+  // CrazyGames: the player is in a playable state (sdk/game). No-op with
+  // no SDK.
+  if (window.CgSdk) CgSdk.gameplayStart();
 }
-function showPause() {
+function showPause(fromVisibility) {
   if (!started || overlayOpen() || pauseScreenUp) return;
+  // gameplayStop on a real pause, but not when the tab was hidden: the
+  // platform handles focus loss itself (sdk/game).
+  if (!fromVisibility && window.CgSdk) CgSdk.gameplayStop();
   paused = true;
   document.body.classList.add('paused');
   if (window.__disarmReset) window.__disarmReset();
@@ -1867,11 +1875,13 @@ function resumeGame() {
   AudioSys.startWind();
   lockPointer();
   clock.getDelta();
+  if (window.CgSdk) CgSdk.gameplayStart(); // back in play
 }
 /* Quit to the living main menu: progress is saved first, the yard
    keeps its state, CONTINUE appears if there is progress to resume. */
 function quitToMenu() {
   saveGame();
+  if (window.CgSdk) CgSdk.gameplayStop(); // back to a menu
   started = false; paused = false; pauseScreenUp = false; digHeld = false;
   document.body.classList.remove('in-game', 'paused');
   $('pause-screen').classList.add('hidden');

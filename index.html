@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/crazygames.css">
 <title>Desert Spoon — Dig. Sell. Upgrade.</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -430,6 +431,19 @@
 </style>
 </head>
 <body>
+
+<!-- CrazyGames loading screen (css/crazygames.css). Shown from the first
+     paint until boot() has loaded the save, then hidden for the session.
+     With no SDK it still runs: the status line just never mentions
+     CrazyGames. -->
+<div id="cg-loading" role="status" aria-live="polite">
+  <div class="cg-loading-inner">
+    <div class="cg-loading-title"><span class="l1">Desert</span><span class="l2">Spoon</span></div>
+    <div class="cg-loading-bar"><div id="cg-loading-fill"></div></div>
+    <div id="cg-loading-status">Loading the desert&hellip;</div>
+  </div>
+</div>
+
 <canvas id="game-canvas"></canvas>
 
 <!-- HUD -->
@@ -583,6 +597,8 @@
 <script src="vendor/three.min.js"></script>
 <script src="vendor/howler.min.js"></script>
 <script src="js/cg.js"></script>
+<script src="js/cgsdk.js"></script>
+<script src="js/ads.js"></script>
 <script src="js/core.js"></script>
 <script src="js/sand.js"></script>
 <script src="js/world.js"></script>

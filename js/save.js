@@ -3,15 +3,32 @@
 
 /* ---------------- Save adapter (swappable backend) ---------------- */
 const SaveStore = {
-  backend: 'local', // later: 'crazygames-sdk'
+  // 'local' is what ships. The CrazyGames Data module backend (CgSave in
+  // js/cgsdk.js) is behind one flag that is OFF: while it is off every
+  // CgSave call answers undefined and every read and write below is
+  // localStorage, exactly as on main. Turning CgSave.ENABLED on switches
+  // the whole save to the Data module after a one-time import; see the
+  // note above CgSave for what that does to an existing player's save.
+  backend: 'local',
   prefix: 'desertspoon.',
   async get(key) {
+    if (typeof CgSave !== 'undefined' && CgSave.ENABLED) {
+      const cloud = CgSave.get(key);
+      if (cloud !== undefined) return cloud;
+    }
     try { return localStorage.getItem(this.prefix + key); } catch (e) { return null; }
   },
   async set(key, value) {
+    if (typeof CgSave !== 'undefined' && CgSave.ENABLED) {
+      const ok = CgSave.set(key, value);
+      if (ok !== undefined) return ok;
+    }
     try { localStorage.setItem(this.prefix + key, value); return true; } catch (e) { return false; }
   },
   async remove(key) {
+    if (typeof CgSave !== 'undefined' && CgSave.ENABLED) {
+      if (CgSave.remove(key) !== undefined) return;
+    }
     try { localStorage.removeItem(this.prefix + key); } catch (e) {}
   }
 };

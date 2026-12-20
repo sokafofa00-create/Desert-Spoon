@@ -1,0 +1,60 @@
+/* Desert Spoon — CrazyGames layer: the loading screen and the ad block
+   overlay. Kept in its own file so the start screen's styles in
+   index.html stay untouched. Nothing here runs on a normal load beyond
+   the loading screen's own lifetime: it hides itself once boot() has
+   loaded the save and then never shows again in that session. */
+
+#cg-loading {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 28%, #33230c 0%, #1a1206 58%, #100b03 100%);
+  color: #fff; text-align: center;
+  transition: opacity .4s ease;
+}
+#cg-loading.done { opacity: 0; pointer-events: none; }
+#cg-loading[hidden] { display: none; }
+
+.cg-loading-inner { width: min(430px, 84vw); }
+
+.cg-loading-title { font-size: clamp(30px, 7.4vw, 56px); font-weight: 900; line-height: .9;
+  letter-spacing: 1px; text-transform: uppercase; }
+.cg-loading-title .l1 { display: block; font-size: .5em; letter-spacing: 6px;
+  background: linear-gradient(180deg, #fff7cc, #ffd94d 55%, #f59e0b);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-text-stroke: 2px rgba(60, 32, 0, .9);
+  filter: drop-shadow(0 4px 0 #92400e) drop-shadow(0 10px 22px rgba(0, 0, 0, .55)); }
+.cg-loading-title .l2 { display: block;
+  background: linear-gradient(180deg, #fff3b0, #ffc21f 48%, #f97316 92%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-text-stroke: 3px rgba(60, 32, 0, .92);
+  filter: drop-shadow(0 6px 0 #7c2d12) drop-shadow(0 14px 28px rgba(0, 0, 0, .6)); }
+
+.cg-loading-bar { margin-top: 26px; height: 10px; border-radius: 999px;
+  background: rgba(255, 255, 255, .14); overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .55); }
+#cg-loading-fill { height: 100%; width: 6%; border-radius: inherit;
+  background: linear-gradient(90deg, #fbbf24, #f59e0b);
+  box-shadow: 0 0 12px rgba(245, 158, 11, .55);
+  transition: width .25s ease; }
+
+#cg-loading-status { margin-top: 12px; min-height: 18px; font-size: 13px;
+  font-weight: 700; letter-spacing: .4px; color: #fde68a; }
+
+/* Short iframe heights (800x450, 907x510) must not clip the bar. */
+@media (max-height: 520px) {
+  .cg-loading-title { font-size: clamp(24px, 9vh, 40px); }
+  .cg-loading-bar { margin-top: 16px; height: 8px; }
+  #cg-loading-status { margin-top: 8px; font-size: 12px; }
+}
+
+/* Ad request overlay: blocks every click from the moment an ad is
+   requested until adFinished/adError, as requirements/ads asks. */
+#cg-ad-block { position: fixed; inset: 0; z-index: 90; display: none;
+  align-items: center; justify-content: center;
+  background: rgba(8, 6, 2, .72); }
+#cg-ad-block.on { display: flex; }
+.cg-ad-block-inner { color: #fff; font-weight: 800; letter-spacing: .6px; font-size: 14px; }
+.cg-ad-spinner { width: 34px; height: 34px; margin: 0 auto 12px; border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, .22); border-top-color: #fbbf24;
+  animation: cg-spin .9s linear infinite; }
+@keyframes cg-spin { to { transform: rotate(360deg); } }

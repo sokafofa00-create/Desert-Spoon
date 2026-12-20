@@ -838,7 +838,7 @@ $('confirm-no-btn').addEventListener('click', () => {
   confirmCallback = null;
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && started && !paused) showPause();
+  if (document.hidden && started && !paused) showPause(true); // no gameplayStop: the platform handles focus loss
 });
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -848,4 +848,6 @@ window.addEventListener('resize', () => {
 });
 setInterval(() => { if (started && !paused) saveGame(); }, 5000);
 
-boot();
+// js/cgsdk.js owns the loading screen and the SDK wait; it calls boot()
+// exactly once. Without it (a stale cache) the game still boots.
+if (window.CgBoot) CgBoot.start(); else boot();
