@@ -3157,6 +3157,7 @@ const STAGE_TREASURES = {
     { id: 'salt-works-wrench',   x:   0, z:  -4, revealDepth: 0.20, value: 160, xp: 100, label: 'Works wrench' },
     { id: 'salt-pan-locket',     x:  -6, z:   1, revealDepth: 0.20, value: 150, xp: 95,  label: 'Pan locket' },
     { id: 'salt-brine-brooch',   x:  12, z:  -6, revealDepth: 0.20, value: 150, xp: 95,  label: 'Brine brooch' },
+    { id: 'salt-giant-pearl',    x:   0, z: -26, revealDepth: 0.12, value: 1500, xp: 800, label: 'Giant Salt Pearl', signature: true },
     { id: 'salt-edge-coin',      x:  22, z:  -4, revealDepth: 0.20, value: 160, xp: 100, label: 'Brine-edge coin' }
   ],
   // GLASS FLATS: 12 finds, $220-$450, total $3,600 (spec 1.5).
@@ -3172,7 +3173,8 @@ const STAGE_TREASURES = {
     { id: 'glass-sheet-bead',    x:  -2, z:  -6, revealDepth: 0.18, value: 240, xp: 150, label: 'Sheet bead jar' },
     { id: 'glass-sheet-coin',    x:   8, z:  -6, revealDepth: 0.18, value: 240, xp: 150, label: 'Sheet-field coin' },
     { id: 'glass-mirror-shard',  x:  14, z:  -8, revealDepth: 0.18, value: 220, xp: 140, label: 'Mirror shard' },
-    { id: 'glass-pan-amber',     x:  24, z:  -4, revealDepth: 0.18, value: 240, xp: 150, label: 'Mirror-pan amber' }
+    { id: 'glass-pan-amber',     x:  24, z:  -4, revealDepth: 0.18, value: 240, xp: 150, label: 'Mirror-pan amber' },
+    { id: 'glass-heart',         x:   0, z: -27, revealDepth: 0.12, value: 2500, xp: 1200, label: 'Heart of Glass', signature: true }
   ]
 };
 function zonesForStage(stage) {
@@ -4003,7 +4005,16 @@ function buildTreasureModel(t) {
     mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz);
     mesh.castShadow = true; g.add(mesh); return mesh;
   };
-  if (l.includes('coin')) {
+  if (l.includes('spoon')) {
+    add(new THREE.SphereGeometry(0.16, 22, 14), m.gold, 0, 0.3, 0).scale.set(0.8, 1.25, 0.35);
+    add(new THREE.CylinderGeometry(0.028, 0.04, 0.42, 12), m.gold, 0, 0.02, 0);
+    add(new THREE.OctahedronGeometry(0.05, 0), m.gem, 0, -0.2, 0);
+  } else if (l.includes('heart')) {
+    add(new THREE.SphereGeometry(0.13, 20, 14), m.gem, -0.1, 0.34, 0);
+    add(new THREE.SphereGeometry(0.13, 20, 14), m.gem, 0.1, 0.34, 0);
+    add(new THREE.ConeGeometry(0.19, 0.34, 20), m.gem, 0, 0.14, 0, Math.PI, 0, 0).scale.set(1, 1, 0.6);
+    add(new THREE.TorusGeometry(0.2, 0.025, 10, 28), m.gold, 0, 0.26, 0, Math.PI / 2.4);
+  } else if (l.includes('coin')) {
     for (let i = 0; i < 9; i++) {
       const a = i * 2.4, r = i < 6 ? 0.16 : 0.05;
       add(new THREE.CylinderGeometry(0.09, 0.09, 0.025, 18), m.gold,
@@ -4174,6 +4185,7 @@ window.TreasureModels = {
     if (!treasureModelGroup.parent) scene.add(treasureModelGroup);
     const model = buildTreasureModel(t);
     const y = typeof field !== 'undefined' ? field.height(t.x, t.z) : 0;
+    if (t.signature) model.scale.setScalar(1.6);
     model.position.set(t.x, y + 0.05, t.z);
     model.userData.baseY = y + 0.05;
     treasureModelGroup.add(model);
