@@ -230,6 +230,9 @@ function loadMusicEnabled() {
 const WIND_VOLUME = 0.22;
 const AudioSys = {
   ready: false, useHowler: false, howls: {}, lastVariant: {}, windStarted: false,
+  // CrazyGames game.settings.muteAudio. Transient: never written to
+  // `state`, so it can never be saved and follow the player elsewhere.
+  platformMuted: false,
   masterVolume: loadMasterVolume(), musicVolume: loadMusicVolume(),
   musicEnabled: loadMusicEnabled(),
   // B4: music never starts before a real user gesture. startWind()
@@ -497,7 +500,7 @@ const AudioSys = {
   applyVolume() {
     if (this.useHowler) {
       try {
-        window.Howler.volume(state.muted ? 0 : 1);
+        window.Howler.volume((state.muted || this.platformMuted) ? 0 : 1);
         const gain = this._sfxGain();
         for (const k of Object.keys(this.howls)) {
           if (k === 'wind' || !this.howls[k]) continue;
@@ -1067,6 +1070,7 @@ function equip(id, kind) {
   saveGame(); // equipBag may auto-sell excess sand: persist cash/XP now
 }
 function openShop() {
+  if (window.CgSdk) CgSdk.gameplayStop(); // the shop is a break in play
   shopOpen = true;
   shopScrollTop = 0; // a fresh open starts at the top
   renderShop();
@@ -1076,6 +1080,7 @@ function openShop() {
 function closeShop() {
   shopOpen = false;
   $('shop').classList.remove('on');
+  if (started && !paused && window.CgSdk) CgSdk.gameplayStart();
   if (started && !paused && !isTouch) lockPointer();
 }
 $('shop-close').addEventListener('click', closeShop);
