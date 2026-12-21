@@ -918,6 +918,13 @@ function initTouch() {
   $('btn-jump').addEventListener('touchstart', e => { e.preventDefault(); keys[' '] = true; }, { passive: false });
   $('btn-jump').addEventListener('touchend', e => { e.preventDefault(); keys[' '] = false; }, { passive: false });
   $('btn-jump').addEventListener('touchcancel', () => { keys[' '] = false; });
+  // Touch sprint: tap RUN to toggle, same keys['shift'] the Shift key sets,
+  // so stamina drain/recovery behave exactly like keyboard sprint.
+  $('btn-run').addEventListener('touchstart', e => {
+    e.preventDefault();
+    keys['shift'] = !keys['shift'];
+    $('btn-run').classList.toggle('on', !!keys['shift']);
+  }, { passive: false });
 }
 function moveStick(t, zone, knob) {
   const r = zone.getBoundingClientRect();
