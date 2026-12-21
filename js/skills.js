@@ -648,12 +648,22 @@ function fitSkillStage() {
   const stageEl = skillPanel && skillPanel.querySelector('.sk-stage');
   const plot = document.getElementById('skill-stage');
   if (!stageEl || !plot) return;
-  const base = Math.min(stageEl.clientWidth / SKILL_STAGE_W,
-    stageEl.clientHeight / SKILL_STAGE_H);
+  const sw = stageEl.clientWidth, sh = stageEl.clientHeight;
+  const base = Math.min(sw / SKILL_STAGE_W, sh / SKILL_STAGE_H);
   const scale = base * skillZoom;
+  const top = Math.max(0, (sh - SKILL_STAGE_H * base) / 2);
+  /* Pan is clamped to the plot's own edges, at every zoom: a plot that fits
+     cannot move at all, and a zoomed plot stops as soon as its edge reaches
+     the edge of the stage. The tree can never be dragged out of view. */
+  const pw = SKILL_STAGE_W * scale, ph = SKILL_STAGE_H * scale;
+  const maxPanX = Math.max(0, (pw - sw) / 2);
+  skillPanX = Math.max(-maxPanX, Math.min(maxPanX, skillPanX));
+  const minPanY = ph > sh ? sh - top - ph : 0;
+  const maxPanY = ph > sh ? -top : 0;
+  skillPanY = Math.max(minPanY, Math.min(maxPanY, skillPanY));
   plot.style.transform = 'translate(calc(-50% + ' + skillPanX + 'px), ' +
     skillPanY + 'px) scale(' + scale + ')';
-  plot.style.top = Math.max(0, (stageEl.clientHeight - SKILL_STAGE_H * base) / 2) + 'px';
+  plot.style.top = top + 'px';
 }
 function initSkillPan() {
   const vp = document.getElementById('skill-viewport');
@@ -698,6 +708,9 @@ function initSkillPan() {
   vp.addEventListener('pointercancel', end);
   // A drag must not buy the skill it started on.
   vp.addEventListener('click', e => {
+    // The zoom cluster sits inside the viewport, so a drag must not swallow
+    // the first tap on +, - or reset the way it swallows a skill tap.
+    if (e.target.closest && e.target.closest('.sk-zoom')) { moved = 0; return; }
     if (moved > 4) { e.stopPropagation(); e.preventDefault(); moved = 0; }
   }, true);
   vp.addEventListener('wheel', e => {
@@ -804,6 +817,7 @@ function openSkillTree() {
   if (!$('pause-screen').classList.contains('hidden')) return;
   buildSkillUI();
   skillsOpen = true;
+  skillZoom = 1; skillPanX = 0; skillPanY = 0;   // never reopen displaced
   paused = true;
   skillPanel.style.display = 'flex';
   if (document.pointerLockElement) document.exitPointerLock();
@@ -813,6 +827,7 @@ function openSkillTree() {
 function closeSkillTree() {
   if (!skillsOpen) return;
   skillsOpen = false;
+  skillZoom = 1; skillPanX = 0; skillPanY = 0;   // and never leave it displaced
   hideSkillTip();
   if (skillPanel) skillPanel.style.display = 'none';
   paused = false;
