@@ -474,7 +474,7 @@ const STAGES = [
       ],
       moundHMin: 3.0, moundHRange: 1.3, sigma: 2.6, cover: 0.18
     },
-    palette: { tintA: '#d19255', tintB: '#9a6230', sky: '#7ea8cc', skyTop: '#2e6296', skyHorizon: '#bdd4e3', skyHaze: '#d8cbb8', dune: '#c7874b' },
+    palette: { tintA: '#8a5226', tintB: '#54300f', sky: '#6d97bd', skyTop: '#24507e', skyHorizon: '#a9c2d4', skyHaze: '#c4b096', dune: '#6e421e' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 85, bonusMoney: 350, bonusXp: 300 },
     signature: { id: 'wadi-kings-seal', label: "King's Seal", goal: "Recover the King's Seal from the deepest part of the wadi." },
