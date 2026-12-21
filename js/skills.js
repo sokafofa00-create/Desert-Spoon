@@ -795,12 +795,10 @@ $('play-btn').addEventListener('click', () => {
   if (rawSaveExists && saveHasProgress()) {
     showConfirm('Start a new game?',
       'Your saved progress will be erased and the desert will be restored.',
-      async () => { await wipeSaveAndReset(); if (!window.PORTAL_BUILD && window.MenuIntro) MenuIntro.playIntro(startGame, false); else startGame(); });
-  } else if (!window.PORTAL_BUILD && window.MenuIntro) {
-    // PLAY always begins a fresh run, so the story intro always plays.
-    // Portal build: PLAY starts at once; intro stays on WATCH INTRO.
-    MenuIntro.playIntro(startGame, false);
+      async () => { await wipeSaveAndReset(); startGame(); });
   } else {
+    // PLAY starts the game at once everywhere; the story intro lives
+    // on the WATCH INTRO button for anyone who wants it.
     startGame();
   }
 });

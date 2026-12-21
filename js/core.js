@@ -1,12 +1,6 @@
 /* Desert Spoon — core: state, stages data, player, interaction, stage flow, game loop, boot definition. Step zero split of js/game.js (no behavior change). Loaded first; boot() is invoked at the end of js/skills.js after every file has loaded. */
 'use strict';
 
-/* One build, one flag: portal packaging (CrazyGames) sets PORTAL_BUILD
-   (or serves with ?portal=1 / from a crazygames host) and PLAY then
-   starts the game at once, with the story intro left on WATCH INTRO.
-   Everywhere else PLAY keeps the owner's rule: intro first. */
-window.PORTAL_BUILD = new URLSearchParams(window.location.search).get('portal') === '1' ||
-  /(^|\.)crazygames\./.test(window.location.hostname);
 
 /* ---------------- Phase 4 storm clock (Dave, docs/PHASE4-STORMS.md s.8) ----
    The spine only: timing, phase state, fog/sky/sun/hemisphere lerps, wind
