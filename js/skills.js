@@ -221,7 +221,12 @@ function buySkill(id) {
 }
 function respecSkills() {
   if (!skillPointsSpent()) { sfx.denied(); toast('No skills to reset'); return false; }
-  learnedSkills = new Set(['treasure-sense']);
+  learnedSkills = new Set(Object.keys(SKILLS)); // EXPERIMENTS
+  state.money = Math.max(state.money, 999999);
+  state.level = Math.max(state.level, 60);
+  state.ownedTools = Object.keys(TOOLS);
+  state.ownedBags = Object.keys(BAGS);
+  state.stagesCleared = STAGES.map(st => st.id);
   sandstormUntil = 0; sandstormCooldownUntil = 0;
   skillStamina = skillEffects().staminaMax;
   clearExplorationMarkers();
@@ -256,9 +261,8 @@ function sanitizeLearnedSkills(raw) {
 async function loadSkills() {
   try {
     const raw = await SaveStore.get('skills.v2');
-    learnedSkills = raw ? sanitizeLearnedSkills(JSON.parse(raw).learned)
-      : new Set(['treasure-sense']);
-  } catch (e) { learnedSkills = new Set(['treasure-sense']); }
+    learnedSkills = new Set(Object.keys(SKILLS)); // EXPERIMENTS: all skills open
+  } catch (e) { learnedSkills = new Set(Object.keys(SKILLS)); }
   skillStamina = skillEffects().staminaMax;
   applySkillEffects();
   updateSkillButton();
@@ -266,7 +270,12 @@ async function loadSkills() {
 const baseWipeSaveAndReset = wipeSaveAndReset;
 wipeSaveAndReset = async function () {
   await baseWipeSaveAndReset();
-  learnedSkills = new Set(['treasure-sense']);
+  learnedSkills = new Set(Object.keys(SKILLS)); // EXPERIMENTS
+  state.money = Math.max(state.money, 999999);
+  state.level = Math.max(state.level, 60);
+  state.ownedTools = Object.keys(TOOLS);
+  state.ownedBags = Object.keys(BAGS);
+  state.stagesCleared = STAGES.map(st => st.id);
   sandstormUntil = 0; sandstormCooldownUntil = 0;
   skillStamina = skillEffects().staminaMax;
   clearExplorationMarkers();

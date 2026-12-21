@@ -599,15 +599,12 @@ function nextStageOf(stage) {
   const i = STAGES.indexOf(stage);
   return i >= 0 && i + 1 < STAGES.length ? STAGES[i + 1] : null;
 }
-function stageUnlocked(stage) {
-  if (!stage.unlock) return true;
-  return state.stagesCleared.includes(stage.unlock.requiresStage);
-}
+function stageUnlocked(stage) { return true; } // EXPERIMENTS: every stage open
 /* STAGES-3-4 s.2: the site-fee gate. The fee is never stored (no save
    change): it is a live check on state.stageComplete + stagesCleared +
    the next stage's entryFee constant, so a reload with the fee unpaid
    comes back to a closed gate and a paid fee can never charge twice. */
-function stageEntryFee(stage) { return (stage && stage.entryFee) || 0; }
+function stageEntryFee(stage) { return 0; } // EXPERIMENTS: no entry fees
 function feeGatePending() {
   if (!state.stageComplete || !currentStage) return false;
   const next = nextStageOf(currentStage);
@@ -1953,6 +1950,12 @@ async function boot() {
     rawSaveExists = (await SaveStore.get('save.v2')) !== null || (await SaveStore.get('save.v1')) !== null;
     if (typeof loadContracts === 'function') await loadContracts();
     const hasSave = await loadGame();
+    // EXPERIMENTS branch: everything unlocked for testing stages/tools.
+    state.money = Math.max(state.money, 999999);
+    state.level = Math.max(state.level, 60);
+    state.ownedTools = Object.keys(TOOLS);
+    state.ownedBags = Object.keys(BAGS);
+    state.stagesCleared = STAGES.map(st => st.id);
     if (hasSave) {
       sandView.syncAll();
       buildHandTool();
