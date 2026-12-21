@@ -1,6 +1,7 @@
 /* Desert Spoon — core: state, stages data, player, interaction, stage flow, game loop, boot definition. Step zero split of js/game.js (no behavior change). Loaded first; boot() is invoked at the end of js/skills.js after every file has loaded. */
 'use strict';
 
+
 /* ---------------- Phase 4 storm clock (Dave, docs/PHASE4-STORMS.md s.8) ----
    The spine only: timing, phase state, fog/sky/sun/hemisphere lerps, wind
    audio and the safety net. Geometry (Hero, world.js/sand.js) reads
@@ -442,11 +443,13 @@ const STAGES = [
     palette: { tintA: '#f4c167', tintB: '#c27e3c', sky: '#5287cc', skyTop: '#23539e', skyHorizon: '#6fa2dc', skyHaze: '#c4d3df', dune: '#eb9e48' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 85, bonusMoney: 200, bonusXp: 200 },
+    signature: { id: 'yard-grandfather-spoon', label: "Grandfather's Golden Spoon", goal: 'Find the Golden Spoon your grandfather buried in this yard.' },
     unlock: null, // first stage: always available
     treasures: [
       { id: 'yard-coin-cache', x: -4, z: -14, revealDepth: 0.3, value: 25, xp: 20, label: 'Coin cache' },
       { id: 'yard-brass-lamp', x: 12, z: -10, revealDepth: 0.3, value: 40, xp: 30, label: 'Brass lamp' },
-      { id: 'yard-survey-marker', x: 0, z: -20, revealDepth: 0.3, value: 60, xp: 40, label: 'Survey marker' }
+      { id: 'yard-survey-marker', x: 0, z: -20, revealDepth: 0.3, value: 60, xp: 40, label: 'Survey marker' },
+      { id: 'yard-grandfather-spoon', x: 0, z: -26, revealDepth: 0.12, value: 500, xp: 300, label: "Grandfather's Golden Spoon", signature: true }
     ],
     decorations: {
       palms: [[-14, 16, 1], [14, 16, 1], [-20, 8, 1], [20, 8, 1],
@@ -474,6 +477,7 @@ const STAGES = [
     palette: { tintA: '#d19255', tintB: '#9a6230', sky: '#7ea8cc', skyTop: '#2e6296', skyHorizon: '#bdd4e3', skyHaze: '#d8cbb8', dune: '#c7874b' },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 85, bonusMoney: 350, bonusXp: 300 },
+    signature: { id: 'wadi-kings-seal', label: "King's Seal", goal: "Recover the King's Seal from the deepest part of the wadi." },
     unlock: { requiresStage: 'yard' }, // completing the yard opens the wadi
     treasures: [
       { id: 'wadi-coin-hoard', x: -14, z: -16, revealDepth: 0.3, value: 60, xp: 40, label: 'Coin hoard' },
@@ -483,7 +487,8 @@ const STAGES = [
       { id: 'wadi-amber-chest', x: 0, z: -18, revealDepth: 0.3, value: 120, xp: 80, label: 'Amber chest' },
       { id: 'wadi-silver-dagger', x: -20, z: -6, revealDepth: 0.3, value: 80, xp: 55, label: 'Silver dagger' },
       { id: 'wadi-jade-beads', x: 20, z: -6, revealDepth: 0.3, value: 75, xp: 50, label: 'Jade beads' },
-      { id: 'wadi-royal-seal', x: 0, z: -24, revealDepth: 0.3, value: 150, xp: 100, label: 'Royal seal' }
+      { id: 'wadi-royal-seal', x: 0, z: -24, revealDepth: 0.3, value: 150, xp: 100, label: 'Royal seal' },
+      { id: 'wadi-kings-seal', x: 0, z: -27, revealDepth: 0.12, value: 900, xp: 500, label: "King's Seal", signature: true }
     ],
     decorations: {
       palms: [[-14, 16, 1], [14, 16, 1], [-22, 4, 0.95], [22, 4, 0.95],
@@ -515,6 +520,7 @@ const STAGES = [
                crust: 'salt', crustK: 0.85, sparkle: 0.8 },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 85, bonusMoney: 900, bonusXp: 700 },
+    signature: { id: 'salt-giant-pearl', label: 'Giant Salt Pearl', goal: 'Dig out the Giant Salt Pearl sleeping under the crust.' },
     unlock: { requiresStage: 'wadi' },
     treasures: [],
     decorations: {
@@ -546,6 +552,7 @@ const STAGES = [
                crust: 'glass', crustK: 0.75, sparkle: 1.6 },
     gate: { x: 0, z: -28, half: 4.5 },
     completion: { pct: 85, bonusMoney: 1600, bonusXp: 1200 },
+    signature: { id: 'glass-heart', label: 'Heart of Glass', goal: 'Uncover the Heart of Glass fused into the flats.' },
     unlock: { requiresStage: 'saltpan' },
     treasures: [],
     decorations: {
@@ -1245,8 +1252,9 @@ function collectTreasure(t) {
   addXp(t.xp);
   sfx.treasure(treasureValue >= 90 ? 'rare' : 'common');
   spawnGold(new THREE.Vector3(t.x, field.height(t.x, t.z) + 0.4, t.z), 26);
-  toast('Treasure collected: ' + t.label + '! +$' + formatMoneyWhole(treasureValue) +
-    ' +' + t.xp.toLocaleString('en-US') + ' XP', 3400);
+  toast((t.signature ? 'Stage treasure found: ' : 'Treasure collected: ') + t.label +
+    '! +$' + formatMoneyWhole(treasureValue) +
+    ' +' + t.xp.toLocaleString('en-US') + ' XP', t.signature ? 5200 : 3400);
   saveSoon();
   return true;
 }
@@ -1442,7 +1450,9 @@ function showStageIntro(stage) {
   $('stage2-title-a').textContent = 'STAGE ' + n;
   $('stage2-title-b').textContent = stage.name;
   $('stage2-tagline').textContent = 'New sand, new price: $' + stage.sellPrice.toFixed(2) + ' per kg.';
-  $('stage2-line1').innerHTML = '<b>' + left + ' treasures</b> are buried in these mounds — dig deep to find them.';
+  $('stage2-line1').innerHTML = (stage.signature
+    ? '<b>Stage goal:</b> ' + stage.signature.goal + ' '
+    : '') + '<b>' + left + ' treasures</b> are buried in these mounds — dig deep to find them.';
   $('stage2-line2').innerHTML = 'Your money, tools, bags and skills came with you. Clear <b>' +
     stage.completion.pct + '%</b> ' +
     (nextStageOf(stage) ? 'to open the next gate.' : 'to finish the desert.');
