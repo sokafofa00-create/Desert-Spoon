@@ -469,8 +469,8 @@ function ensureSkillStyles() {
     '#skill-tree{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;',
     'background:rgba(5,10,20,.82);pointer-events:auto;}',
     '.sk-card{background:linear-gradient(180deg,#18263d,#0d1626);border:1px solid rgba(120,150,190,.38);',
-    'border-radius:14px;width:min(1180px,calc(100% - 20px));max-height:calc(100% - 20px);display:flex;',
-    'flex-direction:column;color:#e6ebf5;font-family:system-ui,sans-serif;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.6);}',
+    'border-radius:14px;width:min(1180px,calc(100% - 20px));height:calc(100% - 20px);display:flex;',
+    'flex-direction:column;color:#e6ebf5;font-family:system-ui,sans-serif;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6);}',
     '.sk-top{display:flex;align-items:center;gap:8px;padding:9px 12px;background:rgba(96,128,170,.16);',
     'border-bottom:1px solid rgba(120,150,190,.22);position:sticky;top:0;z-index:8;backdrop-filter:blur(8px);}',
     '.sk-tab{padding:7px 20px;border-radius:8px;font:800 11px system-ui,sans-serif;letter-spacing:.09em;',
@@ -488,16 +488,13 @@ function ensureSkillStyles() {
     '.sk-right{text-align:right;}',
     '.sk-learned{font:900 12px system-ui,sans-serif;letter-spacing:.08em;color:#e6ebf5;}',
     '.sk-hint{font:500 11px/1.55 system-ui,sans-serif;color:#8fa1ba;margin-top:6px;}',
-    '.sk-stage{position:relative;width:100%;height:' + SKILL_STAGE_H + 'px;flex:0 0 auto;overflow:hidden;}',
+    '.sk-stage{position:relative;width:100%;flex:1 1 auto;min-height:0;overflow:hidden;}',
     '.sk-plot{position:absolute;left:50%;top:0;transform:translateX(-50%);width:' + SKILL_STAGE_W +
       'px;height:' + SKILL_STAGE_H + 'px;transform-origin:top center;}',
-    '@media (max-width:1180px){.sk-stage{height:620px}.sk-plot{transform:translateX(-50%) scale(.86)}}',
-    '@media (max-width:980px){.sk-stage{height:510px}.sk-plot{transform:translateX(-50%) scale(.70)}}',
-    '@media (max-width:760px){.sk-stage{height:390px}.sk-plot{transform:translateX(-50%) scale(.535)}',
+    '@media (max-width:760px){',
     '.sk-head{padding:10px 14px 0}.sk-points{font-size:18px}.sk-hint{display:none}',
     '.sk-foot{padding:8px 14px 12px}.sk-top{gap:5px;padding:8px}',
     '.sk-closehint span{display:none}.sk-tab{padding:6px 7px;font-size:9px;letter-spacing:.04em}}',
-    '@media (max-width:480px){.sk-stage{height:300px}.sk-plot{transform:translateX(-50%) scale(.41)}}',
     '.sk-links{position:absolute;left:0;top:0;overflow:visible;}',
     '.sk-links line{stroke:rgba(138,158,188,.38);stroke-width:2;}',
     '.sk-links line.on{stroke:rgba(246,198,76,.88);stroke-width:2.6;}',
@@ -624,6 +621,16 @@ function showSkillTip(id, node) {
   skillTip.style.top = top + 'px';
 }
 function hideSkillTip() { if (skillTip) skillTip.style.display = 'none'; }
+function fitSkillStage() {
+  const stageEl = skillPanel && skillPanel.querySelector('.sk-stage');
+  const plot = document.getElementById('skill-stage');
+  if (!stageEl || !plot) return;
+  const scale = Math.min(stageEl.clientWidth / SKILL_STAGE_W,
+    stageEl.clientHeight / SKILL_STAGE_H);
+  plot.style.transform = 'translateX(-50%) scale(' + scale + ')';
+  plot.style.top = Math.max(0, (stageEl.clientHeight - SKILL_STAGE_H * scale) / 2) + 'px';
+}
+window.addEventListener('resize', () => { if (skillsOpen) fitSkillStage(); });
 function renderSkillTree() {
   updateSkillButton();
   if (!skillPanel || !skillsOpen) return;
@@ -636,6 +643,7 @@ function renderSkillTree() {
   $('skill-learned').textContent = learned + ' / ' + SKILL_IDS.length + ' LEARNED';
   $('skill-hub-pts').textContent = skillPointsAvailable();
 
+  fitSkillStage();
   const stage = $('skill-stage');
   const links = $('skill-links');
   [...stage.querySelectorAll('.sk-node,.sk-branch-label')].forEach(n => n.remove());
