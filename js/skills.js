@@ -488,7 +488,12 @@ function ensureSkillStyles() {
     '.sk-right{text-align:right;}',
     '.sk-learned{font:900 12px system-ui,sans-serif;letter-spacing:.08em;color:#e6ebf5;}',
     '.sk-hint{font:500 11px/1.55 system-ui,sans-serif;color:#8fa1ba;margin-top:6px;}',
-    '.sk-stage{position:relative;width:100%;flex:1 1 auto;min-height:0;overflow:hidden;}',
+    '.sk-stage{position:relative;width:100%;flex:1 1 auto;min-height:0;overflow:hidden;cursor:grab;touch-action:none;}',
+    '.sk-stage.dragging{cursor:grabbing;}',
+    '.sk-zoom{position:absolute;right:12px;bottom:12px;z-index:9;display:none;gap:6px;}',
+    '@media (pointer:coarse),(max-width:900px){.sk-zoom{display:flex}}',
+    '.sk-zoom button{width:40px;height:40px;border-radius:10px;border:1px solid rgba(246,198,76,.6);background:rgba(15,25,42,.92);color:#f6c64c;font:900 20px system-ui,sans-serif;cursor:pointer;}',
+    '.sk-zoom button:active{background:rgba(246,198,76,.3);}',
     '.sk-plot{position:absolute;left:50%;top:0;transform:translateX(-50%);width:' + SKILL_STAGE_W +
       'px;height:' + SKILL_STAGE_H + 'px;transform-origin:top center;}',
     '@media (max-width:760px){',
@@ -579,9 +584,13 @@ function buildSkillUI() {
         '<div class="sk-right"><div class="sk-learned" id="skill-learned"></div>' +
         '<div class="sk-hint">Hover a skill to read it.<br>Click to learn it.<br>One skill point per level.</div></div>' +
       '</div>' +
-      '<div class="sk-stage"><div class="sk-plot" id="skill-stage">' +
+      '<div class="sk-stage" id="skill-viewport"><div class="sk-plot" id="skill-stage">' +
         '<svg class="sk-links" id="skill-links" width="' + SKILL_STAGE_W + '" height="' + SKILL_STAGE_H + '"></svg>' +
         '<div class="sk-hub" id="skill-hub"><div><b id="skill-hub-pts">0</b><span>SP</span></div></div>' +
+      '</div><div class="sk-zoom">' +
+        '<button id="skill-zoom-out" aria-label="Zoom out">−</button>' +
+        '<button id="skill-zoom-reset" aria-label="Reset view" style="font-size:14px;">⌂</button>' +
+        '<button id="skill-zoom-in" aria-label="Zoom in">+</button>' +
       '</div></div>' +
       '<div class="sk-foot">' +
         '<div class="sk-note">Sell your sand and finds first,<br>then every point back, free.</div>' +
@@ -593,6 +602,10 @@ function buildSkillUI() {
   skillTip.className = 'sk-tip';
   document.body.appendChild(skillTip);
   $('skill-close').addEventListener('click', closeSkillTree);
+  $('skill-zoom-in').addEventListener('click', () => setSkillZoom(skillZoom * 1.35));
+  $('skill-zoom-out').addEventListener('click', () => setSkillZoom(skillZoom / 1.35));
+  $('skill-zoom-reset').addEventListener('click', () => { skillZoom = 1; skillPanX = 0; skillPanY = 0; fitSkillStage(); });
+  initSkillPan();
   $('skill-respec').addEventListener('click', respecSkills);
   skillPanel.addEventListener('click', e => { if (e.target === skillPanel) closeSkillTree(); });
   ensureSkillRuntimeUI();
@@ -621,14 +634,77 @@ function showSkillTip(id, node) {
   skillTip.style.top = top + 'px';
 }
 function hideSkillTip() { if (skillTip) skillTip.style.display = 'none'; }
+let skillZoom = 1, skillPanX = 0, skillPanY = 0;
+function skillZoomEnabled() {
+  return window.matchMedia('(pointer:coarse)').matches || window.innerWidth <= 900;
+}
+function setSkillZoom(z) {
+  if (!skillZoomEnabled()) return;
+  skillZoom = Math.max(1, Math.min(4, z));
+  if (skillZoom === 1) { skillPanX = 0; skillPanY = 0; }
+  fitSkillStage();
+}
 function fitSkillStage() {
   const stageEl = skillPanel && skillPanel.querySelector('.sk-stage');
   const plot = document.getElementById('skill-stage');
   if (!stageEl || !plot) return;
-  const scale = Math.min(stageEl.clientWidth / SKILL_STAGE_W,
+  const base = Math.min(stageEl.clientWidth / SKILL_STAGE_W,
     stageEl.clientHeight / SKILL_STAGE_H);
-  plot.style.transform = 'translateX(-50%) scale(' + scale + ')';
-  plot.style.top = Math.max(0, (stageEl.clientHeight - SKILL_STAGE_H * scale) / 2) + 'px';
+  const scale = base * skillZoom;
+  plot.style.transform = 'translate(calc(-50% + ' + skillPanX + 'px), ' +
+    skillPanY + 'px) scale(' + scale + ')';
+  plot.style.top = Math.max(0, (stageEl.clientHeight - SKILL_STAGE_H * base) / 2) + 'px';
+}
+function initSkillPan() {
+  const vp = document.getElementById('skill-viewport');
+  if (!vp) return;
+  const pointers = new Map();
+  let lastX = 0, lastY = 0, moved = 0, pinchDist = 0;
+  vp.addEventListener('pointerdown', e => {
+    if (!skillZoomEnabled()) return;
+    if (e.target.closest('.sk-zoom')) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    lastX = e.clientX; lastY = e.clientY; moved = 0;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    vp.classList.add('dragging');
+  });
+  vp.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0) setSkillZoom(skillZoom * d / pinchDist);
+      pinchDist = d; moved = 99;
+      return;
+    }
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 4) {
+      skillPanX += dx; skillPanY += dy;
+      hideSkillTip();
+      fitSkillStage();
+    }
+  });
+  const end = e => {
+    pointers.delete(e.pointerId);
+    if (!pointers.size) vp.classList.remove('dragging');
+  };
+  vp.addEventListener('pointerup', end);
+  vp.addEventListener('pointercancel', end);
+  // A drag must not buy the skill it started on.
+  vp.addEventListener('click', e => {
+    if (moved > 4) { e.stopPropagation(); e.preventDefault(); moved = 0; }
+  }, true);
+  vp.addEventListener('wheel', e => {
+    if (!skillZoomEnabled()) return;
+    e.preventDefault();
+    setSkillZoom(skillZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
 }
 window.addEventListener('resize', () => { if (skillsOpen) fitSkillStage(); });
 function renderSkillTree() {
