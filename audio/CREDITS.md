@@ -52,9 +52,6 @@ The three `music-*.mp3` beds are generated tracks supplied by Ahmed and added
 | `ui-error.mp3` (0.10 s) | Kenney Interface Sounds `error_004.ogg` (low buzz) | CC0 |
 | `sand-pour.mp3` (0.83 s) | Mixkit “Sand swish”, slice 0–0.85 s — https://assets.mixkit.co/active_storage/sfx/1494/1494-preview.mp3 | Mixkit License |
 | `thud.mp3` (0.50 s) | Kenney Impact Sounds `impactSoft_heavy_000.ogg` (low thud) | CC0 |
-| `music-menu.mp3` (45.6 s) | Generated music track supplied by Ahmed (menu bed), added 2026-12-16 | Licence is Ahmed's responsibility |
-| `music-main.mp3` (90 s) | Generated music track supplied by Ahmed (main gameplay bed), added 2026-12-16 | Licence is Ahmed's responsibility |
-| `music-storm.mp3` (60 s) | Generated music track supplied by Ahmed (storm bed), added 2026-12-16 | Licence is Ahmed's responsibility |
 
 ## Notes / substitutions
 
