@@ -4759,15 +4759,16 @@ function buildContractsUI() {
     'align-items:center;justify-content:center;background:rgba(15,23,42,.55);' +
     'pointer-events:auto;';
   contractPanel.innerHTML =
-    '<div style="background:#18263d;border:1px solid rgba(250,204,21,.5);' +
-    'border-radius:16px;padding:20px;width:min(440px,92vw);max-height:88vh;' +
+    '<div style="position:relative;width:min(440px,92vw);">' +
+    '<button id="ds-contracts-close" aria-label="Close contracts" style="pointer-events:auto;position:absolute;top:-8px;right:-8px;z-index:1;border:0;' +
+    'border-radius:6px;background:#fc7464;color:#fff;width:26px;height:26px;' +
+    'font:900 16px system-ui,sans-serif;line-height:1;padding:0;cursor:pointer;">×</button>' +
+    '<div id="ds-contracts-scroll" style="background:#18263d;border:1px solid rgba(250,204,21,.5);' +
+    'border-radius:16px;padding:20px;max-height:88vh;' +
     'overflow-y:auto;color:#e2e8f0;font-family:system-ui,sans-serif;' +
     'box-shadow:0 18px 50px rgba(0,0,0,.45);">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-    '<b style="font-size:20px;letter-spacing:.06em;color:#facc15;">CONTRACTS</b>' +
-    '<button id="ds-contracts-close" style="pointer-events:auto;border:0;' +
-    'border-radius:8px;background:#374151;color:#fff;width:32px;height:32px;' +
-    'font:800 15px system-ui,sans-serif;cursor:pointer;">×</button></div>' +
+    '<b style="font-size:20px;letter-spacing:.06em;color:#facc15;">CONTRACTS</b></div>' +
     '<div style="font-size:12px;color:#93a4bd;margin:4px 0 14px;">' +
     'Accept a contract, do the work, then claim the reward here. ' +
     'Progress counts from the moment you accept. ' +
@@ -4776,14 +4777,14 @@ function buildContractsUI() {
     '<div id="ds-contracts-list"></div>' +
     '<div style="font-size:11px;color:#93a4bd;margin-top:12px;text-align:center;">' +
     (isTouch ? 'Tap × or outside the board to close' : 'E or Esc closes the contracts board') +
-    '</div></div>';
+    '</div></div></div>';
   const scrollStyle = document.createElement('style');
   scrollStyle.textContent =
-    '#ds-contracts-panel > div{scrollbar-width:thin;scrollbar-color:#5d80b6 rgba(255,255,255,.06);}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar{width:10px;height:10px;}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar-track{background:rgba(255,255,255,.05);border-radius:6px;}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#6f93c9,#3f5f92);border-radius:6px;border:2px solid transparent;background-clip:padding-box;}' +
-    '#ds-contracts-panel > div::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#f6c64c,#dfa52c);background-clip:padding-box;}';
+    '#ds-contracts-scroll{scrollbar-width:thin;scrollbar-color:#5d80b6 rgba(255,255,255,.06);}' +
+    '#ds-contracts-scroll::-webkit-scrollbar{width:10px;height:10px;}' +
+    '#ds-contracts-scroll::-webkit-scrollbar-track{background:rgba(255,255,255,.05);border-radius:6px;}' +
+    '#ds-contracts-scroll::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#6f93c9,#3f5f92);border-radius:6px;border:2px solid transparent;background-clip:padding-box;}' +
+    '#ds-contracts-scroll::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#f6c64c,#dfa52c);background-clip:padding-box;}';
   document.head.appendChild(scrollStyle);
   contractPanel.addEventListener('click', e => {
     if (e.target === contractPanel) closeContracts();
