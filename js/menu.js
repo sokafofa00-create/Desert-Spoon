@@ -243,11 +243,6 @@ const MenuIntro = (() => {
     if (typeof toast === 'function') toast('Progress saved');
     if (typeof sfx !== 'undefined' && sfx.click) sfx.click();
   });
-  const fsBtn = document.getElementById('fullscreen-btn');
-  if (fsBtn) fsBtn.addEventListener('click', () => {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
-  });
   // RESET PROGRESS arms in place (reference behavior): first click arms,
   // second click erases. Leaving pause disarms it.
   const resetBtn = document.getElementById('reset-save-btn');
