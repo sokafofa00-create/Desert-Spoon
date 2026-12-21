@@ -186,9 +186,9 @@ const AUDIO_FILES = {
   // B10 music beds: one Howl each, built by initMusic() with
   // preload:false (never by the SFX loop in init()), looped on the
   // same music channel as the wind. See setMusicMode() below.
-  musicMain:  ['audio/music-main.mp3'],
-  musicStorm: ['audio/music-storm.mp3'],
-  musicMenu:  ['audio/music-menu.mp3']
+  musicMain:  ['audio/music-main.ogg'],
+  musicStorm: ['audio/music-storm.ogg'],
+  musicMenu:  ['audio/music-menu.ogg']
 };
 /* B10: music bed level before the MUSIC VOLUME slider (the wind keeps
    its own WIND_VOLUME = 0.22). Bed loudness is
